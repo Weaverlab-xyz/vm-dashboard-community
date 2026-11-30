@@ -128,7 +128,8 @@ def test_region_filter_pages_define_their_helpers():
             failures.append(f"{rel}: template missing")
             continue
         with open(full, encoding="utf-8") as fh:
-            src = fh.read()
+            # the page as it renders: its template plus any static/js script it loads
+            src = page_for(rel, fh.read())
         for h in helpers:
             if not re.search(r'\b' + re.escape(h) + r'\s*\(\s*\)\s*\{', src):
                 failures.append(f"{rel}: helper {h}() not defined")

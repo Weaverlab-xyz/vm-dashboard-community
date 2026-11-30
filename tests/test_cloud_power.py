@@ -56,7 +56,13 @@ CONSOLES = {
 
 
 def _src(path):
-    return open(os.path.join(_ROOT, path), encoding="utf-8").read()
+    """The file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (aws/index.html is static/js/aws_page.js)."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
+    text = open(os.path.join(_ROOT, path), encoding="utf-8").read()
+    return text + page_scripts(text)
 
 
 def _fn(path, name):
