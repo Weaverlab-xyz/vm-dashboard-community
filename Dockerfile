@@ -121,6 +121,10 @@ RUN if [ "$BUILD_SKIP_DEBIAN_UPDATES" = "1" ]; then \
 # this base fails scripts/ci/trivy_image.sh on these two CVEs. Drop this step (and bump
 # the digest) once that rebuild lands.
 #
+# libzstd1 (and zstd, where an image installs it) joins the same step for CVE-2026-124851
+# (HIGH): fixed in trixie-security as 1.5.7+dfsg-1+deb13u1, absent from the pinned base.
+# The same applies to every runners/* image on this base.
+#
 # Scoped to the one package instead of a blanket `apt-get upgrade`: the whole point of a
 # digest-pinned base is that a rebuild changes only what we asked it to change.
 #
@@ -128,7 +132,7 @@ RUN if [ "$BUILD_SKIP_DEBIAN_UPDATES" = "1" ]; then \
 # the step above, so this degrades to a no-op rather than failing — the same trade-off
 # that flag already documents.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade zlib1g \
+    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd \
     && rm -rf /var/lib/apt/lists/*
 
 # Point Python TLS clients (pip, requests, etc.) at the system trust store
