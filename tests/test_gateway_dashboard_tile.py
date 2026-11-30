@@ -33,8 +33,13 @@ _TEMPLATES = os.path.join(_ROOT, "web_dashboard", "templates")
 
 
 def _read(*parts):
+    """A template as the page it renders: its text plus the static/js script it loads
+    (containers/index.html's component is static/js/containers.js)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
     with open(os.path.join(_TEMPLATES, *parts), encoding="utf-8") as f:
-        return f.read()
+        text = f.read()
+    return text + page_scripts(text)
 
 
 DASHBOARD = _read("dashboard.html")
@@ -55,10 +60,12 @@ def _field(tile_src, name):
 
 
 def _containers_tab_allowlist():
-    """The tab ids `containers/index.html` honours in `window.location.hash`."""
+    """The tab ids `containers/index.html` honours in `window.location.hash`: the base
+    list in init() plus any a feature flag adds with `tabs.push('<id>')`."""
     m = re.search(r"const tabs = \[(?P<body>[^\]]*)\]", CONTAINERS)
     assert m, "the hash allowlist in containers/index.html init() moved or changed shape"
-    return m.group("body")
+    pushed = re.findall(r"tabs\.push\('([a-z_]+)'\)", CONTAINERS)
+    return m.group("body") + "".join(f", '{t}'" for t in pushed)
 
 
 def test_the_gateways_tile_exists_in_the_containers_section():
@@ -132,13 +139,20 @@ def test_every_containers_hash_a_tile_links_to_is_a_tab_that_page_honours():
 
 def test_the_gateways_hash_is_gated_on_the_feature_flag():
     """The gateways panel is Jinja-gated in full, so accepting the hash unconditionally
-    would select a tab that isn't rendered."""
+    would select a tab that isn't rendered.
+
+    The script now lives in static/js/containers.js and cannot hold a Jinja conditional,
+    so the gate is two halves that must both be there: the script adds `gateways` to the
+    allowlist only under `flags.pra`, and the template feeds that flag from `pra_enabled`."""
     allowlist = _containers_tab_allowlist()
     assert "'gateways'" in allowlist, (
         "the Containers page ignores #gateways, so the dashboard tile lands on Cloud")
-    assert "{% if pra_enabled %}" in allowlist, (
-        "#gateways must be accepted only when the panel is rendered, or the tab "
-        "selects nothing and the page comes up blank")
+    assert re.search(r"if \(flags\.pra\) tabs\.push\('gateways'\)", CONTAINERS), (
+        "#gateways must be accepted only when the panel is rendered (flags.pra), or the "
+        "tab selects nothing and the page comes up blank")
+    assert "pra: {{ 'true' if pra_enabled else 'false' }}" in CONTAINERS, (
+        "the page script's pra flag is no longer fed from pra_enabled, so it is either "
+        "always off (the tile lands on Cloud) or not tied to the panel's own gate")
 
     # The premise of that gate: the panel really is Jinja-gated, unlike Portainer's.
     panel = CONTAINERS.index("activeTab === 'gateways'\" x-cloak")
@@ -155,7 +169,8 @@ def test_arriving_by_hash_loads_the_gateway_list():
     assert "loadGateways()" in init, (
         "init() never loads gateways, so a visit to /containers#gateways shows an "
         "empty table until the operator hits Refresh")
-    m = re.search(r"if \(this\.activeTab === 'gateways'\)[^\n]*loadGateways\(\)", init)
+    m = re.search(r"if \(flags\.pra && this\.activeTab === 'gateways'\)[^\n]*loadGateways\(\)",
+                  init)
     assert m, ("the init load must be conditional on landing on the tab — loading it "
                "for every Containers visit adds a query no one asked for")
 

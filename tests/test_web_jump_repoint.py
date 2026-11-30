@@ -36,7 +36,12 @@ if _ROOT not in sys.path:
 
 
 def _read(*parts):
-    return open(os.path.join(_ROOT, *parts), encoding="utf-8").read()
+    """A file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (containers/index.html is static/js/containers.js)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
+    text = open(os.path.join(_ROOT, *parts), encoding="utf-8").read()
+    return text + page_scripts(text)
 
 
 _K8S = _read("web_dashboard", "services", "k8s_service.py")
