@@ -1,12 +1,27 @@
 const fs = require('fs');
 const T = require('path').join(__dirname, '..', 'web_dashboard', 'templates') + require('path').sep;
 
+// A template read as the page it renders: its own text plus the static/js script it loads
+// for itself (static_url('js/<name>.js')). Helpers that moved out of a template into such
+// a script are still "in the page"; app.js and demo_cells.js are loaded by base.html on
+// every page, so they are not any one page's own script and are read explicitly.
+const GLOBAL_JS = new Set(['app.js', 'demo_cells.js']);
+function readPage(file) {
+  let src = fs.readFileSync(T + file, 'utf8');
+  const root = require('path').join(__dirname, '..', 'web_dashboard', 'static', 'js');
+  for (const m of src.matchAll(/static_url\('js\/([A-Za-z0-9_.-]+\.js)'\)/g)) {
+    const p = require('path').join(root, m[1]);
+    if (!GLOBAL_JS.has(m[1]) && fs.existsSync(p)) src += '\n' + fs.readFileSync(p, 'utf8');
+  }
+  return src;
+}
+
 // Pull a helper's source straight out of the template so we exercise the real
 // code. Anchor on the definition (line-leading `name(...) {`), not markup refs.
 // An `async` prefix is part of the definition and is kept — a body with `await` in
 // it is a syntax error without it.
 function extract(file, name) {
-  const src = fs.readFileSync(T + file, 'utf8');
+  const src = readPage(file);
   const re = new RegExp(String.raw`\n[ \t]*(?:async[ \t]+)?` + name + String.raw`\s*\([^)]*\)\s*\{`);
   const m = re.exec(src);
   if (!m) throw new Error(file + ': definition of ' + name + ' not found');
@@ -27,7 +42,7 @@ const build = (file, name, state) =>
 // method-shaped anchor above can't see them — and a function declaration can't be
 // wrapped in an object literal the way build() does either. Returns the callable.
 function extractFn(file, name) {
-  const src = fs.readFileSync(T + file, 'utf8');
+  const src = readPage(file);
   const re = new RegExp(String.raw`\nfunction[ \t]+` + name + String.raw`\s*\([^)]*\)\s*\{`);
   const m = re.exec(src);
   if (!m) throw new Error(file + ': function ' + name + ' not found');
@@ -44,7 +59,7 @@ function extractFn(file, name) {
 // form. app.js writes its newer globals that way, so neither the method-shaped anchor
 // nor the `function name()` one can see them.
 function extractWindowAssigned(file, name) {
-  const src = fs.readFileSync(T + file, 'utf8');
+  const src = readPage(file);
   const re = new RegExp(String.raw`\nwindow\.` + name + String.raw`\s*=\s*function\s*\([^)]*\)\s*\{`);
   const m = re.exec(src);
   if (!m) throw new Error(file + ': window.' + name + ' = function not found');
