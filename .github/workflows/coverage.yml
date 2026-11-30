@@ -2,8 +2,9 @@ name: Coverage
 
 # Line coverage of web_dashboard from the same per-file test run the `tests` job does,
 # nightly and on demand. Deliberately NOT on pull_request: it roughly doubles the suite's
-# runtime and has no threshold, so it informs (which services and routers nothing
-# exercises) and never gates. The normal `tests` job is untouched.
+# runtime. It informs (which services and routers nothing exercises) and ratchets: the
+# nightly run goes red if total coverage falls below scripts/ci/coverage_baseline.json
+# (see coverage_summary.py). It does not gate PRs. The normal `tests` job is untouched.
 #
 # Mechanism: COVERAGE=1 makes scripts/ci/run_tests.sh run each file as
 # `coverage run --parallel-mode --source=web_dashboard` (one data file per process, so
@@ -47,11 +48,17 @@ jobs:
         continue-on-error: true
         run: COVERAGE=1 scripts/ci/run_tests.sh
 
-      - name: Combine and summarise
+      - name: Combine, summarise and check the ratchet
         if: always()
         run: |
+          # pipefail: tee would otherwise swallow the script's non-zero exit.
+          set -o pipefail
           python scripts/ci/coverage_summary.py | tee coverage-summary.txt
-          cat coverage-summary.txt >> "$GITHUB_STEP_SUMMARY"
+        # The summary is appended in the next step so it is written even when this one fails.
+
+      - name: Publish summary
+        if: always()
+        run: cat coverage-summary.txt >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload report
         if: always()

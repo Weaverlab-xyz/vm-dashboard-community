@@ -139,8 +139,14 @@ ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
 
 # Install Python dependencies first so this layer caches when only app
 # code changes.
-COPY web_dashboard/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+#
+# Installed from the hash-locked, fully resolved web_dashboard/requirements.lock, not from
+# requirements.txt (which keeps floors and caps for humans): two builds of one commit get
+# the same packages, and a tampered or re-published release fails the hash check.
+# Regenerate it with scripts/ci/lock_requirements.sh whenever requirements.txt changes;
+# the lockfile workflow fails a PR that forgets.
+COPY web_dashboard/requirements.txt web_dashboard/requirements.lock ./
+RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.lock
 
 # Cloud Functions: database drivers vendored into the deployed function zip.
 #
