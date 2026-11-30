@@ -64,7 +64,12 @@ _GATEWAY_SELECT = re.compile(r'<select x-model="[^"]*\.jumpoint_name"(.*?)</sele
 
 
 def _read(path):
-    return open(path, encoding="utf-8").read()
+    """A file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (containers/index.html is static/js/containers.js)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
+    text = open(path, encoding="utf-8").read()
+    return text + page_scripts(text)
 
 
 # `{% from "partials/x.html" import ... %}` — the markup a page renders from a macro.

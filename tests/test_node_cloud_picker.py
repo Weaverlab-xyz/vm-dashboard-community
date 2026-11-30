@@ -87,9 +87,11 @@ class _patched_cfg:
 
 
 def _template() -> str:
-    path = os.path.join(_ROOT, "web_dashboard", "templates", "containers", "index.html")
-    with open(path, encoding="utf-8") as fh:
-        return fh.read()
+    """A file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (containers/index.html is static/js/containers.js)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_source
+    return page_source("containers/index.html")
 
 
 def _api_src() -> str:
