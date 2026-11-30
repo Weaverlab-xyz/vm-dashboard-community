@@ -2139,12 +2139,17 @@ async def resource_group_permissions(rg: str) -> list:
 
 
 def _get_vm_sync(cred, sub_id: str, rg: str, vm_name: str) -> Optional[dict]:
-    """Fetch a single VM by name, regardless of tags."""
+    """Fetch a single VM by name, regardless of tags.
+
+    None means Azure said the VM (or its group) does not exist. Any other failure --
+    throttling, an expired credential, a network error -- propagates, so a caller probing
+    several resource groups can tell "not here" from "could not ask".
+    """
     compute = _get_compute(cred, sub_id)
     network = _get_network(cred, sub_id)
     try:
         vm = compute.virtual_machines.get(rg, vm_name)
-    except Exception:
+    except ResourceNotFoundError:
         return None
 
     try:
@@ -3193,7 +3198,11 @@ def _ensure_node_nsg_sync(cred, sub_id: str, rg: str, location: str, name: str,
     created = False
     try:
         network.network_security_groups.get(rg, name)
-    except Exception:
+    except ResourceNotFoundError:
+        # Only a genuinely absent group reaches here. Any other error must propagate: with
+        # an empty source set the branch below reports "nothing to close" and returns, so
+        # swallowing a throttle or auth failure would leave an open rule open while the
+        # caller believes it closed.
         if not source_cidrs and not acme_open:
             # Nothing to open and nothing to close. Creating the group here would leave
             # litter behind on an install that never finishes a deploy.
@@ -3328,7 +3337,7 @@ def _ensure_ot_zone_nsg_sync(cred, sub_id: str, rg: str, location: str, name: st
     created = False
     try:
         network.network_security_groups.get(rg, name)
-    except Exception:
+    except ResourceNotFoundError:
         network.network_security_groups.begin_create_or_update(
             rg, name, {"location": location, "tags": tags}).result()
         created = True
@@ -3414,7 +3423,7 @@ def _find_node_nsg_id_sync(cred, sub_id: str, rg: str, name: str) -> str:
     network = _get_network(cred, sub_id)
     try:
         return network.network_security_groups.get(rg, name).id or ""
-    except Exception:
+    except ResourceNotFoundError:
         return ""
 
 
