@@ -3,10 +3,14 @@
 
 Writes coverage.xml, coverage.json and a text report into the data directory, then
 prints the least-covered modules under web_dashboard/services and web_dashboard/api.
-No threshold: this reports, it never fails on a number. It exits non-zero only when
-there is nothing to combine (the run produced no data), so an empty report is loud.
+A ratchet, not a target: scripts/ci/coverage_baseline.json holds the total line coverage
+the suite last reached, and the run fails if it falls more than `tolerance` points below
+it. Raising coverage never fails; lock a higher floor in with --update-baseline and commit
+the file. While `total` is null (nothing recorded yet) the run only reports, and says what
+to commit. It also exits non-zero when there is nothing to combine (the run produced no
+data), so an empty report is loud.
 
-Usage: python scripts/ci/coverage_summary.py [DIR] [--top N]
+Usage: python scripts/ci/coverage_summary.py [DIR] [--top N] [--update-baseline]
   DIR  the data directory (default .coverage-data, the run_tests.sh default)
 """
 import argparse
@@ -16,6 +20,7 @@ import subprocess
 import sys
 
 SECTIONS = ("web_dashboard/services/", "web_dashboard/api/")
+BASELINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "coverage_baseline.json")
 
 
 def cov(*args, **kw):
@@ -26,6 +31,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("dir", nargs="?", default=".coverage-data")
     ap.add_argument("--top", type=int, default=25)
+    ap.add_argument("--update-baseline", action="store_true",
+                    help="record this run's total as the new floor (it only ever raises it)")
     a = ap.parse_args()
 
     d = os.path.abspath(a.dir)
@@ -58,6 +65,36 @@ def main() -> int:
         print(f"{'cover':>7} {'missed':>7}  file")
         for pct, miss, n in rows[: a.top]:
             print(f"{pct:6.1f}% {miss:7d}  {n}")
+    return ratchet(round(j["totals"]["percent_covered"], 2), a.update_baseline)
+
+
+def ratchet(total: float, update: bool) -> int:
+    with open(BASELINE) as fh:
+        base = json.load(fh)
+    floor, tol = base.get("total"), float(base.get("tolerance", 0.5))
+    print()
+    if update:
+        if floor is None or total > floor:
+            base["total"] = total
+            with open(BASELINE, "w") as fh:
+                json.dump(base, fh, indent=2)
+                fh.write("\n")
+            print(f"Baseline set to {total:.2f}% in scripts/ci/coverage_baseline.json; commit it.")
+        else:
+            print(f"Baseline stays at {floor:.2f}% (this run: {total:.2f}%).")
+        return 0
+    if floor is None:
+        print(f"::notice::No coverage baseline recorded; this run is {total:.2f}%. Run "
+              "coverage_summary.py --update-baseline against this data (or set `total` in "
+              "scripts/ci/coverage_baseline.json) and commit it to turn the ratchet on.")
+        return 0
+    if total < floor - tol:
+        print(f"::error::Line coverage fell to {total:.2f}%, below the {floor:.2f}% baseline "
+              f"(tolerance {tol} points). Add tests for what changed, or if the drop is "
+              "deliberate, lower `total` in scripts/ci/coverage_baseline.json in the same PR.")
+        return 1
+    note = " Raise the floor with --update-baseline." if total > floor + tol else ""
+    print(f"Coverage {total:.2f}% holds the {floor:.2f}% baseline.{note}")
     return 0
 
 

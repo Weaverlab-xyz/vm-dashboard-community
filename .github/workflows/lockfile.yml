@@ -1,0 +1,33 @@
+name: Lockfile
+
+# web_dashboard/requirements.lock is what the image installs. A change to requirements.txt
+# (a Dependabot bump included) that does not carry a regenerated lock would otherwise
+# ship the OLD pins; this fails the PR instead. Fix: scripts/ci/lock_requirements.sh.
+
+on:
+  pull_request:
+    paths:
+      - web_dashboard/requirements.txt
+      - web_dashboard/requirements.lock
+      - scripts/ci/lock_requirements.sh
+      - .github/workflows/lockfile.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lock-in-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Check requirements.lock matches requirements.txt
+        run: bash scripts/ci/lock_requirements.sh --check
