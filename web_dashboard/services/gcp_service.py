@@ -1410,8 +1410,12 @@ def _set_workgroup_label_sync(project_id: str, zone: str, instance_name: str, wo
     )
     try:
         op.result(timeout=30)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        # Best-effort: the instance exists and the operation may still complete after the
+        # wait, so this does not fail the deploy. But the workgroup label is what scopes
+        # who may see and act on the VM, so a miss must be visible, not silent.
+        logger.warning("GCE %s/%s: workgroup label %r not confirmed within 30s: %s",
+                       zone, instance_name, workgroup, exc)
 
 
 def _update_labels_sync(project_id: str, zone: str, instance_name: str,
