@@ -19,32 +19,40 @@ finds them and files them behind a nice-to-have would be the wrong document.
 
 Dated 2026-09-06. Line references are to that commit.
 
+> **Status (2026-11-30): every finding below has shipped.** Recommendations 1–3 and Phases
+> 0–2 of Recommendation 4 are in the code; each one carries its own *Shipped* note further
+> down. The summary and the "seams" sections are kept in the present tense because they are
+> the findings, not the fixes, so the line references and counts in them describe the
+> 2026-09-06 commit, not today's tree. Do not use this page as a to-do list; the open
+> items, if any, are the ones in [What this audit did not check](#what-this-audit-did-not-check)
+> and under [Also worth doing](#also-worth-doing).
+
 ## Summary
 
-1. **The MCP server does not apply RBAC.** `_mcp_user` is declared at
+1. **The MCP server does not apply RBAC.** *(Shipped.)* `_mcp_user` is declared at
    `api/mcp_server.py:36` and set at `:391`, and **no tool reads it**. Any valid Personal
    Access Token, from any active user, reads every job row in the estate — including the raw
    `extra_data` of a deploy, which carries `bt_tf_state`, `ps_registration_tf_state` and
    `ssh_secret_name`. `/mcp` is also mounted unconditionally (`main.py:1006`) while every
    router beside it carries a feature or profile gate.
    See [Recommendation 1](#1-make-the-mcp-server-obey-the-permission-model).
-2. **Destroy is the least-governed write in the product.** `api/aws.py:860` requires
+2. **Destroy is the least-governed write in the product.** *(Shipped.)* `api/aws.py:860` requires
    `require_permission("aws","delete")` and performs **no workgroup check**, though deploy
    (`:587`, `:659`) and reassign (`:818`) both do. Meanwhile `admission_service.enforce()` is
    called from eleven sites and **every one is a deploy**. The auto-delete reaper needs four
    gates and two arming clocks to delete a VM; a human pressing Destroy passes through none.
    See [Recommendation 2](#2-govern-the-destroy-seams-with-the-engine-that-already-ships).
-3. **The audit log has 75 write sites and one boolean read** — and the chain does not cover
+3. **The audit log has 75 write sites and one boolean read** *(Shipped.)* — and the chain does not cover
    `ip_address`. `audit_chain._canonical` hashes seven fields, and `ip_address` is not among
    them; no call site populates the column today, which is exactly why fixing it now is
    cheap. There is no page, no list endpoint, no export, and nothing verifies the chain on a
    schedule. See [Recommendation 3](#3-make-the-audit-log-readable-and-close-the-chain).
-4. **A cloud VM is deploy-or-destroy.** All six other power surfaces — five hypervisors plus
+4. **A cloud VM is deploy-or-destroy.** *(Shipped, Phases 0–2.)* All six other power surfaces — five hypervisors plus
    VMware Workstation — expose `/power/*`. The four cloud consoles expose nothing, though
    the code exists POV-side for all four clouds. It is a smaller port than it looks, for
    reasons worth knowing.
    See [Recommendation 4](#4-cloud-vm-power-control-and-what-it-would-really-cost).
-5. **The lab profile out-governs the estate profile.** `pov` has a spend cap that suspends
+5. **The lab profile out-governs the estate profile.** *(Shipped as Phases 1–2 of Recommendation 4.)* `pov` has a spend cap that suspends
    and a business-hours suspend schedule. `demo` — the profile running infrastructure
    somebody depends on — has neither, and its only lifecycle control is the destructive one.
 
