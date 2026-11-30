@@ -548,9 +548,7 @@ def test_the_platform_environment_id_is_not_called_env_id():
 def test_the_page_skips_the_write_only_pickers_without_write():
     """Without this the stakeholder's page loads and then wears 'Could not load
     environments (403)' across the top of it."""
-    with open(os.path.join(_ROOT, "web_dashboard", "templates", "pov", "index.html"),
-              encoding="utf-8") as fh:
-        src = fh.read()
+    src = _pov_page_source()
     load_body = src.split("async load() {")[1].split("schedulePoll();")[0]
     assert "canProvision" in load_body, (
         "load() fetches /api/pov/environments and /api/pov/templates unconditionally; "
@@ -640,9 +638,10 @@ def test_the_vendor_router_mints_credentials_and_is_gated_like_the_accessor_one(
 # ── what the page load costs the lab platform ────────────────────────────────
 
 def _pov_page_source():
-    with open(os.path.join(_ROOT, "web_dashboard", "templates", "pov", "index.html"),
-              encoding="utf-8") as fh:
-        return fh.read()
+    """The page's template plus static/js/pov_index.js, where its script now lives."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_source
+    return page_source("pov/index.html")
 
 
 def test_the_template_listing_is_not_read_on_page_load():

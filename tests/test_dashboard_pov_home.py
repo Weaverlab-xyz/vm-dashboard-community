@@ -46,6 +46,7 @@ if _ROOT not in sys.path:
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-dashboard-pov-home")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _schema import build_schema  # noqa: E402
+from _settings_src import page_source  # noqa: E402
 
 build_schema("dashboard-pov-home")
 
@@ -56,7 +57,8 @@ def _read(*parts):
 
 
 DASHBOARD = _read("web_dashboard", "templates", "dashboard.html")
-POV_INDEX = _read("web_dashboard", "templates", "pov", "index.html")
+# The page is its template plus static/js/pov_index.js, where its script now lives.
+POV_INDEX = page_source("pov/index.html")
 APP_JS = _read("web_dashboard", "static", "js", "app.js")
 STATS = _read("web_dashboard", "api", "dashboard.py")
 

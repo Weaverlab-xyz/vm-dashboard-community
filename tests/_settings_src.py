@@ -56,4 +56,32 @@ def page_for(rel, text):
         with open(os.path.join(root, "web_dashboard", "static", "js", "demo_cells.js"),
                   encoding="utf-8") as fh:
             return text + "\n" + fh.read()
-    return text
+    # A page whose script lives in static/js/<name>.js (loaded with static_url) is that
+    # script as far as any check on its names, helpers or bindings is concerned.
+    return text + page_scripts(text)
+
+
+# app.js and demo_cells.js are loaded by base.html on EVERY page, so they are not any one
+# page's own script; the checks that want them read static/js themselves.
+_STATIC_JS = re.compile(r"static_url\('js/([A-Za-z0-9_.-]+\.js)'\)")
+_GLOBAL_JS = {"app.js", "demo_cells.js"}
+
+
+def page_scripts(text):
+    """The static/js files ``text`` loads for itself, each behind a newline, or ''."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = ""
+    for name in dict.fromkeys(_STATIC_JS.findall(text)):
+        if name in _GLOBAL_JS:
+            continue
+        with open(os.path.join(root, "web_dashboard", "static", "js", name),
+                  encoding="utf-8") as fh:
+            out += "\n" + fh.read()
+    return out
+
+
+def page_source(rel):
+    """templates/<rel> read as the page it renders: its own text plus its static script.
+    For tests that look a binding, a fetch or a handler up in the page's source."""
+    with open(os.path.join(_TEMPLATES, rel), encoding="utf-8") as fh:
+        return page_for(rel, fh.read())

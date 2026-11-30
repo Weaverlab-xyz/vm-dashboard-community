@@ -880,9 +880,14 @@ _POV_PAGES = ("index.html", "templates.html")
 
 
 def _pov_template(name: str) -> str:
+    """The page as it renders: its template plus the static/js script it loads (the
+    picker's state and methods live in static/js/pov_index.js, not inline)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
     path = os.path.join(_ROOT, "web_dashboard", "templates", "pov", name)
     with open(path, encoding="utf-8") as fh:
-        return fh.read()
+        text = fh.read()
+    return text + page_scripts(text)
 
 
 def test_both_pov_pages_pick_the_rb_asset_rather_than_typing_it():
