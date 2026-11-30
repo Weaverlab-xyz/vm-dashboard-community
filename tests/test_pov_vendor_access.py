@@ -982,7 +982,12 @@ _SVC = os.path.join(_ROOT, "web_dashboard", "services")
 
 
 def _read(path):
-    return io.open(path, encoding="utf-8").read()
+    """A file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (pov/detail.html's povDetail() is static/js/pov_detail.js)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
+    text = io.open(path, encoding="utf-8").read()
+    return text + page_scripts(text)
 
 
 def test_every_key_the_card_reads_is_one_describe_returns():

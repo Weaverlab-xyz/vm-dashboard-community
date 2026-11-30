@@ -58,8 +58,13 @@ from _pov_api_src import pov_api_source
 
 
 def _read(path):
+    """A file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (pov/detail.html's povDetail() is static/js/pov_detail.js)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
     with open(path, encoding="utf-8") as fh:
-        return fh.read()
+        text = fh.read()
+    return text + page_scripts(text)
 
 
 _db = None
