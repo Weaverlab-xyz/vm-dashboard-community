@@ -13,9 +13,12 @@ installed. Runs under pytest or standalone:  python tests/test_tab_contract.py
 """
 import os
 import re
+import sys
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _TEMPLATES = os.path.join(_ROOT, "web_dashboard", "templates")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _settings_src import page_scripts  # noqa: E402
 
 # A slug in the page's tab list, whether the list is a literal or built with append().
 _SLUG = re.compile(r"'slug':\s*'([\w-]+)'")
@@ -30,8 +33,11 @@ _FORWARD_PAGES = {"/workload-lab": "workload_lab/index.html"}
 
 
 def _read(rel: str) -> str:
+    """A template as the page it renders: its text plus any static/js script it loads for
+    itself (pov/index.html's povPage() lives in static/js/pov_index.js, not inline)."""
     with open(os.path.join(_TEMPLATES, rel), encoding="utf-8") as fh:
-        return fh.read()
+        text = fh.read()
+    return text + page_scripts(text)
 
 
 def _tabbed_pages():

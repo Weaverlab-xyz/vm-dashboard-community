@@ -604,9 +604,9 @@ def test_the_managed_rows_do_not_read_their_runstate_out_of_the_cached_listing()
     power buttons: a remembered `running` hides Start from a POV the platform has already
     suspended, which is the incident docs/profiles/pov/lifecycle.md records.
     """
-    with open(os.path.join(_ROOT, "web_dashboard", "templates", "pov", "index.html"),
-              encoding="utf-8") as fh:
-        src = fh.read()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_source
+    src = page_source("pov/index.html")
     for helper in ("runstateOf(e) {", "staleRunstate(e) {", "seenAgo(e) {",
                    "rateLimited(e) {"):
         body = src.split(helper)[1].split("\n    },")[0]
@@ -652,8 +652,9 @@ def test_blueprints_and_their_template_picker_follow_the_platform_toggle():
     pov = os.path.join(_ROOT, "web_dashboard", "templates", "pov")
     with open(os.path.join(pov, "templates.html"), encoding="utf-8") as fh:
         src = fh.read()
-    with open(os.path.join(pov, "index.html"), encoding="utf-8") as fh:
-        index = fh.read()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_source
+    index = page_source("pov/index.html")    # template + static/js/pov_index.js
     for page in (src, index):
         assert "get platformBlueprints()" in page
         assert "(b.platform || 'skytap') === this.platform" in page
