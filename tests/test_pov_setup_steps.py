@@ -201,8 +201,9 @@ def test_every_action_the_ladder_emits_has_a_button_on_the_setup_tab():
     """An action with no label renders no button: a step the cursor points at that the
     SE cannot press. Parsed from the template, since the handler lives there."""
     import re
-    src = open(os.path.join(_ROOT, "web_dashboard", "templates", "pov", "detail.html"),
-               encoding="utf-8").read()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_source
+    src = page_source("pov/detail.html")    # template + static/js/pov_detail.js
     body = src.split("stepActionLabel(s) {", 1)[1].split("async stepPost(", 1)[0]
     labelled = set(re.findall(r"(\w+): \x27", body))
     emitted = set()

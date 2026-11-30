@@ -42,7 +42,12 @@ JOB_TYPE = "portainer_adapter_pair"
 
 
 def _read(path):
-    return open(path, encoding="utf-8").read()
+    """A file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (containers/index.html is static/js/containers.js)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
+    text = open(path, encoding="utf-8").read()
+    return text + page_scripts(text)
 
 
 def _route(decorator):

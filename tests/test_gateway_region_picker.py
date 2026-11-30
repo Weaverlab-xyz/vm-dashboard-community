@@ -249,8 +249,11 @@ def test_placement_drops_a_zone_for_the_clouds_that_have_none():
 # ── the form is actually wired to the picker ──────────────────────────────────
 
 def _template():
-    return open(os.path.join(_ROOT, "web_dashboard", "templates", "containers",
-                             "index.html"), encoding="utf-8").read()
+    """A file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (containers/index.html is static/js/containers.js)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_source
+    return page_source("containers/index.html")
 
 
 def test_the_form_binds_the_region_to_a_picker_not_a_text_box():
