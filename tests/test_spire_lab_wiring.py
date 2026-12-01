@@ -111,7 +111,10 @@ def test_the_lab_rule_name_is_not_the_managed_node_rule_name():
     rule name would have one feature's ingress silently overwrite the other's."""
     svc = _read("web_dashboard", "services", "spire_lab_service.py")
     assert 'RULE_NAME = "allow-spire-api"' in svc
-    az = _read("web_dashboard", "services", "azure_service.py")
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    az = service_source("azure_service")    # azure_service.py + the modules split out of it
     assert '_NODE_RULE_NAME = "allow-mgmt"' in az, "sanity: the managed-node rule name"
 
 

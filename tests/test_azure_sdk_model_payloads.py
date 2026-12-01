@@ -134,8 +134,10 @@ def test_no_compute_write_is_handed_a_raw_dict_payload():
 def test_the_managed_node_launcher_builds_its_vm_from_models():
     """The Portainer AND Rancher Azure deploys both land in this one function, so a
     dict here takes out every managed node on Azure at once."""
-    with open(os.path.join(_SERVICES, "azure_service.py"), encoding="utf-8") as fh:
-        src = fh.read()
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    src = service_source("azure_service")    # azure_service.py + the modules split out of it
     body = src[src.index("def _run_vm_container_node_sync("):]
     body = body[:body.index("\nasync def ")]
     for model in ("VirtualMachine(", "HardwareProfile(", "StorageProfile(",
@@ -144,8 +146,10 @@ def test_the_managed_node_launcher_builds_its_vm_from_models():
 
 
 def test_the_managed_node_data_disk_is_built_from_models():
-    with open(os.path.join(_SERVICES, "azure_service.py"), encoding="utf-8") as fh:
-        src = fh.read()
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    src = service_source("azure_service")    # azure_service.py + the modules split out of it
     body = src[src.index("def _ensure_node_data_disk_sync("):]
     body = body[:body.index("\nasync def ")]
     assert "Disk(" in body and "CreationData(" in body, (

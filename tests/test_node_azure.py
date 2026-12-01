@@ -89,9 +89,12 @@ def _cloud_init(**kw):
 
 
 def _service_src(name):
-    with open(os.path.join(_ROOT, "web_dashboard", "services", f"{name}.py"),
-              encoding="utf-8") as fh:
-        return fh.read()
+    """The module plus any module split out of it (azure_service.py is being split; see
+    tests/_service_src.py), so a rule about the node code still finds it where it now lives."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    return service_source(name)
 
 
 # ── cloud-init ───────────────────────────────────────────────────────────────

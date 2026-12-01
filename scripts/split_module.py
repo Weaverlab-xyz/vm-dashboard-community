@@ -186,6 +186,8 @@ def main():
     print("next: ruff check both files; run the tests that touch the module; add the new module to")
     print("      _SPLIT in tests/test_azure_service_split.py; refresh the silent-except baseline if")
     print("      the block held any (python tests/test_silent_except_ratchet.py --update, total unchanged).")
+    print("      Tests that PATCH a moved name must patch it in the new module; tests that SCAN the")
+    print("      source (grep -rn \"<source>.py\" tests) should read tests/_service_src.service_source().")
 
 
 if __name__ == "__main__":
