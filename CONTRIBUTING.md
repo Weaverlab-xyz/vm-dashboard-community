@@ -198,6 +198,36 @@ file that fails only alongside others is sharing something it shouldn't, such as
 path, port or temp file name; give it its own. The run ends by listing the ten slowest
 files.
 
+#### Running several files in one pytest session (optional, not what CI does)
+
+CI keeps one process per file because most files build their own world at import time:
+fakes in `sys.modules`, a `DATABASE_URL`, a log-record factory. Run together in one pytest
+session (pytest imports every file first) those pile up and the last writer wins; 155 files
+write `sys.modules` and, run together, fail at collection with `cannot import name
+'terraform_pra_service' from 'web_dashboard.services' (unknown location)`.
+
+`tests/conftest.py` (read only by pytest, so it changes nothing for `run_tests.sh`) puts
+that right per file, using `tests/_sandbox.py`: it records what importing a file changed and
+undoes it, then re-applies it while that file's tests run. It covers `sys.modules` (fakes,
+and our own modules imported against them; never a real library, whose C extensions must not
+be re-imported), `os.environ`, the global logging state (record factory, root handlers and
+level), and gives each file its own SQLite database unless `DATABASE_URL` is set.
+`tests/test_module_sandbox.py` pins it.
+
+What it does not cover is a file that patches an attribute of a real library at import
+(`asyncio`, `time`, `httpx`), starts threads or executors, or changes `sys.path`. Measured on
+Python 3.14 with `pip install pytest` (634 of 658 files pass under pytest on their own):
+
+- the 155 files that write `sys.modules`, in one session: **45 collection errors and no test
+  run** without the sandbox, **3,250 passed, 0 failed** with it;
+- the whole suite in four sessions of ~165 files: two completed clean (2,976 passed, 0
+  failed; and 2,809 passed with one flaky Windows socket test), and the other two **hung** in
+  an app-lifespan `TestClient` start, cause not found.
+
+So use it for a handful of related files (`pytest tests/test_azure_*.py`), not the whole
+suite, and treat `scripts/ci/run_tests.sh` as the authority. It does not add pytest to CI,
+for the reason above.
+
 A test that reads the clock should pass at any time of day and on any date. Steer by a
 fixed `now=` where the code takes one; where it reads the real clock, build every
 timestamp the assertion depends on from `utcnow()`, never a literal date, and don't step
