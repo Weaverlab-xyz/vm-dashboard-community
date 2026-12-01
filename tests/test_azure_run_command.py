@@ -23,6 +23,7 @@ _cfg_stub.settings = object()
 sys.modules.setdefault("web_dashboard.config", _cfg_stub)
 
 from web_dashboard.services import azure_service as az  # noqa: E402
+from web_dashboard.services import azure_run_command as rc  # noqa: E402
 
 
 class _St:
@@ -248,19 +249,21 @@ class _RunHarness:
 
     def run(self, **kwargs):
         import asyncio as _aio
-        saved = (az._to_thread, az._ensure_creds, az.asyncio)
+        # `asyncio` is stubbed where vm_run_command now LIVES (azure_run_command); the shared
+        # helpers are still patched on azure_service, which the moved code reaches at call time.
+        saved = (az._to_thread, az._ensure_creds, rc.asyncio)
 
         async def _creds():
             return None, "sub"
 
         az._to_thread = self._to_thread
         az._ensure_creds = _creds
-        az.asyncio = types.SimpleNamespace(sleep=self._sleep)
+        rc.asyncio = types.SimpleNamespace(sleep=self._sleep)
         try:
             return _aio.run(az.vm_run_command("rg", "clouddb-jumpoint",
                                               ["true"], **kwargs))
         finally:
-            az._to_thread, az._ensure_creds, az.asyncio = saved
+            az._to_thread, az._ensure_creds, rc.asyncio = saved
 
 
 def test_vm_run_command_waits_out_a_busy_extension_then_succeeds():

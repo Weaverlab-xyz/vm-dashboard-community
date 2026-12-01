@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Move line ranges of a big service module into a new sibling module, mechanically.
+
+    python scripts/split_module.py SRC NEW RANGES HEADER [--stdlib=re,time,...] [--apply]
+
+      SRC     the module to take code out of, e.g. web_dashboard/services/azure_service.py
+      NEW     the module to create, e.g. web_dashboard/services/azure_run_command.py
+      RANGES  START-END[,START-END...]: 1-based inclusive source lines (a whole banner section
+              through the end of its last definition; the tool will not guess boundaries)
+      HEADER  the new module's docstring, or @FILE to read it from a file
+      --stdlib  stdlib modules the moved code uses, which the new file imports for itself
+      --apply   write the files; without it this only reports what it would do (a dry run)
+
+Why a tool and not a hand edit. A large module is a pile of functions that call shared helpers,
+and tests patch those helpers on the module (`azure_service._get_compute = fake`). Moving a
+function changes where each name inside it resolves, so the rule is strict:
+
+  * a name the moved code USES but does not define (a helper, the logger, AzureError, an SDK
+    class imported under the source's `try:`, a constant) lives in the source module. It is
+    rewritten to `_az.NAME`, and `_az` (the source module) is bound at the BOTTOM of the new
+    file. That is a lookup at CALL time, so a test that patches the helper on the source still
+    reaches the moved code. `from .source import NAME` would bind the real one at import time
+    and silently stop the patch from reaching it.
+  * the new file imports its own stdlib modules. If a test patches one of them ON THE SOURCE
+    (test_azure_run_command used to do `az.asyncio = ...`), that test has to follow the code.
+    Check this before applying: `grep -rn "<source alias>\\.<stdlib name>" tests`.
+  * if the moved code ever BINDS a name that is also a global of the source (a parameter called
+    `logger`), the tool stops rather than guess which one a use means.
+  * the source gets a re-export in place of the block, so every old `source.NAME`, private
+    names included, still resolves and is the same object.
+
+Before moving anything, measure what tests reach into: names they SET on the module (patch or
+assign, including imported ones such as `asyncio`) are the ones that must stay or be followed.
+Pick sections with no inbound references from the rest of the module and no patched names, and
+run the tests that touch the module before and after: it is the only thing that proves a move
+changed nothing. tests/test_azure_service_split.py pins the invariants (every name re-exported
+as the same object, either module importable first, no import-time binding of a shared name, a
+patch on the source reaching moved code); add the new module to its _SPLIT.
+"""
+import ast
+import builtins
+import os
+import sys
+
+
+def _parse_args(argv):
+    positional = [a for a in argv if not a.startswith("--")]
+    stdlib = []
+    for a in argv:
+        if a.startswith("--stdlib="):
+            stdlib = [x for x in a.split("=", 1)[1].split(",") if x]
+    if len(positional) != 4:
+        sys.exit(__doc__)
+    src, new, ranges, header = positional
+    spans = [tuple(int(x) for x in r.split("-")) for r in ranges.split(",")]
+    if header.startswith("@"):
+        with open(header[1:], encoding="utf-8") as fh:
+            header = fh.read()
+    return src, new, spans, header, stdlib, "--apply" in argv
+
+
+def _top_level_names(stmts):
+    """Names bound at module level, including inside top-level try/if (SDK imports)."""
+    out = set()
+    for n in stmts:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(n.name)
+        elif isinstance(n, ast.Assign):
+            out |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+            out.add(n.target.id)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            out |= {(a.asname or a.name).split(".")[0] for a in n.names}
+        elif isinstance(n, ast.Try):
+            out |= _top_level_names(n.body + n.orelse + n.finalbody)
+            for h in n.handlers:
+                out |= _top_level_names(h.body)
+        elif isinstance(n, ast.If):
+            out |= _top_level_names(n.body + n.orelse)
+    return out
+
+
+def _locally_bound(tree):
+    """Every name bound anywhere inside the block: parameters, loop targets, `as` names..."""
+    bound = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            bound.add(n.id)
+        elif isinstance(n, ast.arg):
+            bound.add(n.arg)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            bound.add(n.name)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            bound |= {(a.asname or a.name).split(".")[0] for a in n.names}
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.add(n.name)
+    return bound
+
+
+def main():
+    src_path, new_path, spans, header, stdlib, apply = _parse_args(sys.argv[1:])
+    with open(src_path, encoding="utf-8", newline="") as fh:
+        raw = fh.read()
+    crlf = "\r\n" in raw
+    lines = raw.replace("\r\n", "\n").split("\n")
+
+    moved_lines = []
+    for a, b in spans:
+        moved_lines.extend(lines[a - 1:b])
+        moved_lines.append("")
+    moved = "\n".join(moved_lines)
+    tree = ast.parse(moved)
+
+    local_defs = _top_level_names(tree.body)
+    bound = _locally_bound(tree)
+    src_names = _top_level_names(ast.parse("\n".join(lines)).body)
+    loads = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
+    used = {n.id for n in loads}
+    builtin_names = set(dir(builtins))
+    std = set(stdlib)
+
+    shared = sorted(u for u in used if u in src_names and u not in local_defs
+                    and u not in std and u not in builtin_names and u not in bound)
+    collisions = sorted(u for u in used if u in src_names and u in bound
+                        and u not in local_defs and u not in std)
+    unresolved = sorted(u for u in used if u not in src_names and u not in local_defs
+                        and u not in builtin_names and u not in std and u not in bound)
+
+    print(f"moved: {sum(b - a + 1 for a, b in spans)} lines | defines {len(local_defs)} names")
+    print("shared names (rewritten to _az.NAME):", shared)
+    print("stdlib imports in the new module   :", sorted(std & used))
+    if std - used:
+        print("note: --stdlib names the block never uses:", sorted(std - used))
+    if collisions:
+        sys.exit(f"STOP: the block binds a name that is ALSO a global of the source: {collisions}")
+    if unresolved:
+        sys.exit(f"STOP: names used but found nowhere (a stdlib module for --stdlib?): {unresolved}")
+
+    # rewrite shared Name loads bottom-to-top so earlier offsets stay valid
+    mlines = moved.split("\n")
+    edits = sorted(((n.lineno, n.col_offset, n.id) for n in loads if n.id in shared), reverse=True)
+    for lineno, col, name in edits:
+        line = mlines[lineno - 1]
+        assert line[col:col + len(name)] == name, (lineno, col, name, line)
+        mlines[lineno - 1] = line[:col] + "_az." + name + line[col + len(name):]
+    body = "\n".join(mlines).rstrip("\n") + "\n"
+    print(f"rewrote {len(edits)} use(s) across {len(shared)} name(s)")
+
+    src_stem = os.path.splitext(os.path.basename(src_path))[0]
+    new_stem = os.path.splitext(os.path.basename(new_path))[0]
+    new_src = ('"""' + header.strip() + '"""\n'
+               + "".join(f"import {m}\n" for m in sorted(std & used)) + "\n\n" + body
+               + "\n\n# Bound LAST on purpose. `_az` is only used at call time, and binding it here, after\n"
+               "# every name above exists, is what lets either module be imported first without a\n"
+               "# half-built partner (see the module docstring).\n"
+               f"from . import {src_stem} as _az  # noqa: E402\n")
+    names_txt = "".join(f"    {n},\n" for n in sorted(local_defs))
+    pointer = (f"# ── Moved to {new_stem}.py ──\n"
+               f"# Re-exported so every `{src_stem}.NAME` (private ones included) still resolves. The\n"
+               f"# code there reaches the shared helpers THROUGH this module at call time, so a test\n"
+               f"# that patches one here still reaches it.\n"
+               f"from .{new_stem} import (  # noqa: E402,F401\n{names_txt})\n")
+
+    if not apply:
+        print("(dry run: pass --apply to write)")
+        return
+    skip = set()
+    for a, b in spans:
+        skip.update(range(a, b + 1))
+    out, inserted = [], False
+    for i, line in enumerate(lines, start=1):
+        if i in skip:
+            if not inserted:
+                out.extend(pointer.rstrip("\n").split("\n"))
+                inserted = True
+            continue
+        out.append(line)
+    text, new_text = "\n".join(out), new_src
+    if crlf:
+        text, new_text = text.replace("\n", "\r\n"), new_text.replace("\n", "\r\n")
+    with open(src_path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+    with open(new_path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(new_text)
+    print(f"applied: wrote {new_path} and updated {src_path}")
+    print("next: ruff check both files; run the tests that touch the module; add the new module to")
+    print("      _SPLIT in tests/test_azure_service_split.py; refresh the silent-except baseline if")
+    print("      the block held any (python tests/test_silent_except_ratchet.py --update, total unchanged).")
+
+
+if __name__ == "__main__":
+    main()
