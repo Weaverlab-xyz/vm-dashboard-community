@@ -338,9 +338,13 @@ _SERVICES = {
 
 
 def _read(name):
-    with open(os.path.join(_ROOT, "web_dashboard", "services", name),
-              encoding="utf-8") as fh:
-        return fh.read()
+    """The module AND any module split out of it. This test forbids `asyncio.to_thread` (a call
+    on the shared default executor) in each cloud service, so it must still see the code that
+    left azure_service.py, or a stray call added there would pass unseen."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    return service_source(name)
 
 
 def test_every_cloud_service_routes_through_its_own_pool():

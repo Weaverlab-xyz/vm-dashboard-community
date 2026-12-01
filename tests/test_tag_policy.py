@@ -446,22 +446,29 @@ _INLINE_READERS = ("aws_service.py", "azure_service.py", "gcp_service.py", "oci_
 _DELIBERATELY_EDITABLE = {"purpose"}
 
 
+def _family_source(filename):
+    """A service file AND the modules split out of it: azure_service.py is being split
+    (tests/_service_src.py), and a scan of the original alone would stop seeing the tag
+    reads in the code that moved."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    return service_source(filename)
+
+
 def test_every_key_a_cloud_service_reads_back_is_protected():
     protected = {k.lower() for k in tp.PROTECTED_KEYS}
     missing = set()
     for filename in _INLINE_READERS:
-        with open(os.path.join(_SERVICES, filename), encoding="utf-8") as fh:
-            for key in _INLINE_READ.findall(fh.read()):
-                if key.lower() not in protected | _DELIBERATELY_EDITABLE:
-                    missing.add(f"{filename}: {key}")
+        for key in _INLINE_READ.findall(_family_source(filename)):
+            if key.lower() not in protected | _DELIBERATELY_EDITABLE:
+                missing.add(f"{filename}: {key}")
     assert not missing, (
         "tag keys a cloud service reads back but the editor does not protect:\n  " +
         "\n  ".join(sorted(missing)))
 
 
 def test_the_inline_scan_actually_finds_something():
-    with open(os.path.join(_SERVICES, "azure_service.py"), encoding="utf-8") as fh:
-        found = set(_INLINE_READ.findall(fh.read()))
+    found = set(_INLINE_READ.findall(_family_source("azure_service.py")))
     assert {"purpose", "container-image"} <= found, found
 
 

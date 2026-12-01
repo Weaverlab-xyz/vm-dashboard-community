@@ -1,6 +1,6 @@
 """azure_service.py is being split into sibling modules; these pin that a move changes nothing.
 
-Code leaves azure_service.py for `azure_run_command.py` and `azure_image_promote.py` (more to
+Code leaves azure_service.py for the modules listed in _SPLIT below (more to
 follow, one section at a time). A move is only safe if three things stay true, and none of them
 is obvious from reading a diff:
 
@@ -37,7 +37,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 _SERVICES = os.path.join(_ROOT, "web_dashboard", "services")
-_SPLIT = ("azure_run_command", "azure_image_promote")
+_SPLIT = ("azure_run_command", "azure_image_promote", "azure_managed_nodes", "azure_ot_zoning")
 _PKG = "web_dashboard.services"
 
 

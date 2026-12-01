@@ -62,6 +62,7 @@ def _stub_network_models():
 
 _stub_network_models()
 from web_dashboard.services import azure_nat_service, azure_service as az  # noqa: E402
+from web_dashboard.services import azure_managed_nodes as nodes  # noqa: E402
 from web_dashboard.services import config_service  # noqa: E402
 
 if not getattr(az, "_azure_available", False):
@@ -486,8 +487,11 @@ def test_a_container_node_opens_and_releases_its_subnet():
 
     with _Patch((azure_nat_service, "ensure", ensure), (azure_nat_service, "release", release),
                 (azure_nat_service, "enabled", lambda: True), (az, "_ensure_creds", creds),
-                (az, "_run_vm_container_node_sync", lambda *a: order.append("create") or {}),
-                (az, "_stop_vm_container_node_sync", lambda *a: order.append("delete")),
+                # these two now live in azure_managed_nodes, whose run/stop wrappers call them
+                # from their own module, so they are patched THERE (the shared helpers around
+                # them are still patched on az, which the moved code reaches at call time)
+                (nodes, "_run_vm_container_node_sync", lambda *a: order.append("create") or {}),
+                (nodes, "_stop_vm_container_node_sync", lambda *a: order.append("delete")),
                 (az, "_get_network", lambda c, s: None),
                 (az, "_subnet_of_nic_sync", lambda net, rg, nic: _sid("vm-subnet"))):
         _run(az.run_vm_container_node("rg", "centralus", subnet_id=_sid("vm-subnet"),

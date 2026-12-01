@@ -167,6 +167,15 @@ and tests do not patch (names tests *set* on the module, including imported ones
 `_SPLIT` in `tests/test_azure_service_split.py`, which pins that every old name still resolves,
 either module can be imported first, and a patch still reaches the moved code.
 
+Two kinds of test need a hand after a move, and the second is silent. A test that **patches a
+name defined in the moved block** (`az._run_vm_container_node_sync = fake`) must patch it in the
+new module, where the moved callers now look it up. A test that **scans a service file's source**
+for a rule (`test_cloud_executor` forbids `asyncio.to_thread`; `test_tag_policy` reads inline tag
+keys) keeps passing on the original file while no longer seeing the code that left it. Those read
+through `tests/_service_src.py` (`service_source("azure_service")`), which returns the module plus
+every module split out of it, found by the `from . import azure_service as _az` marker, so a new
+split is covered the moment it exists.
+
 ## What to avoid
 
 - Adding dependencies to [web_dashboard/requirements.txt](web_dashboard/requirements.txt)
