@@ -540,9 +540,9 @@ def test_the_vms_tab_colspan_matches_its_header_count():
 def test_the_page_posts_the_opt_in_list_and_the_run_separately():
     """Ticking a guest is a PERMISSION change and must not wait for a file to be chosen:
     an operator ticks, then presses Broker, then comes back to run something."""
-    with open(os.path.join(_ROOT, "web_dashboard", "templates", "pov", "detail.html"),
-              encoding="utf-8") as fh:
-        src = fh.read()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_source
+    src = page_source("pov/detail.html")    # template + static/js/pov_detail.js
     assert "run: false" in src, "the opt-in save does not post run:false"
     assert "run: true" in src, "the step run does not post run:true"
     # The refusals name their remedy, so the page must show them rather than a status code.

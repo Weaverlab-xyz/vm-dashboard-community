@@ -38,8 +38,13 @@ sys.path.insert(0, _ROOT)
 
 
 def _read(*parts):
+    """A file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (containers/index.html is static/js/containers.js)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
     with open(os.path.join(_ROOT, *parts), encoding="utf-8") as fh:
-        return fh.read()
+        text = fh.read()
+    return text + page_scripts(text)
 
 
 def _tpl(*parts):

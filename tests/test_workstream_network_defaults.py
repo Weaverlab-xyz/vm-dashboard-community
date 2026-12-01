@@ -147,8 +147,14 @@ def test_a_member_sets_them_an_outsider_does_not_and_it_is_audited():
 
 
 def _src(*parts):
+    """The file's text; for a template, the page it renders: its own text plus the
+    static/js script it loads (aws/index.html is static/js/aws_page.js)."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _settings_src import page_scripts
     with open(os.path.join(_ROOT, "web_dashboard", *parts), encoding="utf-8") as fh:
-        return fh.read()
+        text = fh.read()
+    return text + page_scripts(text)
 
 
 def test_each_form_fills_after_its_region_loads_and_can_save():

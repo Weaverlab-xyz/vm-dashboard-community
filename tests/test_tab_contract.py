@@ -138,6 +138,16 @@ def _state_pages():
             m = re.search(r"\.\.\.tabState\(\[([^\]]*)\]\)", src)
             if m:
                 yield rel, src, set(re.findall(r"'([\w-]+)'", m.group(1)))
+                continue
+            # The same list built in the script, where a feature flag adds a tab:
+            #   const tabs = ['a', 'b'];  if (flags.x) tabs.push('c');  ...tabState(tabs)
+            # (a static script cannot hold the Jinja gate the literal form used).
+            m = re.search(r"\.\.\.tabState\((\w+)\)", src)
+            lit = m and re.search(rf"const {m.group(1)} = \[([^\]]*)\];", src)
+            if lit:
+                slugs = set(re.findall(r"'([\w-]+)'", lit.group(1)))
+                slugs |= set(re.findall(rf"{m.group(1)}\.push\('([\w-]+)'\)", src))
+                yield rel, src, slugs
 
 
 def test_the_cloud_pages_are_on_the_contract():

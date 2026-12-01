@@ -72,10 +72,10 @@ def page_scripts(text):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out = ""
     for name in dict.fromkeys(_STATIC_JS.findall(text)):
-        if name in _GLOBAL_JS:
-            continue
-        with open(os.path.join(root, "web_dashboard", "static", "js", name),
-                  encoding="utf-8") as fh:
+        path = os.path.join(root, "web_dashboard", "static", "js", name)
+        if name in _GLOBAL_JS or not os.path.isfile(path):
+            continue        # not a page script, or text that only QUOTES static_url
+        with open(path, encoding="utf-8") as fh:
             out += "\n" + fh.read()
     return out
 
