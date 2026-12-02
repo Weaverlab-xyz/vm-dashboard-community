@@ -44,6 +44,7 @@ _SPLITS = {
     "azure_service": ("azure_run_command", "azure_image_promote", "azure_managed_nodes",
                       "azure_ot_zoning", "azure_aci_runners"),
     "aws_service": ("aws_image_promote", "aws_ecs_runners"),
+    "cloud_database_service": ("clouddb_tf_inputs",),
 }
 
 
@@ -183,7 +184,9 @@ def test_moved_code_reaches_shared_names_only_through__az():
                     isinstance(x, ast.Name) and x.id == "_az" for x in ast.walk(n.value)):
                 problems.append(f"{mod_name}: line {n.lineno} aliases something from _az at "
                                 f"import time; look it up as _az.NAME where it is used")
-        allowed = _defined_here(tree) | set(dir(builtins))
+        # `__conditional_annotations__` is an implicit global Python 3.14's symbol table reports for a
+        # module that has annotated module-level assignments; it is the interpreter's, not a shared name.
+        allowed = _defined_here(tree) | set(dir(builtins)) | {"__conditional_annotations__"}
         stray = sorted(_global_refs(symtable.symtable(source, mod_name, "exec")) - allowed)
         if stray:
             problems.append(f"{mod_name}: uses globals it neither defines nor imports: {stray} "
@@ -274,6 +277,23 @@ def test_a_patch_on_azure_service_reaches_the_moved_aci_code():
             raise AssertionError("a failing delete did not raise azure_service.AzureError")
     finally:
         az._get_aci = saved
+
+
+def test_a_patch_on_cloud_database_service_reaches_the_moved_tf_input_code():
+    """clouddb_tf_inputs reads settings through `_cfg` on cloud_database_service at call time, so a
+    test that swaps `_cfg` there still changes what the moved `_atlas_tier` returns, and the
+    re-export is the same object."""
+    from web_dashboard.services import cloud_database_service as cds
+    from web_dashboard.services import clouddb_tf_inputs as ti
+
+    saved = cds._cfg
+    cds._cfg = lambda key, *a, **k: "m10" if key == "atlas_default_tier" else ""
+    try:
+        assert ti._atlas_tier(None) == "M10"
+        assert ti._atlas_tier("m30") == "M30"
+    finally:
+        cds._cfg = saved
+    assert cds._atlas_tier is ti._atlas_tier
 
 
 def test_a_patch_on_aws_service_reaches_the_moved_promote_code():
