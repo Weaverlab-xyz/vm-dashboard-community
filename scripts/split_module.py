@@ -81,8 +81,13 @@ def _top_level_names(stmts):
 
 
 def _locally_bound(tree):
-    """Every name bound anywhere inside the block: parameters, loop targets, `as` names..."""
-    bound = set()
+    """Names bound anywhere inside the block, as (bound, imported).
+
+    `bound` is parameters, loop targets, `as` names, assignments and nested defs. `imported` is
+    names bound ONLY by an import statement (a function-local `import time`), kept apart
+    because that is a different case: it can be the very same module the source imports at the
+    top, which is not ambiguous, whereas a parameter called `logger` is."""
+    bound, imported = set(), set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
             bound.add(n.id)
@@ -91,10 +96,33 @@ def _locally_bound(tree):
         elif isinstance(n, ast.ExceptHandler) and n.name:
             bound.add(n.name)
         elif isinstance(n, (ast.Import, ast.ImportFrom)):
-            bound |= {(a.asname or a.name).split(".")[0] for a in n.names}
+            imported |= {(a.asname or a.name).split(".")[0] for a in n.names}
         elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             bound.add(n.name)
-    return bound
+    return bound, imported - bound
+
+
+def _uncovered_loads(tree):
+    """Names read somewhere that no enclosing function imports for itself.
+
+    A function that does its own `import time` needs nothing from the file's top; one that just
+    says `time.sleep(...)` relies on a module-level name, which the new file must then provide."""
+    uncovered = set()
+
+    def visit(node, covered):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                local = {(a.asname or a.name).split(".")[0] for n in ast.walk(child)
+                         if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+                visit(child, covered | local)
+            else:
+                if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load) \
+                        and child.id not in covered:
+                    uncovered.add(child.id)
+                visit(child, covered)
+
+    visit(tree, set())
+    return uncovered
 
 
 def main():
@@ -112,19 +140,33 @@ def main():
     tree = ast.parse(moved)
 
     local_defs = _top_level_names(tree.body)
-    bound = _locally_bound(tree)
-    src_names = _top_level_names(ast.parse("\n".join(lines)).body)
+    bound, imported = _locally_bound(tree)
+    src_tree = ast.parse("\n".join(lines))
+    src_names = _top_level_names(src_tree.body)
     loads = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
     used = {n.id for n in loads}
     builtin_names = set(dir(builtins))
-    std = set(stdlib)
+
+    # A function-local `import time` of a module the source ALSO imports plainly at the top
+    # (`import time`) is the same module either way, so it is not ambiguous. The new file
+    # imports it at the top too, which also covers a function that relies on the global with
+    # no local import of its own. Any other import that shadows a source global still stops.
+    src_plain = {n_.asname or n_.name for st in src_tree.body if isinstance(st, ast.Import)
+                 for n_ in st.names if "." not in n_.name and n_.asname is None}
+    benign = {u for u in imported if u in src_plain}      # same module as the source's top import
+    needs_top = benign & _uncovered_loads(tree)           # ...but only if something relies on it
+    auto_std = {u for u in used if u in needs_top and u not in local_defs}
+    std = set(stdlib) | auto_std
 
     shared = sorted(u for u in used if u in src_names and u not in local_defs
-                    and u not in std and u not in builtin_names and u not in bound)
-    collisions = sorted(u for u in used if u in src_names and u in bound
+                    and u not in std and u not in builtin_names
+                    and u not in bound and u not in imported)
+    collisions = sorted(u for u in used if u in src_names
+                        and (u in bound or (u in imported and u not in benign))
                         and u not in local_defs and u not in std)
     unresolved = sorted(u for u in used if u not in src_names and u not in local_defs
-                        and u not in builtin_names and u not in std and u not in bound)
+                        and u not in builtin_names and u not in std
+                        and u not in bound and u not in imported)
 
     print(f"moved: {sum(b - a + 1 for a, b in spans)} lines | defines {len(local_defs)} names")
     print("shared names (rewritten to _az.NAME):", shared)

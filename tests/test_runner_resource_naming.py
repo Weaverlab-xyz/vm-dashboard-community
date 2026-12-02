@@ -55,8 +55,11 @@ def _find_assignment(fn_node, target):
 
 def test_runner_fallback_names_are_unique_per_invocation():
     for module, fn_name, target in _LAUNCHERS:
-        path = os.path.join(_SERVICES, module)
-        tree = ast.parse(open(path, encoding="utf-8").read())
+        # the module AND any module split out of it: azure_service.py's ACI runners moved to
+        # azure_aci_runners.py (see tests/_service_src.py), and the launcher is still this rule's subject
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from _service_src import service_source
+        tree = ast.parse(service_source(module))
         fn = _find_function(tree, fn_name)
         assert fn is not None, f"{module}: {fn_name} not found — did the launcher move?"
         value = _find_assignment(fn, target)

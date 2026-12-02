@@ -34,8 +34,11 @@ Base.metadata.create_all(bind=engine)   # the dispatcher reads runner config
 
 
 def _src(name):
-    with open(os.path.join(_ROOT, "web_dashboard", "services", name), encoding="utf-8") as f:
-        return f.read()
+    """A service file AND the modules split out of it: the ACI runner moved out of
+    azure_service.py (tests/_service_src.py), and its flag ordering is still this test's subject."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    return service_source(name)
 
 
 def test_windows_target_per_cloud():
