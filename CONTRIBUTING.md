@@ -176,6 +176,12 @@ through `tests/_service_src.py` (`service_source("azure_service")`), which retur
 every module split out of it, found by the `from . import azure_service as _az` marker, so a new
 split is covered the moment it exists.
 
+One more gate is keyed by file: `scripts/ci/pyright_baseline.json`. The pyright ratchet records
+known findings per file, so a baselined finding that sits in the moved block shows up as a *new*
+finding in the new file and fails CI, while the old entry goes stale. `split_module.py` says when
+its source file has baselined findings; move those entries to the new file in the same PR (the
+baseline has no line numbers, so check which ones belong to the block).
+
 ## What to avoid
 
 - Adding dependencies to [web_dashboard/requirements.txt](web_dashboard/requirements.txt)
