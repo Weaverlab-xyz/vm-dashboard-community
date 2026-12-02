@@ -38,6 +38,12 @@ _ENTRYPOINT = os.path.join(_ROOT, "runners", "promote", "entrypoint.py")
 
 
 def _tree(path):
+    """Parsed source. For a service module, the module AND any module split out of it (the ECS
+    promote launcher moved out of aws_service.py; see tests/_service_src.py)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    if os.path.dirname(path).endswith(os.path.join("web_dashboard", "services")):
+        return ast.parse(service_source(os.path.basename(path)), path)
     return ast.parse(open(path, encoding="utf-8").read(), path)
 
 

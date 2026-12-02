@@ -151,7 +151,7 @@ is the operator-facing flow. Update both when adding a target.
 
 `services/azure_service.py`, `gcp_service.py`, `aws_service.py`, `k8s_service.py` and
 `cloud_database_service.py` are 5,000–6,000 lines each and are being split into sibling
-modules one section at a time (`_SPLIT` in `tests/test_azure_service_split.py` lists the ones
+modules one section at a time (`_SPLITS` in `tests/test_service_split.py` lists the ones
 done so far). Callers and tests keep using `azure_service.NAME`: the original re-exports every
 moved name, as the same object.
 
@@ -164,7 +164,7 @@ would silently stop reaching the code. Do not hand-edit a move; use
 ambiguous one, and explains what to check first. Pick sections nothing else in the module calls
 and tests do not patch (names tests *set* on the module, including imported ones like
 `asyncio`), run the tests that touch the module before and after, and add the new module to
-`_SPLIT` in `tests/test_azure_service_split.py`, which pins that every old name still resolves,
+`_SPLITS` in `tests/test_service_split.py`, which pins that every old name still resolves,
 either module can be imported first, and a patch still reaches the moved code.
 
 Two kinds of test need a hand after a move, and the second is silent. A test that **patches a
