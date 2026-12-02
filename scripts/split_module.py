@@ -236,6 +236,24 @@ def main():
                  f"decorator or base): {at_import}. `_az` does not exist yet at that point; give the "
                  "new file a direct import of each, or move the thing that defines them too.")
 
+    # The pyright ratchet (scripts/ci/pyright_ratchet.py) keys its baseline by FILE. A baselined
+    # finding that sits in the moved block turns into a NEW finding in the new file and fails CI
+    # (the baseline entry under the old file goes stale). The tool cannot tell which findings are in
+    # the block, since the baseline has no line numbers, so it says when the source has any.
+    baseline_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ci", "pyright_baseline.json")
+    if os.path.exists(baseline_path):
+        import json
+        with open(baseline_path, encoding="utf-8") as fh:
+            recorded = json.load(fh)
+        rel_src = os.path.relpath(src_path).replace("\\", "/")
+        held = {k: n for k, n in recorded.items() if k.split("|", 1)[0] == rel_src}
+        if held:
+            print(f"NOTE: scripts/ci/pyright_baseline.json records {sum(held.values())} finding(s) under "
+                  f"{rel_src}. If any sit in the moved block they will fail CI as NEW findings in the new "
+                  "file: move those entries to it (the ratchet keys by file). Messages:")
+            for k, n in sorted(held.items()):
+                print(f"        {n}x {k.split('|', 2)[2][:100]}")
+
     # rewrite shared Name loads bottom-to-top so earlier offsets stay valid
     mlines = moved.split("\n")
     edits = sorted(((n.lineno, n.col_offset, n.id) for n in loads if n.id in shared), reverse=True)
