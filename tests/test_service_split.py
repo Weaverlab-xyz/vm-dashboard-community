@@ -44,6 +44,7 @@ _SPLITS = {
     "azure_service": ("azure_run_command", "azure_image_promote", "azure_managed_nodes",
                       "azure_ot_zoning", "azure_aci_runners"),
     "aws_service": ("aws_image_promote", "aws_ecs_runners"),
+    "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
 }
 
 
@@ -339,6 +340,77 @@ def test_a_patch_on_aws_service_reaches_the_moved_ecs_runner_code():
     finally:
         aw._to_thread = saved
     assert seen == [er._run_ecs_ansible_sync], \
+        f"the patched _to_thread was not the one the moved code called: {seen}"
+
+
+def test_a_patch_on_gcp_service_reaches_the_moved_promote_code():
+    """gcp_image_promote takes its credentials and project from `_gcp_creds` and `_cfg` on
+    gcp_service at call time (the helpers tests patch), so a swap there must reach it."""
+    from google.cloud import storage as gcs
+    from web_dashboard.services import gcp_service as gp
+    from web_dashboard.services import gcp_image_promote as ip
+
+    seen = {}
+
+    class _Blob:
+        def delete(self):
+            seen["deleted"] = True
+
+    class _Bucket:
+        def __init__(self, name):
+            seen["bucket"] = name
+
+        def blob(self, name):
+            seen["object"] = name
+            return _Blob()
+
+    class _Client:
+        def __init__(self, credentials=None, project=None):
+            seen["credentials"], seen["project"] = credentials, project
+
+        def bucket(self, name):
+            return _Bucket(name)
+
+    saved = (gp._gcp_creds, gp._cfg, gcs.Client)
+    gp._gcp_creds = lambda: "patched-creds"
+    gp._cfg = lambda key, *a, **k: "patched-project"
+    gcs.Client = _Client
+    try:
+        ip._delete_gcs_object_sync("stage-bucket", "stage/object.tar.gz")
+    finally:
+        gp._gcp_creds, gp._cfg, gcs.Client = saved
+    assert seen == {"credentials": "patched-creds", "project": "patched-project",
+                    "bucket": "stage-bucket", "object": "stage/object.tar.gz", "deleted": True}, \
+        f"the patched helpers on gcp_service did not reach the moved code: {seen}"
+
+
+def test_a_patch_on_gcp_service_reaches_the_moved_cloud_run_runner_code():
+    """The same proof for gcp_cloud_run_runners: `_to_thread` is looked up on gcp_service at call
+    time, and a failure comes back as gcp_service's own GCPError."""
+    import asyncio
+    from web_dashboard.services import gcp_service as gp
+    from web_dashboard.services import gcp_cloud_run_runners as cr
+
+    seen = []
+
+    async def _boom(fn, *args, **kwargs):
+        seen.append(fn)
+        raise RuntimeError("boom")
+
+    saved = gp._to_thread
+    gp._to_thread = _boom
+    try:
+        try:
+            asyncio.run(cr.run_cloud_run_k8s_task(
+                project_id="p", region="us-central1", image="i", command="kubectl get ns",
+                kubeconfig_b64="", job_id="j"))
+        except gp.GCPError as exc:
+            assert "Failed to run Cloud Run k8s task: boom" in str(exc), exc
+        else:
+            raise AssertionError("a failure was not translated into gcp_service.GCPError")
+    finally:
+        gp._to_thread = saved
+    assert seen == [cr._run_cloud_run_k8s_sync], \
         f"the patched _to_thread was not the one the moved code called: {seen}"
 
 
