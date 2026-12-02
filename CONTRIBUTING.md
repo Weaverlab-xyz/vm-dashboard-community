@@ -151,8 +151,8 @@ is the operator-facing flow. Update both when adding a target.
 
 `services/azure_service.py`, `gcp_service.py`, `aws_service.py`, `k8s_service.py` and
 `cloud_database_service.py` are 5,000–6,000 lines each and are being split into sibling
-modules one section at a time (`azure_run_command.py` and `azure_image_promote.py` are the
-first two). Callers and tests keep using `azure_service.NAME`: the original re-exports every
+modules one section at a time (`_SPLIT` in `tests/test_azure_service_split.py` lists the ones
+done so far). Callers and tests keep using `azure_service.NAME`: the original re-exports every
 moved name, as the same object.
 
 The rule that makes a move safe is that the moved code looks shared helpers up as

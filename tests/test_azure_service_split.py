@@ -37,7 +37,8 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 _SERVICES = os.path.join(_ROOT, "web_dashboard", "services")
-_SPLIT = ("azure_run_command", "azure_image_promote", "azure_managed_nodes", "azure_ot_zoning")
+_SPLIT = ("azure_run_command", "azure_image_promote", "azure_managed_nodes", "azure_ot_zoning",
+          "azure_aci_runners")
 _PKG = "web_dashboard.services"
 
 
@@ -213,6 +214,48 @@ def test_a_patch_on_azure_service_reaches_the_moved_promote_code():
         az._get_compute, az._IMAGE_CREATE_TIMEOUT_S = saved
     assert calls == [("rg", "img")], \
         f"the patched _get_compute was not the one the moved code called: {calls}"
+
+
+def test_a_patch_on_azure_service_reaches_the_moved_aci_code():
+    """The same proof for azure_aci_runners: its client comes from `_get_aci`, looked up on
+    azure_service at call time, and its failures are azure_service's own AzureError."""
+    from web_dashboard.services import azure_service as az
+    from web_dashboard.services import azure_aci_runners as ar
+
+    calls = []
+
+    class _Poller:
+        def __init__(self, boom):
+            self.boom = boom
+
+        def result(self):
+            if self.boom:
+                raise RuntimeError("boom")
+
+    class _Groups:
+        def __init__(self, boom):
+            self.boom = boom
+
+        def begin_delete(self, rg, name):
+            calls.append((rg, name))
+            return _Poller(self.boom)
+
+    saved = az._get_aci
+    try:
+        az._get_aci = lambda cred, sub: types.SimpleNamespace(container_groups=_Groups(False))
+        ar._stop_aci_container_group_sync(None, "sub", "rg", "grp")
+        assert calls == [("rg", "grp")], \
+            f"the patched _get_aci was not the one the moved code called: {calls}"
+
+        az._get_aci = lambda cred, sub: types.SimpleNamespace(container_groups=_Groups(True))
+        try:
+            ar._stop_aci_container_group_sync(None, "sub", "rg", "grp")
+        except az.AzureError as exc:
+            assert "Failed to stop ACI container grp: boom" in str(exc), exc
+        else:
+            raise AssertionError("a failing delete did not raise azure_service.AzureError")
+    finally:
+        az._get_aci = saved
 
 
 if __name__ == "__main__":
