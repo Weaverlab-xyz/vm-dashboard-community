@@ -53,6 +53,15 @@ def _read(path):
     return open(path, encoding="utf-8").read()
 
 
+def _clouddb_source():
+    """cloud_database_service.py AND the modules split out of it (clouddb_views, ...): the code
+    this test reads moved, and a scan of the original alone would stop seeing it."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    return service_source("cloud_database_service")
+
+
 def _endpoint():
     """The adapter-pair handler's source. Anchored on the route decorator, not the
     path string — that also appears in the module's route list up top."""
@@ -308,8 +317,7 @@ def test_the_ui_and_the_service_cannot_disagree_about_which_engine_is_ephemeral(
                              "entitle_registration_service.py"))
     assert "allow_creating = _DB_ALLOW_CREATING_ACCOUNTS[engine]" in svc
     assert '"mysql": False' in svc, "MySQL's connector assigns standing roles"
-    clouddb = _read(os.path.join(_ROOT, "web_dashboard", "services",
-                                 "cloud_database_service.py"))
+    clouddb = _clouddb_source()
     assert '"entitle_mints": _entitle_connector_mints(r.engine, r.provider)' in clouddb
 
 
@@ -326,8 +334,7 @@ def test_every_key_the_button_reads_is_one_the_row_projection_declares():
     """_serialize is pure and takes no Session, so adapter_fn_id/adapter_status are
     declared there and filled in by list_databases. A key only list_databases supplies
     would read as undefined on a page served any other way."""
-    svc = _read(os.path.join(_ROOT, "web_dashboard", "services",
-                             "cloud_database_service.py"))
+    svc = _clouddb_source()
     projection = svc.split("def _serialize(")[1].split("\ndef ")[0]
     cell = _action_cell()
     for key in sorted(set(re.findall(r"\bd\.(adapter_[a-z_]+)", cell))):

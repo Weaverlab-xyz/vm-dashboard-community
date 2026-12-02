@@ -309,11 +309,17 @@ def test_the_api_preflight_uses_that_same_function():
     assert "cloud_db_adapter_service.adapter_ineligible_reason(row)" in source
 
 
+def _clouddb_source():
+    """cloud_database_service.py AND the modules split out of it (clouddb_views, ...): the code
+    this test reads moved, and a scan of the original alone would stop seeing it."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    return service_source("cloud_database_service")
+
+
 def test_the_row_projection_offers_the_button_from_that_same_function():
-    source = open(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
-                     "web_dashboard", "services", "cloud_database_service.py"),
-        encoding="utf-8").read()
+    source = _clouddb_source()
     assert "cloud_db_adapter_service.adapter_ineligible_reason(r) is None" in source
 
 
@@ -368,10 +374,7 @@ def test_the_button_path_deploys_an_armed_adapter():
 def test_the_provision_path_routes_by_adapter_required():
     """The branch in cloud_database_service must key off this module, so the two
     cannot disagree about which engines the native connector can serve."""
-    source = open(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
-                     "web_dashboard", "services", "cloud_database_service.py"),
-        encoding="utf-8").read()
+    source = _clouddb_source()
     assert "cloud_db_adapter_service.adapter_required(engine)" in source
     assert "_pair_adapter(" in source
 

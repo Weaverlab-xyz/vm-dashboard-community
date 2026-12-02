@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Move line ranges of a big service module into a new sibling module, mechanically.
 
-    python scripts/split_module.py SRC NEW RANGES HEADER [--stdlib=re,time,...] [--apply]
+    python scripts/split_module.py SRC NEW RANGES HEADER [--stdlib=re,time,...] [--direct=Name,...] [--apply]
 
       SRC     the module to take code out of, e.g. web_dashboard/services/azure_service.py
       NEW     the module to create, e.g. web_dashboard/services/azure_run_command.py
@@ -9,6 +9,7 @@
               through the end of its last definition; the tool will not guess boundaries)
       HEADER  the new module's docstring, or @FILE to read it from a file
       --stdlib  stdlib modules the moved code uses, which the new file imports for itself
+      --direct  non-stdlib names read at def time (annotations) that the new file imports itself
       --apply   write the files; without it this only reports what it would do (a dry run)
 
 Why a tool and not a hand edit. A large module is a pile of functions that call shared helpers,
@@ -210,12 +211,19 @@ def main():
     # `from datetime import datetime`: import them in the new file too, rather than reaching for
     # them through the source. Nothing useful can patch them, and an annotation such as
     # `Optional[str]` is evaluated when the function is DEFINED, before `_az` is bound.
+    # `--direct=CloudDatabase,Session` does the same for names that are NOT stdlib (an ORM class
+    # used in an annotation): the new file repeats the source's own `from ... import` for them.
+    direct = set()
+    for a in sys.argv:
+        if a.startswith("--direct="):
+            direct = {x for x in a.split("=", 1)[1].split(",") if x}
     std_from = {}
     for st in src_tree.body:
-        if isinstance(st, ast.ImportFrom) and st.level == 0 and st.module \
-                and st.module.split(".")[0] in sys.stdlib_module_names:
+        if isinstance(st, ast.ImportFrom) and st.module:
+            is_std = st.level == 0 and st.module.split(".")[0] in sys.stdlib_module_names
             for al in st.names:
-                std_from[al.asname or al.name] = (st.module, al.name, al.asname)
+                if is_std or (al.asname or al.name) in direct:
+                    std_from[al.asname or al.name] = ("." * st.level + st.module, al.name, al.asname)
     reimport = sorted(u for u in shared if u in std_from)
     shared = [u for u in shared if u not in std_from]
     at_import = sorted(set(shared) & _import_time_names(tree))
