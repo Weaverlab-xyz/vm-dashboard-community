@@ -26,6 +26,7 @@ reachable by path, and from here.
 | [Oracle and MongoDB engines](oracle-mongodb-engines.md) | you are adding Oracle or MongoDB to a database layer, or swapping their tcp tunnels for PRA 26.3's dedicated ones. All five slices are built; live validation and PRA 26.3's dedicated tunnels remain. |
 | [The dashboard deploys `bt-dbops`](ps-dbops-cloud-run.md) | you are working on the in-VPC service the Cloud SQL rotation plugin calls. |
 | [The demo cells we do not have](next-demo-cells.md) | you are deciding what to build after the network cell, or wondering why a role you expected to find has no page. Nothing in it is built. |
+| [Splitting the next large modules](module-splits.md) | you are about to split `cloud_database_service.py`, `k8s_service.py` or the remote agent, or want to know why the agent is not being split yet. A spike: proposed maps and patch inventory, nothing moved. |
 
 Two more design notes sit with the profile they belong to, in
 [profiles/pov/design/](../profiles/pov/design/README.md).
