@@ -1,0 +1,128 @@
+# Splitting the next large modules
+
+> **Audience:** contributor · **Profile:** `both` · **Read this when:** you are about to split `cloud_database_service.py`, `k8s_service.py` or `runners/agent/agent.py`, or you want to know why one of them is not being split yet.
+
+Azure, AWS and GCP service modules have each been split with `scripts/split_module.py` (see
+CONTRIBUTING.md, "Splitting a large service module"). This note is the analysis for the
+three that remain. It is a spike: **no code moves here**, only a proposed map for each,
+the risks the call graph and the tests expose, and the order to do them in.
+
+## How the maps were found
+
+Section banners mislead; call graphs do not. Each module's top-level names became nodes,
+an edge means "A's body mentions B", and:
+
+1. **Hubs come out first.** A name called from many places (the logger, the config reader,
+   the error class, the thread shim) is shared infrastructure. It stays in the original
+   module as the **core**, and moved code reaches it as `_az.NAME` at call time.
+2. **Louvain on the rest** gives the candidate modules.
+3. **A map is judged by**: lines moved, calls that cross a boundary (each one becomes an
+   `_az.` hop), test files that touch each part, and the **patch inventory**.
+
+**What actually breaks a test patch.** Only this: a name tests *set*, defined in a moved
+block, and *called from inside the same moved block*. After the move that call resolves
+in the new module's own globals, so a patch on the original no longer reaches it. A call
+from another module is safe either way. (An earlier version of the analysis had this
+inverted; the corrected rule is what the numbers below use.)
+
+The hub threshold matters: 12 callers for `cloud_database_service`, 6 for `k8s_service`
+(its core is tiny at 12, which glues unrelated families together).
+
+## `cloud_database_service.py` — split (5,404 lines)
+
+Core: 4 names, 50 lines (`logger`, `_cfg`, `CloudDatabaseError`, `connection_db_name`).
+18% of call weight crosses a community boundary.
+
+| New module | Lines | Names | Test files | Notes |
+|---|---|---|---|---|
+| `clouddb_ps_onboarding` | 1,435 | 36 | 8 | Password Safe managed-system and account onboarding. Largest slice; do last. |
+| `clouddb_fa_sql` | 680 | 14 | 4 | Functional-account SQL. Calls `ps_onboarding` 7 times, so it follows it. |
+| `clouddb_tf_inputs` | 398 | 10 | 3 | Terraform variable building. No patched names; the easy first slice. |
+| `clouddb_entitle` | 380 | 12 | 2 | Entitle registration. Internal danger: `_provision_job_for`. |
+| `clouddb_views` | 193 | 12 | 3 | Read-side shaping for pages. |
+| `clouddb_jump_prep` | 109 | 5 | 2 | Small; fold into `clouddb_entitle` or leave if it stays under the bar. |
+| *stays* | 1,737 | 60 | 14 | Orchestration, power, decommission, the public facade. |
+
+Calls between two moved modules: 17. Moved → staying: 156.
+
+**Patch inventory** (names tests might set; over-inclusive): `_provision_job_for` (2 files),
+`start_decommission` (2), and nine single-file names (`_create_db_managed_user`,
+`_stash_on_job`, `_onboard_ps_managed_systems`, `register_database`, `run_power`,
+`start_power`, `_cfg`, `_to_thread`, `VALID_PS_DB_ACTIONS`).
+
+Internal-danger names, where a test sets the name and the same new module calls it:
+
+- `_provision_job_for` (entitle), `_stash_on_job` (ps_onboarding), `_create_db_managed_user`.
+
+Two ways out, per name: **retarget the test** to patch the new module, or **keep the name
+in the core** so every caller reaches it as `_az.NAME`. Prefer keeping it in the core when
+several tests patch it; retarget when exactly one does. A `--late` option on the tool
+(rewrite same-module calls to `_az.NAME` too) is possible, but it would make a moved block
+read differently from its neighbours, so only add it if the retarget list grows.
+
+Order: `tf_inputs` → `views` → `entitle` → `fa_sql` → `ps_onboarding`. One PR each.
+
+## `k8s_service.py` — split (4,904 lines)
+
+At 12 hubs the core is almost empty and everything glues together; at **6** it is 8 names,
+125 lines (`logger`, `K8sError`, `_cfg`, `resolve_kubeconfig`, `_to_thread`,
+`_runner_kubeconfig`, `_on_agent`, `K8S_OIDC_PROVIDERS`). 19% crossing.
+
+| New module | Lines | Names | Test files | Notes |
+|---|---|---|---|---|
+| `k8s_provision` | 943 | 27 | 7 | Create/register/decommission, Terraform milestones, rollback. The big one; 8 app files import from it. |
+| `k8s_runner_ops` | 603 | 17 | 1 | Applying and deleting manifests via the runner; agent-brokered installs. |
+| `k8s_tunnels` | 466 | 14 | 1 | PRA/API tunnel and console registration. |
+| `k8s_impersonation` | 348 | 18 | 1 | Entitle impersonator RBAC, EKS group mapping, federated provider. |
+| `k8s_kubeconfigs` | 347 | 19 | 4 | OIDC, Entra, Dex, tunnel kubeconfig builders. Internal danger: `stored_kubeconfig`. |
+| `k8s_sa_tokens` | 250 | 10 | 2 | ServiceAccount token minting. |
+| `k8s_eso` | 157 | 7 | 1 | External Secrets Operator delivery. |
+| *stays* | 1,188 | 73 | 13 | Core plus the facade and what nothing owns. |
+
+Calls between two moved modules: 25. Moved → staying: 334, so the staying module is the
+hub and each move is mostly `_az.` hops into it — the same shape as the Azure splits.
+
+**Patch inventory** (17 names tests might set): `_cfg` (6 files), `resolve_kubeconfig`
+(6), `_runner_kubeconfig` (2), `apply_ps_rotator_rbac` (2), `start_decommission` (2),
+`stored_kubeconfig` (2), and 11 single-file names. `_cfg`, `resolve_kubeconfig` and
+`_runner_kubeconfig` are core, so they stay put and moved code reaches them late-bound.
+
+Order: `eso` → `sa_tokens` → `tunnels` → `impersonation` → `runner_ops` → `kubeconfigs`
+→ `provision`. `provision` last because it is the most imported and carries the most tests.
+
+## `runners/agent/agent.py` — not now (6,933 lines)
+
+The call graph would split it. The surrounding contracts say not yet:
+
+- **Module identity.** About 35 tests load the file by *path* (`spec_from_file_location`),
+  not by package name. A sibling module would have to be found from that path, and a
+  moved name would be a different object in each test's private load.
+- **Shipping coupling.** The Dockerfile, CI and the self-updater all treat the agent as
+  one file. A second file changes what is copied, what is hashed and what the updater
+  replaces.
+- **Vendored canonicalization.** A contract test pins the vendored copy of the
+  canonicalization code byte-for-byte; moving code near it makes that test the first
+  casualty.
+
+Prerequisites before a split is worth proposing: (1) make the agent a package on disk
+with a stable import name, (2) teach the updater and Dockerfile about it, (3) move the
+~35 path-loading tests to the package name. Each is useful on its own. Do them first;
+re-run the clustering after, because the map above would not survive (1).
+
+## Process commitments
+
+- **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
+- Each slice runs the same protocol as the earlier splits: tests touching the module
+  before and after, the full per-file sweep compared with clean `main` by failing test
+  names, a planted-bug check that a patch still reaches moved code, `ruff` repo-wide.
+- Add each new module to `_SPLITS` in `tests/test_service_split.py`, and move any
+  pyright-baseline entries and silent-except baseline entries with the code.
+- Annotations in moved code are not evaluated at definition time on Python 3.14 but are
+  on 3.12; a `_az.X` inside an annotation would break the 3.12 image. The tool's
+  shared-name rewrite must not touch annotations; check this on the first slice.
+
+## Not verified
+
+The maps come from static analysis of Python 3.14 syntax trees. Nothing was run on
+Python 3.12 (the production runtime) and local pyright was blocked, so both are checked
+by CI on the first slice, not by this note.
