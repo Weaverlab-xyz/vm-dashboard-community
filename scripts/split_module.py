@@ -227,6 +227,11 @@ def main():
         print("stdlib from-imports re-imported    :", reimport)
     if std - used:
         print("note: --stdlib names the block never uses:", sorted(std - used))
+    if "_az" in bound | imported | local_defs:
+        # The new file's alias for the source module. A local called `_az` (cloud_database_service
+        # kept an Azure settings dict under that name) would shadow it and make every
+        # `_az.NAME` in that function an UnboundLocalError. Rename the local first.
+        sys.exit("STOP: the block binds a name `_az`, which the new module uses for the source module")
     if collisions:
         sys.exit(f"STOP: the block binds a name that is ALSO a global of the source: {collisions}")
     if unresolved:

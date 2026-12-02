@@ -176,6 +176,13 @@ through `tests/_service_src.py` (`service_source("azure_service")`), which retur
 every module split out of it, found by the `from . import azure_service as _az` marker, so a new
 split is covered the moment it exists.
 
+Three small things the tool cannot decide for you. A moved annotation like `Optional[str]` is not
+rewritten to `_az.Optional`: Python 3.12 evaluates annotations when the `def` runs, before `_az`
+exists, so the new file imports `Optional` itself and starts with `from __future__ import
+annotations`. A local variable named `_az` in the moved code is refused (it would shadow the alias).
+And the maps for the modules still to split are in
+[docs/design/module-splits.md](docs/design/module-splits.md).
+
 One more gate is keyed by file: `scripts/ci/pyright_baseline.json`. The pyright ratchet records
 known findings per file, so a baselined finding that sits in the moved block shows up as a *new*
 finding in the new file and fails CI, while the old entry goes stale. `split_module.py` says when
