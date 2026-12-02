@@ -1,28 +1,29 @@
-"""azure_service.py is being split into sibling modules; these pin that a move changes nothing.
+"""Big service modules are being split into sibling modules; these pin that a move changes nothing.
 
-Code leaves azure_service.py for the modules listed in _SPLIT below (more to
+Code leaves azure_service.py and aws_service.py for the modules listed in _SPLITS below (more to
 follow, one section at a time). A move is only safe if three things stay true, and none of them
 is obvious from reading a diff:
 
   1. EVERY OLD NAME STILL RESOLVES. Callers use `azure_service.vm_run_command`, tests read private
-     names (`az._RUN_CMD_MARKER`). azure_service re-exports every moved name, and each is the very
-     same object, not a copy.
+     names (`az._RUN_CMD_MARKER`). The original module re-exports every moved name, and each is the
+     very same object, not a copy.
   2. EITHER MODULE CAN BE IMPORTED FIRST. The two reference each other (the moved code reaches the
-     shared helpers through azure_service; azure_service re-exports from it), and the one thing
+     shared helpers through the original; the original re-exports from it), and the one thing
      that makes that safe is where each side binds the other. Checked in fresh processes,
      because an import-order bug does not show in a process that already imported both.
-  3. THE MOVED CODE NEVER BINDS A SHARED NAME AT IMPORT TIME. The tests patch helpers on
-     azure_service (`az._get_compute = fake`). Code that did `from .azure_service import
-     _get_compute` would keep the real one and the patch would silently stop reaching it, with
-     every test still green until the one that depended on the patch. So the moved code looks
-     shared names up as `_az.NAME` at CALL time, and this checks that no function in it uses a
-     global that is not its own, a builtin or an import. A behaviour test then proves a patch on
-     azure_service really does reach moved code.
+  3. THE MOVED CODE NEVER BINDS A SHARED NAME AT IMPORT TIME. The tests patch helpers on the
+     original (`az._get_compute = fake`). Code that did `from .azure_service import _get_compute`
+     would keep the real one and the patch would silently stop reaching it, with every test still
+     green until the one that depended on the patch. So the moved code looks shared names up as
+     `_az.NAME` at CALL time, and this checks that no function in it uses a global that is not
+     its own, a builtin or an import. Behaviour tests then prove a patch on the original really
+     does reach moved code.
 
-To add a module to the split, add its name to _SPLIT. Not a replacement for the tests that
-exercise the moved code itself (test_azure_run_command.py and friends, which run unchanged).
+To add a module to a split, add its name under its service in _SPLITS; to start splitting another
+service, add the service. Not a replacement for the tests that exercise the moved code itself
+(test_azure_run_command.py and friends, which run unchanged).
 
-Runs under pytest, or standalone:  python tests/test_azure_service_split.py
+Runs under pytest, or standalone:  python tests/test_service_split.py
 """
 import ast
 import builtins
@@ -37,13 +38,22 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 _SERVICES = os.path.join(_ROOT, "web_dashboard", "services")
-_SPLIT = ("azure_run_command", "azure_image_promote", "azure_managed_nodes", "azure_ot_zoning",
-          "azure_aci_runners")
 _PKG = "web_dashboard.services"
+# service -> the modules split out of it
+_SPLITS = {
+    "azure_service": ("azure_run_command", "azure_image_promote", "azure_managed_nodes",
+                      "azure_ot_zoning", "azure_aci_runners"),
+    "aws_service": ("aws_image_promote", "aws_ecs_runners"),
+}
 
 
 def _path(name):
     return os.path.join(_SERVICES, name + ".py")
+
+
+def _pairs():
+    """(service, moved module) for every split module."""
+    return [(stem, mod) for stem, mods in _SPLITS.items() for mod in mods]
 
 
 def _top_level_names(tree):
@@ -83,46 +93,50 @@ def _global_refs(table):
     return refs
 
 
+def _read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
 # -- 1. every old name still resolves, as the same object --------------------------------
 
 def test_every_moved_name_is_re_exported_as_the_same_object():
-    from web_dashboard.services import azure_service as az
+    import importlib
     problems = []
-    for mod_name in _SPLIT:
-        mod = __import__(f"{_PKG}.{mod_name}", fromlist=["x"])
-        with open(_path(mod_name), encoding="utf-8") as fh:
-            names = _top_level_names(ast.parse(fh.read()))
+    for stem, mod_name in _pairs():
+        orig = importlib.import_module(f"{_PKG}.{stem}")
+        mod = importlib.import_module(f"{_PKG}.{mod_name}")
+        names = _top_level_names(ast.parse(_read(_path(mod_name))))
         assert names, f"{mod_name} defines nothing: is it listed by mistake?"
         for n in names:
-            if not hasattr(az, n):
-                problems.append(f"azure_service has lost {n} (moved to {mod_name})")
-            elif getattr(az, n) is not getattr(mod, n):
-                problems.append(f"azure_service.{n} is a different object from {mod_name}.{n}")
+            if not hasattr(orig, n):
+                problems.append(f"{stem} has lost {n} (moved to {mod_name})")
+            elif getattr(orig, n) is not getattr(mod, n):
+                problems.append(f"{stem}.{n} is a different object from {mod_name}.{n}")
     assert not problems, "\n  ".join([""] + problems)
 
 
-def test_the_split_actually_took_code_out_of_azure_service():
+def test_the_split_actually_took_code_out_of_the_original():
     """A re-export that left the original definition behind would pass the test above while
     leaving two copies, one of which nothing calls."""
-    with open(_path("azure_service"), encoding="utf-8") as fh:
-        in_service = set(_top_level_names(ast.parse(fh.read())))
     dup = []
-    for mod_name in _SPLIT:
-        with open(_path(mod_name), encoding="utf-8") as fh:
-            dup += [f"{mod_name}.{n}" for n in _top_level_names(ast.parse(fh.read()))
+    for stem, mods in _SPLITS.items():
+        in_service = set(_top_level_names(ast.parse(_read(_path(stem)))))
+        for mod_name in mods:
+            dup += [f"{mod_name}.{n}" for n in _top_level_names(ast.parse(_read(_path(mod_name))))
                     if n in in_service]
-    assert not dup, f"defined in azure_service.py AND in the module it moved to: {dup}"
+    assert not dup, f"defined in the original module AND in the module it moved to: {dup}"
 
 
 # -- 2. either module can be imported first ----------------------------------------------
 
-def _import_first(first):
+def _import_first(stem, first):
     code = (
         "import importlib, sys\n"
         f"importlib.import_module('{_PKG}.{first}')\n"
-        f"import {_PKG}.azure_service as a\n"
-        + "".join(f"import {_PKG}.{m} as m{i}\nassert m{i}._az is a, '{m}: _az is not azure_service'\n"
-                  for i, m in enumerate(_SPLIT))
+        f"import {_PKG}.{stem} as a\n"
+        + "".join(f"import {_PKG}.{m} as m{i}\nassert m{i}._az is a, '{m}: _az is not {stem}'\n"
+                  for i, m in enumerate(_SPLITS[stem]))
         + "print('IMPORT-OK')\n")
     env = dict(os.environ, PYTHONPATH=_ROOT + os.pathsep + os.environ.get("PYTHONPATH", ""))
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
@@ -130,32 +144,36 @@ def _import_first(first):
     return r.returncode == 0 and "IMPORT-OK" in r.stdout, (r.stdout + r.stderr)[-600:]
 
 
-def test_azure_service_can_be_imported_first():
-    ok, out = _import_first("azure_service")
-    assert ok, out
+def test_each_original_service_can_be_imported_first():
+    bad = {}
+    for stem, mods in _SPLITS.items():
+        if mods:
+            ok, out = _import_first(stem, stem)
+            if not ok:
+                bad[stem] = out
+    assert not bad, f"importing the original before its split modules fails: {bad}"
 
 
 def test_each_moved_module_can_be_imported_first():
     bad = {}
-    for m in _SPLIT:
-        ok, out = _import_first(m)
+    for stem, mod_name in _pairs():
+        ok, out = _import_first(stem, mod_name)
         if not ok:
-            bad[m] = out
-    assert not bad, f"importing the moved module before azure_service fails: {bad}"
+            bad[mod_name] = out
+    assert not bad, f"importing a moved module before its original fails: {bad}"
 
 
 # -- 3. the moved code never binds a shared name at import time ---------------------------
 
 def test_moved_code_reaches_shared_names_only_through__az():
     problems = []
-    for mod_name in _SPLIT:
-        with open(_path(mod_name), encoding="utf-8") as fh:
-            source = fh.read()
+    for stem, mod_name in _pairs():
+        source = _read(_path(mod_name))
         tree = ast.parse(source)
         for n in tree.body:
-            if isinstance(n, ast.ImportFrom) and n.module and n.module.endswith("azure_service") \
-                    and any(a.name != "azure_service" for a in n.names):
-                problems.append(f"{mod_name}: binds {[a.name for a in n.names]} from azure_service "
+            if isinstance(n, ast.ImportFrom) and n.module and n.module.endswith(stem) \
+                    and any(a.name != stem for a in n.names):
+                problems.append(f"{mod_name}: binds {[a.name for a in n.names]} from {stem} "
                                 f"at import time; use _az.NAME at call time")
         for n in tree.body:
             # `_get_compute = _az._get_compute` at module level binds the REAL helper at import
@@ -256,6 +274,72 @@ def test_a_patch_on_azure_service_reaches_the_moved_aci_code():
             raise AssertionError("a failing delete did not raise azure_service.AzureError")
     finally:
         az._get_aci = saved
+
+
+def test_a_patch_on_aws_service_reaches_the_moved_promote_code():
+    """aws_image_promote reaches its EC2 client through `_get_ec2` on aws_service at call time,
+    and its failures are aws_service's own AWSError (so `except aws_service.AWSError` in
+    callers still catches them)."""
+    from web_dashboard.services import aws_service as aw
+    from web_dashboard.services import aws_image_promote as ip
+
+    calls = []
+
+    class _Ec2:
+        def export_image(self, **kw):
+            calls.append(kw["ImageId"])
+            return {"ExportImageTaskId": "export-1"}
+
+        def describe_export_image_tasks(self, **kw):
+            return {"ExportImageTasks": [{"Status": "failed", "StatusMessage": "nope"}]}
+
+    saved = aw._get_ec2
+    aw._get_ec2 = lambda region: _Ec2()
+    try:
+        try:
+            ip._export_image_to_vhd_sync("us-east-1", "ami-123", "bucket", "pfx", "vmimport",
+                                         "", 1, 5, None)
+        except aw.AWSError as exc:
+            assert "Export task export-1 failed: nope" in str(exc), exc
+        else:
+            raise AssertionError("a failed export did not raise aws_service.AWSError")
+    finally:
+        aw._get_ec2 = saved
+    assert calls == ["ami-123"], \
+        f"the patched _get_ec2 was not the one the moved code called: {calls}"
+
+
+def test_a_patch_on_aws_service_reaches_the_moved_ecs_runner_code():
+    """The same proof for aws_ecs_runners: `_to_thread` is looked up on aws_service at call time,
+    and a botocore error is translated into aws_service's own AWSError via `_az.BotoCoreError`,
+    the very class aws_service imported (an except clause that bound its own copy would not match)."""
+    import asyncio
+    from web_dashboard.services import aws_service as aw
+    from web_dashboard.services import aws_ecs_runners as er
+
+    seen = []
+
+    async def _boom(fn, *args, **kwargs):
+        seen.append(fn)
+        raise aw.BotoCoreError()
+
+    saved = aw._to_thread
+    aw._to_thread = _boom
+    try:
+        try:
+            asyncio.run(er.run_ecs_ansible_task(
+                region="us-east-1", cluster="c", task_family="f", image="i", cpu="256",
+                memory="512", subnet_id="s", security_group_ids=[], execution_role_arn="r",
+                target_ip="10.0.0.5", ansible_user="u", playbook_b64="", ssh_key_b64="",
+                job_id="j"))
+        except aw.AWSError as exc:
+            assert "Failed to run ECS Ansible task" in str(exc), exc
+        else:
+            raise AssertionError("a BotoCoreError was not translated into aws_service.AWSError")
+    finally:
+        aw._to_thread = saved
+    assert seen == [er._run_ecs_ansible_sync], \
+        f"the patched _to_thread was not the one the moved code called: {seen}"
 
 
 if __name__ == "__main__":

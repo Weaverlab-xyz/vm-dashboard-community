@@ -33,9 +33,9 @@ Before moving anything, measure what tests reach into: names they SET on the mod
 assign, including imported ones such as `asyncio`) are the ones that must stay or be followed.
 Pick sections with no inbound references from the rest of the module and no patched names, and
 run the tests that touch the module before and after: it is the only thing that proves a move
-changed nothing. tests/test_azure_service_split.py pins the invariants (every name re-exported
+changed nothing. tests/test_service_split.py pins the invariants (every name re-exported
 as the same object, either module importable first, no import-time binding of a shared name, a
-patch on the source reaching moved code); add the new module to its _SPLIT.
+patch on the source reaching moved code); add the new module to its _SPLITS.
 """
 import ast
 import builtins
@@ -226,7 +226,7 @@ def main():
         fh.write(new_text)
     print(f"applied: wrote {new_path} and updated {src_path}")
     print("next: ruff check both files; run the tests that touch the module; add the new module to")
-    print("      _SPLIT in tests/test_azure_service_split.py; refresh the silent-except baseline if")
+    print("      _SPLITS in tests/test_service_split.py; refresh the silent-except baseline if")
     print("      the block held any (python tests/test_silent_except_ratchet.py --update, total unchanged).")
     print("      Tests that PATCH a moved name must patch it in the new module; tests that SCAN the")
     print("      source (grep -rn \"<source>.py\" tests) should read tests/_service_src.service_source().")

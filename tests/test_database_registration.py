@@ -469,8 +469,10 @@ def test_run_cloud_localhost_never_consults_the_ephemeral_store_gate():
 def test_database_conn_vars_ride_the_inline_env_on_every_runner():
     """CONN_VARS_B64 must be an inline value on ECS, not a store reference. `valueFrom`
     here would be the thing that actually made the old claim true."""
-    src = open(os.path.join(_ROOT, "web_dashboard", "services", "aws_service.py"),
-               encoding="utf-8").read()
+    # the module AND any module split out of it: the ECS runners moved out of aws_service.py
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    src = service_source("aws_service")
     idx = src.find('"name": "CONN_VARS_B64"')
     assert idx != -1, "CONN_VARS_B64 is no longer put on the ECS task override env"
     entry = src[idx:idx + 200]
