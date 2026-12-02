@@ -125,6 +125,44 @@ def _uncovered_loads(tree):
     return uncovered
 
 
+def _import_time_names(tree):
+    """Names read when the module is IMPORTED, not when a function runs.
+
+    That is every module-level statement plus, for each def, the parts Python evaluates as it is
+    defined (decorators, defaults, annotations, class bases), but not its body. A shared name read
+    here cannot be written `_az.NAME`: `_az` is bound LAST in the new file, so it would not exist
+    yet and the import would fail."""
+    names = set()
+
+    def loads(node):
+        for n in ast.walk(node):
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load):
+                names.add(n.id)
+
+    def visit(stmts):
+        for st in stmts:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for d in st.decorator_list:
+                    loads(d)
+                a = st.args
+                for d in a.defaults + [x for x in a.kw_defaults if x is not None]:
+                    loads(d)
+                for arg in a.posonlyargs + a.args + a.kwonlyargs + [x for x in (a.vararg, a.kwarg) if x]:
+                    if arg.annotation is not None:
+                        loads(arg.annotation)
+                if st.returns is not None:
+                    loads(st.returns)
+            elif isinstance(st, ast.ClassDef):
+                for d in st.decorator_list + st.bases + [k.value for k in st.keywords]:
+                    loads(d)
+                visit(st.body)
+            else:
+                loads(st)
+
+    visit(tree.body)
+    return names
+
+
 def main():
     src_path, new_path, spans, header, stdlib, apply = _parse_args(sys.argv[1:])
     with open(src_path, encoding="utf-8", newline="") as fh:
@@ -168,9 +206,25 @@ def main():
                         and u not in builtin_names and u not in std
                         and u not in bound and u not in imported)
 
+    # Names the source took from the standard library with `from typing import Optional` or
+    # `from datetime import datetime`: import them in the new file too, rather than reaching for
+    # them through the source. Nothing useful can patch them, and an annotation such as
+    # `Optional[str]` is evaluated when the function is DEFINED, before `_az` is bound.
+    std_from = {}
+    for st in src_tree.body:
+        if isinstance(st, ast.ImportFrom) and st.level == 0 and st.module \
+                and st.module.split(".")[0] in sys.stdlib_module_names:
+            for al in st.names:
+                std_from[al.asname or al.name] = (st.module, al.name, al.asname)
+    reimport = sorted(u for u in shared if u in std_from)
+    shared = [u for u in shared if u not in std_from]
+    at_import = sorted(set(shared) & _import_time_names(tree))
+
     print(f"moved: {sum(b - a + 1 for a, b in spans)} lines | defines {len(local_defs)} names")
     print("shared names (rewritten to _az.NAME):", shared)
     print("stdlib imports in the new module   :", sorted(std & used))
+    if reimport:
+        print("stdlib from-imports re-imported    :", reimport)
     if std - used:
         print("note: --stdlib names the block never uses:", sorted(std - used))
     if "_az" in bound | imported | local_defs:
@@ -182,6 +236,28 @@ def main():
         sys.exit(f"STOP: the block binds a name that is ALSO a global of the source: {collisions}")
     if unresolved:
         sys.exit(f"STOP: names used but found nowhere (a stdlib module for --stdlib?): {unresolved}")
+    if at_import:
+        sys.exit("STOP: shared names are read when a def or class is created (an annotation, default, "
+                 f"decorator or base): {at_import}. `_az` does not exist yet at that point; give the "
+                 "new file a direct import of each, or move the thing that defines them too.")
+
+    # The pyright ratchet (scripts/ci/pyright_ratchet.py) keys its baseline by FILE. A baselined
+    # finding that sits in the moved block turns into a NEW finding in the new file and fails CI
+    # (the baseline entry under the old file goes stale). The tool cannot tell which findings are in
+    # the block, since the baseline has no line numbers, so it says when the source has any.
+    baseline_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ci", "pyright_baseline.json")
+    if os.path.exists(baseline_path):
+        import json
+        with open(baseline_path, encoding="utf-8") as fh:
+            recorded = json.load(fh)
+        rel_src = os.path.relpath(src_path).replace("\\", "/")
+        held = {k: n for k, n in recorded.items() if k.split("|", 1)[0] == rel_src}
+        if held:
+            print(f"NOTE: scripts/ci/pyright_baseline.json records {sum(held.values())} finding(s) under "
+                  f"{rel_src}. If any sit in the moved block they will fail CI as NEW findings in the new "
+                  "file: move those entries to it (the ratchet keys by file). Messages:")
+            for k, n in sorted(held.items()):
+                print(f"        {n}x {k.split('|', 2)[2][:100]}")
 
     # rewrite shared Name loads bottom-to-top so earlier offsets stay valid
     mlines = moved.split("\n")
@@ -195,8 +271,11 @@ def main():
 
     src_stem = os.path.splitext(os.path.basename(src_path))[0]
     new_stem = os.path.splitext(os.path.basename(new_path))[0]
+    from_lines = "".join(
+        f"from {std_from[u][0]} import {std_from[u][1]}" + (f" as {std_from[u][2]}" if std_from[u][2] else "") + "\n"
+        for u in reimport)
     new_src = ('"""' + header.strip() + '"""\n'
-               + "".join(f"import {m}\n" for m in sorted(std & used)) + "\n\n" + body
+               + "".join(f"import {m}\n" for m in sorted(std & used)) + from_lines + "\n\n" + body
                + "\n\n# Bound LAST on purpose. `_az` is only used at call time, and binding it here, after\n"
                "# every name above exists, is what lets either module be imported first without a\n"
                "# half-built partner (see the module docstring).\n"

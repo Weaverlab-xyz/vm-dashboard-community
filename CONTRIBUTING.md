@@ -183,6 +183,12 @@ annotations`. A local variable named `_az` in the moved code is refused (it woul
 And the maps for the modules still to split are in
 [docs/design/module-splits.md](docs/design/module-splits.md).
 
+One more gate is keyed by file: `scripts/ci/pyright_baseline.json`. The pyright ratchet records
+known findings per file, so a baselined finding that sits in the moved block shows up as a *new*
+finding in the new file and fails CI, while the old entry goes stale. `split_module.py` says when
+its source file has baselined findings; move those entries to the new file in the same PR (the
+baseline has no line numbers, so check which ones belong to the block).
+
 ## What to avoid
 
 - Adding dependencies to [web_dashboard/requirements.txt](web_dashboard/requirements.txt)
