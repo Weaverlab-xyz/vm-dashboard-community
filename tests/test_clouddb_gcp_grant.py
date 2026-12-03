@@ -27,6 +27,7 @@ Runs under pytest, or standalone:  python tests/test_clouddb_gcp_grant.py
 """
 import asyncio
 import os
+import re
 import sys
 import types
 
@@ -332,12 +333,14 @@ def test_the_login_prerequisite_is_reported_from_the_cloud_AGNOSTIC_path():
     just created itself (data-api's rotator IAM user)."""
     src = _read_service_source()
     gcp_start = src.index("async def _create_db_managed_user_gcp(")
-    gcp_end = src.index("def _dbssm_assume_role(", gcp_start)
+    # The end of that function: the next top-level def after it. (Not a named neighbour: the module is
+    # split across files, so "the def that follows" is whatever follows it in its own file.)
+    gcp_end = gcp_start + 1 + re.search(r"\n(?:async )?def ", src[gcp_start + 1:]).start()
     assert "login_stmt = _fa_login_statement(" not in src[gcp_start:gcp_end],         "the login prerequisite must not be reported from the GCP-only function"
     # it lives in the shared reporter, and the reporter is called from the shared path
     assert "def _report_fa_db_prereqs(" in src
     call = src.index("_report_fa_db_prereqs(" + chr(10))
-    assert call > gcp_end, "the call belongs to the cloud-agnostic registration path"
+    assert not gcp_start <= call <= gcp_end, "the call belongs to the cloud-agnostic registration path"
 
 
 def test_the_login_message_names_the_error_it_prevents():
@@ -378,9 +381,10 @@ def test_only_a_referenced_account_with_a_login_half_has_a_prerequisite():
 
 
 def _read_service_source():
-    path = os.path.join(_ROOT, "web_dashboard", "services", "cloud_database_service.py")
-    with open(path, encoding="utf-8") as fh:
-        return fh.read()
+    # The module AND the modules split out of it: the GCP grant code lives in clouddb_fa_sql.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    return service_source("cloud_database_service")
 
 
 # ── the Account Discovery grant (MySQL only) ──────────────────────────────────
@@ -420,9 +424,7 @@ def test_the_discovery_grant_is_a_separate_statement_from_the_rotation_grant():
     call would let that open question take the ROTATION grant down with it -- rotation is
     the feature, Discovery is the convenience. Read the source: the ladder is one long
     coroutine and calling it needs the whole onboarding fixture."""
-    path = os.path.join(_ROOT, "web_dashboard", "services", "cloud_database_service.py")
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+    src = _read_service_source()
     rotation = src.index("f\"Password Safe rotation needs the following on this database")
     discovery = src.index("discovery_grant = ")
     assert discovery > rotation, ("the discovery grant must be attempted AFTER the "

@@ -701,9 +701,15 @@ def test_provisioning_still_logs_to_its_own_job():
 def test_only_the_stashing_helper_still_takes_a_job_id():
     """A guard against the rename being undone one call site at a time: a builder that
     takes `job_id` again is a builder a caller can reasonably hand the stash target."""
-    tree = ast.parse(open(_SVC, encoding="utf-8").read())
-    fns = {n.name: n for n in ast.walk(tree)
-           if isinstance(n, (ast.AsyncFunctionDef, ast.FunctionDef))}
+    # Parse each file of the family on its own: they cannot be parsed as one text (a split module may
+    # open with `from __future__ import annotations`), and the builders now live in several of them.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_files
+    fns = {}
+    for path in service_files("cloud_database_service"):
+        for n in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+            if isinstance(n, (ast.AsyncFunctionDef, ast.FunctionDef)):
+                fns.setdefault(n.name, n)
     for name in ("_create_db_managed_user", "_create_db_managed_user_azure",
                  "_create_db_managed_user_gcp", "_apply_fa_grant_gcp",
                  "_stage_fa_secret_gcp", "_report_fa_db_prereqs",
