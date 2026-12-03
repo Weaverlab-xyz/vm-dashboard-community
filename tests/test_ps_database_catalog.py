@@ -403,9 +403,11 @@ def _service_literal(name):
     """
     import ast
     import re
-    path = os.path.join(_ROOT, "web_dashboard", "services", "cloud_database_service.py")
-    with open(path, encoding="utf-8") as fh:
-        source = fh.read()
+    # The module and the modules split out of it: the constant may have moved with its code.
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    source = service_source("cloud_database_service")
     match = re.search(rf"^{re.escape(name)}\s*=\s*(\{{[^}}]*\}})", source, re.M)
     assert match, f"{name} not found in cloud_database_service.py — did it move or change shape?"
     return ast.literal_eval(match.group(1))

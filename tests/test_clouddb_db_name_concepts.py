@@ -171,7 +171,11 @@ def test_every_admin_session_consumer_routes_through_the_one_resolver():
     """The five behavioural consumers used to carry their own copy of the sqlserver
     ternary. A resolver nothing calls cannot keep them consistent, and an inline copy
     is how they drifted apart in the first place."""
-    source = open(svc.__file__, encoding="utf-8").read()
+    # The module AND the modules split out of it: the callers moved with the code (clouddb_entitle).
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    source = service_source("cloud_database_service")
     assert source.count("connection_db_name(row") >= 8, (
         "expected the tunnel, the Entitle connector, the Secrets Safe document, both "
         "managed-user paths and the Ansible vars to all call connection_db_name")
