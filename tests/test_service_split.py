@@ -44,7 +44,7 @@ _SPLITS = {
     "azure_service": ("azure_run_command", "azure_image_promote", "azure_managed_nodes",
                       "azure_ot_zoning", "azure_aci_runners"),
     "aws_service": ("aws_image_promote", "aws_ecs_runners"),
-    "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle"),
+    "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle", "clouddb_fa_sql"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
 }
 
@@ -339,6 +339,21 @@ def test_a_patch_on_cloud_database_service_reaches_the_moved_entitle_code():
         cds._provision_job_for, proxy.teardown_db_forwarder = saved
     assert seen == ["db-7", "forwarder"]
     assert cds._deregister_entitle_core is en._deregister_entitle_core
+
+
+def test_a_patch_on_cloud_database_service_reaches_the_moved_fa_sql_code():
+    """clouddb_fa_sql reads settings through `_cfg` on cloud_database_service at call time, so a
+    swap there changes what the moved `_fa_secret_version_configured` returns."""
+    from web_dashboard.services import cloud_database_service as cds
+    from web_dashboard.services import clouddb_fa_sql as fa
+
+    saved = cds._cfg
+    cds._cfg = lambda key, *a, **k: "v7" if key == "clouddb_ps_gcp_fa_secret_version" else ""
+    try:
+        assert fa._fa_secret_version_configured() == "v7"
+    finally:
+        cds._cfg = saved
+    assert cds._fa_secret_version_configured is fa._fa_secret_version_configured
 
 
 def test_a_patch_on_aws_service_reaches_the_moved_promote_code():
