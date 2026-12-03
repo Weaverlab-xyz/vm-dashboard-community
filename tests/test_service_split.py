@@ -44,7 +44,7 @@ _SPLITS = {
     "azure_service": ("azure_run_command", "azure_image_promote", "azure_managed_nodes",
                       "azure_ot_zoning", "azure_aci_runners"),
     "aws_service": ("aws_image_promote", "aws_ecs_runners"),
-    "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views"),
+    "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
 }
 
@@ -313,6 +313,32 @@ def test_a_patch_on_cloud_database_service_reaches_the_moved_view_code():
         cds._PS_ONBOARDING_ENGINES = saved
     assert vw._ps_ineligible_reason(row) is None
     assert cds._serialize is vw._serialize
+
+
+def test_a_patch_on_cloud_database_service_reaches_the_moved_entitle_code():
+    """`_provision_job_for` is patched by tests and called from clouddb_entitle, so it stayed in
+    cloud_database_service and the moved code reaches it as `_az._provision_job_for`: a swap there
+    must still take effect."""
+    import asyncio
+    from web_dashboard.services import cloud_database_service as cds
+    from web_dashboard.services import clouddb_entitle as en
+    from web_dashboard.services import entitle_db_proxy_service as proxy
+
+    seen = []
+
+    async def _no_forwarder(db, row):
+        seen.append("forwarder")
+
+    saved = (cds._provision_job_for, proxy.teardown_db_forwarder)
+    cds._provision_job_for = lambda db, db_id: seen.append(db_id)
+    proxy.teardown_db_forwarder = _no_forwarder
+    try:
+        row = types.SimpleNamespace(id="db-7", entitle_integration_id=None)
+        asyncio.run(en._deregister_entitle_core(None, row=row))
+    finally:
+        cds._provision_job_for, proxy.teardown_db_forwarder = saved
+    assert seen == ["db-7", "forwarder"]
+    assert cds._deregister_entitle_core is en._deregister_entitle_core
 
 
 def test_a_patch_on_aws_service_reaches_the_moved_promote_code():
