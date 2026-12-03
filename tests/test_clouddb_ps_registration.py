@@ -410,8 +410,7 @@ def test_mongodb_is_refused_on_every_cloud_and_oracle_only_off_rds():
     assert svc._ps_ineligible_reason(_row(cloud="aws", engine="oracle", provider="rds")) is None
     reason = svc._ps_ineligible_reason(_row(cloud="oci", engine="oracle", provider="autonomous"))
     assert reason, reason   # refused (OCI has no transport at all, so the cloud check wins)
-    src = open(os.path.join(_ROOT, "web_dashboard", "services",
-                            "cloud_database_service.py"), encoding="utf-8").read()
+    src = _clouddb_source()
     assert "_ps_choice and _ps_ineligible_reason(row) is None" in src
 
 
@@ -933,9 +932,17 @@ def test_run_detail_never_ends_at_the_colon():
 # two exit paths does it -- a fact a stubbed run would assert just as indirectly. The
 # same guard shape as tests/test_clouddb_gcp_grant.py's reporter-placement test.
 
+def _clouddb_source():
+    """cloud_database_service.py AND the modules split out of it (clouddb_views, ...): the code
+    this test reads moved, and a scan of the original alone would stop seeing it."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    return service_source("cloud_database_service")
+
+
 def _source():
-    import inspect
-    return inspect.getsource(svc)
+    return _clouddb_source()
 
 
 def _body(start_marker, end_marker):

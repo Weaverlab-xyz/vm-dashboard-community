@@ -44,7 +44,7 @@ _SPLITS = {
     "azure_service": ("azure_run_command", "azure_image_promote", "azure_managed_nodes",
                       "azure_ot_zoning", "azure_aci_runners"),
     "aws_service": ("aws_image_promote", "aws_ecs_runners"),
-    "cloud_database_service": ("clouddb_tf_inputs",),
+    "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
 }
 
@@ -295,6 +295,24 @@ def test_a_patch_on_cloud_database_service_reaches_the_moved_tf_input_code():
     finally:
         cds._cfg = saved
     assert cds._atlas_tier is ti._atlas_tier
+
+
+def test_a_patch_on_cloud_database_service_reaches_the_moved_view_code():
+    """clouddb_views reads `_PS_ONBOARDING_ENGINES` on cloud_database_service at call time, so a
+    test that swaps it there changes what the moved `_ps_ineligible_reason` answers."""
+    from web_dashboard.services import cloud_database_service as cds
+    from web_dashboard.services import clouddb_views as vw
+
+    row = types.SimpleNamespace(source="provisioned", cloud="aws", engine="postgres",
+                                provider="rds")
+    saved = cds._PS_ONBOARDING_ENGINES
+    cds._PS_ONBOARDING_ENGINES = {"aws": ("mysql",)}
+    try:
+        assert "mysql only" in (vw._ps_ineligible_reason(row) or "")
+    finally:
+        cds._PS_ONBOARDING_ENGINES = saved
+    assert vw._ps_ineligible_reason(row) is None
+    assert cds._serialize is vw._serialize
 
 
 def test_a_patch_on_aws_service_reaches_the_moved_promote_code():

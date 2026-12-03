@@ -319,11 +319,19 @@ def test_teardown_starts_gcp_and_azure_but_not_aws():
     db.close()
 
 
+def _clouddb_source():
+    """cloud_database_service.py AND the modules split out of it (clouddb_views, ...): the code
+    this test reads moved, and a scan of the original alone would stop seeing it."""
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    return service_source("cloud_database_service")
+
+
 def test_run_decommission_starts_a_stopped_gcp_instance_before_destroy():
     """The ordering inside run_decommission, read as source: the start must come before
     the terraform destroy, or the destroy fails on the stopped instance's children."""
-    src = open(os.path.join(os.path.dirname(_HERE), "web_dashboard", "services",
-                            "cloud_database_service.py"), encoding="utf-8").read()
+    src = _clouddb_source()
     body = src[src.index("async def run_decommission"):]
     body = body[:body.index("\ndef list_databases")]
     assert body.index("ensure_running_for_teardown") < body.index("await terraform.destroy(")
