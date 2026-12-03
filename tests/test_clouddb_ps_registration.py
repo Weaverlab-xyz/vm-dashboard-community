@@ -973,10 +973,10 @@ def test_a_DEREGISTER_retires_the_password_only_through_the_drop():
     _drop_dedicated_fa_login, after the drop has actually succeeded. The behaviour is
     pinned in tests/test_clouddb_gcp_sqlserver_fa_login.py; this only pins WHERE it
     lives, which is the part a refactor moves by accident."""
-    body = _body("errors = await _teardown_ps_onboarding(",
-                 "reason = _ps_ineligible_reason(row)")
+    body = _body("errors = await _az._teardown_ps_onboarding(",
+                 "reason = _az._ps_ineligible_reason(row)")
     assert "psfa" not in body, body
-    assert "_drop_dedicated_fa_login(" in body, body
+    assert "_drop_dedicated_fa_login(" in body, body  # reached as _az._drop... after the split
     drop = _body("async def _drop_dedicated_fa_login(", "async def _create_db_managed_user")
     assert 'config_service.delete(f"clouddb/{row.id}/psfa")' in drop
 
@@ -989,8 +989,8 @@ def test_a_deregister_drops_only_the_login_the_dashboard_MINTED():
     drop = _body("async def _drop_dedicated_fa_login(", "async def _create_db_managed_user")
     assert "recorded != _fa_db_user_name(row.id)" in drop, drop
     assert "delete_cloudsql_user" in drop
-    body = _body("errors = await _teardown_ps_onboarding(",
-                 "reason = _ps_ineligible_reason(row)")
+    body = _body("errors = await _az._teardown_ps_onboarding(",
+                 "reason = _az._ps_ineligible_reason(row)")
     assert "_managed_user_name(row.id)" in body, "the managed user must still be NAMED"
     assert "left in place" in body
 

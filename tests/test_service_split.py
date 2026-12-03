@@ -44,7 +44,8 @@ _SPLITS = {
     "azure_service": ("azure_run_command", "azure_image_promote", "azure_managed_nodes",
                       "azure_ot_zoning", "azure_aci_runners"),
     "aws_service": ("aws_image_promote", "aws_ecs_runners"),
-    "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle", "clouddb_fa_sql"),
+    "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle", "clouddb_fa_sql",
+                               "clouddb_ps_onboarding"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
 }
 
@@ -354,6 +355,29 @@ def test_a_patch_on_cloud_database_service_reaches_the_moved_fa_sql_code():
     finally:
         cds._cfg = saved
     assert cds._fa_secret_version_configured is fa._fa_secret_version_configured
+
+
+def test_a_patch_on_cloud_database_service_reaches_the_moved_ps_onboarding_code():
+    """`_stash_on_job` stays in cloud_database_service on purpose (a test replaces it and the moved
+    onboarding calls it), so clouddb_ps_onboarding reaches it as `_az._stash_on_job` at call time:
+    a swap there is what `_record_ps_db_registration` writes through."""
+    import types
+    from web_dashboard.services import cloud_database_service as cds
+    from web_dashboard.services import clouddb_ps_onboarding as ps
+
+    seen = []
+    saved = cds._stash_on_job
+    cds._stash_on_job = lambda db, job_id, update: seen.append((job_id, dict(update)))
+    try:
+        row = types.SimpleNamespace(id="db-9", ps_managed_system_id=None, ps_managed_account_id=None)
+        ps._record_ps_db_registration(None, row, "job-9", {},
+                                      {"managed_system_id": 11, "managed_account_id": 22})
+    finally:
+        cds._stash_on_job = saved
+    assert seen and seen[0][0] == "job-9", seen
+    assert seen[0][1]["ps_db_system_id"] == 11 and row.ps_managed_system_id == "11", (seen, row)
+    assert cds._record_ps_db_registration is ps._record_ps_db_registration
+    assert cds._onboard_ps_managed_systems is ps._onboard_ps_managed_systems
 
 
 def test_a_patch_on_aws_service_reaches_the_moved_promote_code():

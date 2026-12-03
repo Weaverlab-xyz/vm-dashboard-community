@@ -1044,9 +1044,9 @@ def test_dbgcp_builder_never_emits_the_two_options_the_plugin_now_refuses():
     """The other half of the pin: the validator refuses 'verifier=on' off cloud-run and
     'iam=false' on data-api, and the emitter must not produce either. Read the source --
     cloud_database_service pulls in the app."""
-    path = os.path.join(_ROOT, "web_dashboard", "services", "cloud_database_service.py")
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+    sys.path.insert(0, os.path.join(_ROOT, "tests"))
+    from _service_src import service_source
+    src = service_source("cloud_database_service")
     assert "iam=false" not in src, "the data-api address has no way to authenticate"
     assert "verifier=" not in src,         "the dashboard emits no verifier= option; 'on' is cloud-run only"
 
@@ -1059,9 +1059,9 @@ def test_dbgcp_builder_chooses_iam_or_fasecret_but_never_both():
     was emitted nowhere. Read the source rather than import it: cloud_database_service
     pulls in the app.
     """
-    path = os.path.join(_ROOT, "web_dashboard", "services", "cloud_database_service.py")
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+    sys.path.insert(0, os.path.join(_ROOT, "tests"))
+    from _service_src import service_source
+    src = service_source("cloud_database_service")
     # The one fact three decisions read (the instance flag, the functional account's
     # database user, and the address option). Its absence is what let them drift.
     assert "def _iam_db_auth(" in src
@@ -1085,9 +1085,9 @@ def test_dbgcp_self_rotation_is_narrowed_to_the_cloud_run_channel():
     # rotation, and dropping it unconditionally would deny SQL Server the one change
     # action that needs no privilege over the target.
     # Read the source rather than import it: cloud_database_service pulls in the app.
-    path = os.path.join(_ROOT, "web_dashboard", "services", "cloud_database_service.py")
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+    sys.path.insert(0, os.path.join(_ROOT, "tests"))
+    from _service_src import service_source
+    src = service_source("cloud_database_service")
     i = src.index('if db_method == "dbgcp" and self_rotate and (')
     window = src[i:i + 700]
     assert '!= "cloud-run"' in window, window
