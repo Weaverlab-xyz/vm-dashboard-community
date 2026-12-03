@@ -50,14 +50,21 @@ _KUBECONFIG_KEY = "k8s_kubeconfig_{cluster_id}"
 # the public server-url — fits private clusters on any cloud / on-prem). See
 # launch_management_plane / _import_into_rancher.
 
-# Phase 4 (Feature D) — in-cluster Password Safe secret delivery. The dashboard
-# installs BeyondTrust's own integration rather than proxying secrets itself.
-# v1 ships the External Secrets Operator path: ESO (Helm) + a BeyondTrust
-# ClusterSecretStore that syncs Password Safe → native K8s Secrets. Helm runs in
-# a transient container (same throwaway-runner pattern as the kubectl apply).
-_ESO_HELM_REPO_NAME = "external-secrets"
-_ESO_HELM_REPO_URL = "https://charts.external-secrets.io"
-_ESO_HELM_CHART = "external-secrets/external-secrets"
+# ── Moved to k8s_eso.py ──
+# Re-exported so every `k8s_service.NAME` (private ones included) still resolves. The
+# code there reaches the shared helpers THROUGH this module at call time, so a test
+# that patches one here still reaches it.
+from .k8s_eso import (  # noqa: E402,F401
+    VALID_DELIVERY_KINDS,
+    _ESO_HELM_CHART,
+    _ESO_HELM_REPO_NAME,
+    _ESO_HELM_REPO_URL,
+    _eso_bt_api_url,
+    _eso_clustersecretstore_manifest,
+    _eso_credentials_secret_manifest,
+    run_secret_delivery,
+    setup_secret_delivery,
+)
 
 
 class K8sError(Exception):
@@ -1887,154 +1894,6 @@ def _nested_from_dotted(dotted_key: str, value: str) -> dict:
     return root
 
 
-def _eso_credentials_secret_manifest(namespace: str, secret_name: str,
-                                     client_id: str, client_secret: str) -> str:
-    """Namespace + the K8s Secret the ESO BeyondTrust ClusterSecretStore reads its
-    Password Safe OAuth client id/secret from (keys ClientId / ClientSecret)."""
-    return (
-        "apiVersion: v1\n"
-        "kind: Namespace\n"
-        "metadata:\n"
-        f"  name: {namespace}\n"
-        "---\n"
-        "apiVersion: v1\n"
-        "kind: Secret\n"
-        "metadata:\n"
-        f"  name: {secret_name}\n"
-        f"  namespace: {namespace}\n"
-        "type: Opaque\n"
-        "stringData:\n"
-        f"  ClientId: {_yaml_quote(client_id)}\n"
-        f"  ClientSecret: {_yaml_quote(client_secret)}\n"
-    )
-
-
-def _eso_clustersecretstore_manifest(name: str, api_url: str, retrieval_type: str,
-                                     secret_namespace: str, secret_name: str,
-                                     bt_api_version: str = "3.1") -> str:
-    """A BeyondTrust ClusterSecretStore (external-secrets.io/v1) that syncs Password
-    Safe → K8s Secrets. Schema confirmed against the ESO BeyondTrust provider docs;
-    OAuth client id/secret come from the ``secret_name`` Secret (ClusterSecretStore
-    is cluster-scoped, so the secretRef carries an explicit namespace)."""
-    return (
-        "apiVersion: external-secrets.io/v1\n"
-        "kind: ClusterSecretStore\n"
-        "metadata:\n"
-        f"  name: {name}\n"
-        "spec:\n"
-        "  provider:\n"
-        "    beyondtrust:\n"
-        "      server:\n"
-        f"        apiUrl: {_yaml_quote(api_url)}\n"
-        f"        retrievalType: {retrieval_type}\n"
-        "        verifyCA: true\n"
-        "        clientTimeOutSeconds: 45\n"
-        f"        apiVersion: {_yaml_quote(bt_api_version)}\n"
-        "      auth:\n"
-        "        clientId:\n"
-        "          secretRef:\n"
-        f"            name: {secret_name}\n"
-        f"            namespace: {secret_namespace}\n"
-        "            key: ClientId\n"
-        "        clientSecret:\n"
-        "          secretRef:\n"
-        f"            name: {secret_name}\n"
-        f"            namespace: {secret_namespace}\n"
-        "            key: ClientSecret\n"
-    )
-
-
-def _eso_bt_api_url() -> str:
-    """The BeyondTrust public API URL for the ESO provider. Explicit override
-    (eso_bt_api_url) wins; otherwise derive from the Password Safe URL."""
-    override = _cfg("eso_bt_api_url")
-    if override:
-        return override
-    base = (_cfg("pscli_api_url") or "").rstrip("/")
-    return f"{base}/BeyondTrust/api/public/v3/" if base else ""
-
-
-VALID_DELIVERY_KINDS = ("eso", "none")
-
-
-async def setup_secret_delivery(cluster_id: str, kind: str) -> None:
-    """**Phase 4 (Feature D)** — install BeyondTrust's in-cluster Password Safe
-    secret delivery into a managed cluster. Background task. v1 supports the
-    External Secrets Operator path:
-
-      * ``kind=eso``  → Helm-install ESO, write the BeyondTrust OAuth credentials
-        Secret, and apply a BeyondTrust ClusterSecretStore (Password Safe →
-        native K8s Secrets). Records ``secrets_delivery_kind=eso``.
-      * ``kind=none`` → remove the ClusterSecretStore + credentials and uninstall
-        ESO (best-effort); clears ``secrets_delivery_kind``.
-
-    The dashboard installs + configures only — ESO owns the sync; secrets are
-    never proxied through the dashboard. (Secrets-Agent is a later kind.)"""
-    from ..database import SessionLocal
-    db = SessionLocal()
-    try:
-        row = db.query(K8sCluster).filter(K8sCluster.id == cluster_id).first()
-        if row is None:
-            return
-        kubeconfig = resolve_kubeconfig(db, cluster_id)
-        namespace = _cfg("eso_namespace", "external-secrets")
-        secret_name = _cfg("eso_bt_credentials_secret", "beyondtrust-credentials")
-        css_name = _cfg("eso_bt_clustersecretstore", "beyondtrust-store")
-
-        if kind == "none":
-            try:
-                await _delete_manifest_via_runner(kubeconfig, _eso_clustersecretstore_manifest(
-                    css_name, _eso_bt_api_url() or "https://x/", _cfg("eso_bt_retrieval_type", "SECRET"),
-                    namespace, secret_name), target_cloud=row.cloud, db=db, cluster=row)
-                await _helm_via_runner(kubeconfig, ["uninstall", "external-secrets", "-n", namespace],
-                                       add_eso_repo=False, target_cloud=row.cloud,
-                                       db=db, cluster=row)
-            except Exception as exc:
-                logger.warning("ESO teardown for %s partially failed: %s", cluster_id, exc)
-            row.secrets_delivery_kind = None
-            db.commit()
-            return
-
-        # kind == "eso"
-        from . import config_service
-        client_id = config_service.get("pscli_client_id")
-        client_secret = config_service.get("pscli_client_secret")
-        api_url = _eso_bt_api_url()
-        if not (client_id and client_secret and api_url):
-            raise K8sError(
-                "ESO secret delivery needs the Password Safe API URL + OAuth client "
-                "(pscli_api_url, pscli_client_id, pscli_client_secret) configured"
-            )
-        row.secrets_delivery_kind = "installing"
-        db.commit()
-        try:
-            ver = _cfg("eso_helm_version")
-            helm_args = ["upgrade", "--install", "external-secrets", _ESO_HELM_CHART,
-                         "--namespace", namespace, "--create-namespace", "--wait",
-                         "--set", "installCRDs=true"]
-            if ver:
-                helm_args += ["--version", ver]
-            await _helm_via_runner(kubeconfig, helm_args, target_cloud=row.cloud,
-                                   db=db, cluster=row)
-            await _apply_manifest_via_runner(kubeconfig, _eso_credentials_secret_manifest(
-                namespace, secret_name, client_id, client_secret), target_cloud=row.cloud,
-                db=db, cluster=row)
-            await _apply_manifest_via_runner(kubeconfig, _eso_clustersecretstore_manifest(
-                css_name, api_url, _cfg("eso_bt_retrieval_type", "SECRET"),
-                namespace, secret_name, _cfg("eso_bt_api_version", "3.1")), target_cloud=row.cloud,
-                db=db, cluster=row)
-            row.secrets_delivery_kind = "eso"
-            db.commit()
-            logger.info("ESO + Password Safe secret delivery installed on cluster %s", row.name)
-        except Exception as exc:
-            row.secrets_delivery_kind = "failed"
-            db.commit()
-            logger.warning("ESO secret delivery install failed cluster=%s: %s", cluster_id, exc)
-            raise  # surface to the job runner so the failure + reason land on the Job
-    finally:
-        db.close()
-
-
 async def _import_into_rancher(db: Session, row, kubeconfig) -> None:
     """Import THIS cluster into the central Rancher NODE (an external, public GCE
     COS VM). Creates the imported cluster via the direct HTTPS v3 API, then either
@@ -2163,24 +2022,6 @@ async def run_management_plane(db: Session, *, cluster_id: str, job_id: str,
         job_service.set_failed(
             db, job_id,
             f"management plane did not reach 'managed' (status={row.status if row else 'gone'})")
-
-
-async def run_secret_delivery(db: Session, *, cluster_id: str, job_id: str,
-                              kind: str) -> None:
-    """Worker entry for a ``k8s_secret_delivery`` job: drive
-    :func:`setup_secret_delivery` with Job tracking so an ESO install/removal
-    failure is visible + durable instead of log-only."""
-    from . import job_service
-    from ..api.websocket import broadcast_progress
-    job_service.set_running(db, job_id)
-    try:
-        await broadcast_progress(job_id, 20, f"Configuring secret delivery ({kind})…")
-        await setup_secret_delivery(cluster_id, kind)
-    except Exception as exc:
-        job_service.set_failed(db, job_id, str(exc))
-        logger.exception("secret-delivery job failed cluster=%s", cluster_id)
-        return
-    job_service.set_completed(db, job_id)
 
 
 # ── Entitle agent install (agent-cluster bootstrap, Task 7) ────────────────────
