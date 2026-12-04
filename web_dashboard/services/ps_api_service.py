@@ -880,6 +880,103 @@ async def process_smart_rule(rule_id, tenant=None, *, queue: bool = True) -> dic
             await _sign_out(client)
 
 
+# Feature permissions the dashboard's Password Safe flows rely on, other than the one that
+# lets the API identity grant the rest. Matched by NAME against GET Permissions, never by
+# a hard-coded id, because ids differ between appliance versions. A name this tenant does
+# not list comes back as ``unmatched`` and is left for the operator, rather than guessed at
+# by prefix and granting the wrong feature. Add a name here when a flow needs one more.
+BOOTSTRAP_FEATURE = "User Accounts Management"
+REQUIRED_FEATURES = (
+    "Password Safe Account Management",
+    "Password Safe Domain Management",
+    "Password Safe Policy Management",
+    "Password Safe Role Management",
+    "Password Safe System Management",
+    "Smart Rule Management - Asset",
+    "Smart Rule Management - Managed Account",
+    "Smart Rule Management - Managed System",
+)
+_FULL_CONTROL = "full control"
+
+
+def _norm(name) -> str:
+    return " ".join(str(name or "").replace("–", "-").replace("—", "-")
+                    .casefold().split())
+
+
+async def grant_required_features(group, tenant=None) -> dict:
+    """Give ``group`` every feature in ``REQUIRED_FEATURES`` at Full control.
+
+    The operator grants the API identity's group ONE feature, *User Accounts Management*,
+    and this does the rest through ``POST UserGroups/{id}/Permissions``. It is a write into
+    a customer's tenant, so it only ever runs from an explicit button.
+
+    **Unverified live:** that User Accounts Management is enough to grant features the
+    identity does not hold itself, and that a group may edit its own permissions. Both
+    answer 403 if not, and that is reported with the features still missing, so the manual
+    list in the docs stays the fallback.
+
+    Idempotent: a feature the group already holds at Full control is left alone, so a
+    second press reports ``granted == []``.
+    """
+    wanted = str(group or "").strip()
+    if not wanted:
+        raise PSApiError("name the user group the API identity belongs to")
+    async with _list_client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            groups = await _get_paged(client, "UserGroups", id_keys=("GroupID", "ID"))
+            match = [g for g in groups if isinstance(g, dict) and (
+                _norm(g.get("Name") or g.get("GroupName")) == _norm(wanted)
+                or str(g.get("GroupID") or g.get("ID") or "") == wanted)]
+            if not match:
+                raise PSApiError(f"no user group named or numbered {wanted!r} was found")
+            if len(match) > 1:
+                raise PSApiError(f"{len(match)} user groups match {wanted!r}; use the id")
+            gid = match[0].get("GroupID") or match[0].get("ID")
+            gname = str(match[0].get("Name") or match[0].get("GroupName") or gid)
+
+            catalog = {_norm(p.get("Name")): p.get("PermissionID")
+                       for p in await _get_all(client, "Permissions")
+                       if isinstance(p, dict) and p.get("PermissionID") is not None}
+            full = next((a.get("AccessLevelID") for a in await _get_all(client, "AccessLevels")
+                         if isinstance(a, dict) and _norm(a.get("Name")) == _FULL_CONTROL),
+                        None)
+            if full is None:
+                raise PSApiError("this Password Safe does not list a Full control access level")
+
+            held = {str(p.get("PermissionID")): p.get("AccessLevelID")
+                    for p in await _get_all(client, f"UserGroups/{gid}/Permissions")
+                    if isinstance(p, dict)}
+
+            todo, already, unmatched = [], [], []
+            for name in REQUIRED_FEATURES:
+                pid = catalog.get(_norm(name))
+                if pid is None:
+                    unmatched.append(name)
+                elif str(held.get(str(pid))) == str(full):
+                    already.append(name)
+                else:
+                    todo.append((name, pid))
+
+            granted, failed = [], ""
+            if todo:
+                resp = await client.post(
+                    f"UserGroups/{gid}/Permissions",
+                    json=[{"PermissionID": pid, "AccessLevelID": full} for _n, pid in todo])
+                if resp.status_code in (200, 201, 204):
+                    granted = [n for n, _p in todo]
+                else:
+                    failed = (f"POST UserGroups/{gid}/Permissions failed "
+                              f"({resp.status_code}) {resp.text[:300]}")
+            return {"group": gname, "group_id": gid, "granted": granted,
+                    "already": already, "unmatched": unmatched,
+                    "missing": [n for n, _p in todo] if failed else [],
+                    "error": failed}
+        finally:
+            await _sign_out(client)
+
+
 async def read_database_inventory(*, workgroup: str = "") -> dict:
     """Every collection the database import needs, in ONE signed-in pass.
 

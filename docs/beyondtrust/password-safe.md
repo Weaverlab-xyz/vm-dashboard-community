@@ -72,6 +72,20 @@ grant.
    Add Managed System / Managed Account scope for any accounts the dashboard
    will check out SSH keys from.
 
+3. **Features — grant one, the dashboard grants the rest.** The API identity's user
+   group needs several management features (Account, Domain, Policy, Role and System
+   Management, and the three Smart Rule Management features). Rather than ticking each:
+   1. In **Configuration** → **User Management** → your group → **Features**, grant
+      **User Accounts Management** only.
+   2. In the dashboard, open **Settings → Integrations → Password Safe → Connection**,
+      type the group's name (or id) and press **Grant required features**.
+
+   The button never runs on its own. It grants only what the group lacks, so pressing it
+   twice is harmless, and it lists any feature this tenant does not offer under that name.
+   *Not yet verified against a live tenant:* if Password Safe refuses (403) because
+   User Accounts Management does not let a group grant features it does not hold, the
+   result names the features still missing — grant those by hand in the console.
+
 ### Step 2 — Enable and configure in the dashboard
 
 **Option A — Setup wizard (first run)**
