@@ -250,3 +250,35 @@ async def process_smart_rule(
     job_service.log_audit(db, current_user.username, "attributes.smart_rule_processed",
                           details={"rule_id": rule_id})
     return result
+
+
+class GrantFeaturesRequest(BaseModel):
+    group: str
+
+
+@router.post("/grant-features", summary="Grant the API identity's group the required features")
+async def grant_features(
+    payload: GrantFeaturesRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """The one-grant setup: the operator gives the API identity's group *User Accounts
+    Management*, and this button grants it the rest.
+
+    A button and never a side effect of a readiness read — it writes permissions into a
+    customer's tenant. A 403 from Password Safe is a normal outcome, not a server error: it
+    is returned as ``error`` with the features still missing, so the operator can fall back
+    to granting them by hand.
+    """
+    _require_ready()
+    try:
+        result = await ps_api_service.grant_required_features(payload.group)
+    except ps_api_service.PSApiError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    # After the call, and only for what was actually granted.
+    if result["granted"]:
+        job_service.log_audit(db, current_user.username, "password_safe.grant_features",
+                              target_vm=f"group:{result['group_id']}",
+                              details={"group": result["group"],
+                                       "granted": result["granted"]})
+    return result
