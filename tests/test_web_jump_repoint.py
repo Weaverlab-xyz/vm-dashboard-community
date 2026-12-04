@@ -44,7 +44,9 @@ def _read(*parts):
     return text + page_scripts(text)
 
 
-_K8S = _read("web_dashboard", "services", "k8s_service.py")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _service_src import service_source  # noqa: E402
+_K8S = service_source("k8s_service")  # k8s_service.py AND the modules split out of it (k8s_tunnels)
 _PORTAINER = _read("web_dashboard", "services", "portainer_node_service.py")
 _TPS = _read("web_dashboard", "services", "terraform_pra_service.py")
 _API = _read("web_dashboard", "api", "containers.py")

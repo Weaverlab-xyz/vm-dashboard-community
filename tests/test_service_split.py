@@ -47,7 +47,7 @@ _SPLITS = {
     "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle", "clouddb_fa_sql",
                                "clouddb_ps_onboarding"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
-    "k8s_service": ("k8s_eso", "k8s_sa_tokens"),
+    "k8s_service": ("k8s_eso", "k8s_sa_tokens", "k8s_tunnels"),
 }
 
 
@@ -419,6 +419,26 @@ def test_a_patch_on_k8s_service_reaches_the_moved_sa_token_code():
 
 async def _async_value(v):
     return v
+
+
+def test_a_patch_on_k8s_service_reaches_the_moved_tunnel_code():
+    """k8s_tunnels reads settings through `_cfg` on k8s_service at call time, and
+    `_resolve_pra_sa_token` stays behind so the patch tests apply to it is the one the
+    moved tunnel registration calls (`_az._resolve_pra_sa_token`)."""
+    from web_dashboard.services import k8s_service as ks
+    from web_dashboard.services import k8s_tunnels as tun
+
+    saved = ks._cfg
+    ks._cfg = lambda key, *a, **k: ""
+    try:
+        assert tun._pra_configured() is False
+        ks._cfg = lambda key, *a, **k: "x" if key in ("bt_api_host", "bt_client_id", "bt_jumpoint_name") else ""
+        assert tun._pra_configured() is True
+    finally:
+        ks._cfg = saved
+    assert ks.register_pra_tunnel is tun.register_pra_tunnel
+    assert ks.run_tunnel is tun.run_tunnel
+    assert ks._resolve_pra_sa_token.__module__ == ks.__name__
 
 
 def test_a_patch_on_aws_service_reaches_the_moved_promote_code():
