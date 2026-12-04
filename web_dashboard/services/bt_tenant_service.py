@@ -108,6 +108,13 @@ OPTION_KEYS = {
 # follows. ``tests/test_bt_tenants.py`` pins this against what the verifier implements.
 VERIFIABLE_KINDS = ("pra", "password_safe")
 
+# What a blank option resolves to at READ time (`Tenant.option`), so a stored row stays
+# blank and a later change of default reaches existing tenants. A POV's Password Safe
+# workgroup is always Default Workgroup.
+OPTION_DEFAULTS = {
+    "password_safe": {"workgroup": "Default Workgroup"},
+}
+
 # What each option is CALLED, for the form. Without this the UI would render a field
 # name from the key itself, which is the one place the Jumpoint/Gateway asymmetry above
 # would leak back into prose — generated labels are still labels.
@@ -135,6 +142,8 @@ OPTION_LABELS = {
 # no hint reads as a required field naming something that, on a fresh POV tenant, does not
 # exist yet — which is a question this form should answer rather than provoke.
 OPTION_HINTS = {
+    "workgroup": "Leave blank for \"Default Workgroup\", which is what a POV tenant "
+                 "uses. Named, it must already exist in the tenant.",
     "linux_functional_account": "Leave blank and each POV creates its own, from the "
                                 "login its Linux guests already use.",
     "windows_functional_account": "Leave blank and each POV creates its own, from the "
@@ -221,7 +230,11 @@ class Tenant:
         return LABELS.get(self.kind, self.kind)
 
     def option(self, key: str, default: str = "") -> str:
-        return str(self.options.get(key) or default)
+        value = self.options.get(key)
+        if not value and not default:
+            # A blank option falls back to the kind's fixed answer where there is one.
+            default = OPTION_DEFAULTS.get(self.kind, {}).get(key, "")
+        return str(value or default)
 
     @property
     def api_base(self) -> str:

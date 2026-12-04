@@ -978,14 +978,14 @@ def test_readiness_does_not_depend_on_an_application_host():
     db.close()
 
 
-def test_a_tenant_with_no_workgroup_is_refused():
+def test_a_tenant_with_no_workgroup_uses_default_workgroup():
+    """A POV's Password Safe workgroup is always Default Workgroup, so blank is not a gap."""
+    from web_dashboard.services import bt_tenant_service
     db = d.SessionLocal()
     env = _ps_env(db, workgroup="")
     try:
-        asyncio.run(w.ps_context(db, env))
-        raise AssertionError("a tenant with no workgroup was accepted")
-    except w.WireupError as exc:
-        assert "workgroup" in str(exc)
+        tenant = bt_tenant_service.resolve(db, "password_safe", env.ps_tenant_id)
+        assert tenant.option("workgroup") == "Default Workgroup"
     finally:
         db.close()
 
@@ -1258,7 +1258,7 @@ def test_a_half_configured_password_safe_tenant_does_not_fail_the_run():
     """The PRA half is independently useful — a POV whose tenant is half-configured
     should get its jump items rather than nothing."""
     db = d.SessionLocal()
-    env = _ps_env(db, workgroup="")
+    env = _ps_env(db, api_account_name="")
     _vm(db, env, name="web01")
     eid = env.id
     db.close()

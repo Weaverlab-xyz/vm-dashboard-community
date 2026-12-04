@@ -625,9 +625,9 @@ def test_an_unresolvable_tenant_says_the_accounts_were_left_too():
     vm = _vm(db, env)
     vm.ps_registration_tf_state = '{"resources":[]}'
     env.ps_linux_functional_account_id = 901
-    # A workgroup is required, so clearing it is how the tenant stops resolving.
-    bt_tenant_service.update(db, env.ps_tenant_id, options={"api_account_name": "svc",
-                                                            "workgroup": ""})
+    # The run-as user is required, so clearing it is how the tenant stops resolving.
+    bt_tenant_service.update(db, env.ps_tenant_id, options={"api_account_name": "",
+                                                            "workgroup": "POV"})
     db.commit()
     ps = _FakePS()
     with _Installed(ps, _FakePlatform({})):
