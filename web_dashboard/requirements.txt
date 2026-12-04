@@ -10,7 +10,7 @@ fastapi==0.165.0
 # matches.
 opentelemetry-api<1.46
 starlette>=1.10.0
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 
 # Database
 sqlalchemy==2.1.9
@@ -58,7 +58,7 @@ python-dotenv==1.2.4
 slowapi==0.1.10
 
 # AWS SDK
-boto3==1.44.7
+boto3==1.44.17
 
 # Azure SDK
 # Upper bounds cap each package at the next major so a fresh build can't float into an
