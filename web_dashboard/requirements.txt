@@ -79,7 +79,7 @@ mcp>=1.28.1,<2
 # Google Cloud SDK
 google-cloud-compute>=1.58.0
 google-cloud-secret-manager>=2.32.0
-google-cloud-storage>=3.17.1
+google-cloud-storage>=3.17.2
 google-cloud-run>=0.16.3
 # google-cloud-build powers the GCP image-export Daisy workflow trigger in
 # services/gcp_service.export_custom_image_to_vhd. Pulled in here rather
