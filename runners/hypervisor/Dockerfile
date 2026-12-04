@@ -23,7 +23,7 @@
 # Build + push:
 #   docker build -t chrweav/hypervisor-runner:latest runners/hypervisor
 #   docker push  chrweav/hypervisor-runner:latest
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # zlib1g: Debian security update DSA-6613-1 (CVE-2026-76844, CVE-2026-85091, both
 # HIGH), fixed in trixie-security as 1:1.3.dfsg+really1.3.1-1+deb13u1. The pinned base
