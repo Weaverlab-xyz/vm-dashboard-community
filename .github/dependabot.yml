@@ -40,6 +40,12 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 10
+    # azure-functions 2.x is a rewrite of the programming model, not a drop-in bump: the
+    # Cloud Functions package (web_dashboard/functions/fnentry) is built on 1.x. Move it on
+    # purpose, with code changes, then remove this ignore.
+    ignore:
+      - dependency-name: azure-functions
+        update-types: [version-update:semver-major]
     groups:
       python-minor-and-patch:
         update-types: [minor, patch]
