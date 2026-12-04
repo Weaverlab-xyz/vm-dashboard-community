@@ -31,13 +31,12 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _K8S_PATH = os.path.join(_ROOT, "web_dashboard", "services", "k8s_service.py")
 _GCP_PATH = os.path.join(_ROOT, "web_dashboard", "services", "gcp_service.py")
 
-with open(_K8S_PATH, encoding="utf-8") as fh:
-    _K8S_SRC = fh.read()
-# gcp_service.py AND the modules split out of it: the Cloud Run runners moved out of it
-# (tests/_service_src.py), and the k8s runner is this test's subject
+# k8s_service.py AND gcp_service.py, each with the modules split out of it (tests/_service_src.py):
+# the SA-token one-shots moved to k8s_sa_tokens, the Cloud Run runners out of gcp_service
 import sys  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _service_src import service_source  # noqa: E402
+_K8S_SRC = service_source("k8s_service")
 _GCP_SRC = service_source("gcp_service")
 
 
