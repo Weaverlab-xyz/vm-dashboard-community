@@ -47,7 +47,7 @@ _SPLITS = {
     "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle", "clouddb_fa_sql",
                                "clouddb_ps_onboarding"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
-    "k8s_service": ("k8s_eso",),
+    "k8s_service": ("k8s_eso", "k8s_sa_tokens"),
 }
 
 
@@ -395,6 +395,30 @@ def test_a_patch_on_k8s_service_reaches_the_moved_eso_code():
         ks._cfg = saved
     assert ks._eso_bt_api_url is eso._eso_bt_api_url
     assert ks.setup_secret_delivery is eso.setup_secret_delivery
+
+
+def test_a_patch_on_k8s_service_reaches_the_moved_sa_token_code():
+    """k8s_sa_tokens reaches `_write_kubeconfig`, `_run_sync` and `_to_thread` on k8s_service at
+    call time, and `_resolve_pra_sa_token` stays behind so a patch on `_mint_pra_sa_token`
+    (what tests replace) is what it calls."""
+    import asyncio
+    from web_dashboard.services import k8s_service as ks
+    from web_dashboard.services import k8s_sa_tokens as sat
+
+    saved = ks._mint_pra_sa_token
+    ks._mint_pra_sa_token = lambda kubeconfig, target_cloud="": _async_value("tok-" + target_cloud)
+    try:
+        row = type("R", (), {"cloud": "aws", "ps_token_account_id": None})()
+        tok, how = asyncio.run(ks._resolve_pra_sa_token(None, row, "kc"))
+    finally:
+        ks._mint_pra_sa_token = saved
+    assert (tok, how) == ("tok-aws", "minted"), (tok, how)
+    assert ks._mint_pra_sa_token is sat._mint_pra_sa_token
+    assert ks._mint_entitle_sa_token is sat._mint_entitle_sa_token
+
+
+async def _async_value(v):
+    return v
 
 
 def test_a_patch_on_aws_service_reaches_the_moved_promote_code():
