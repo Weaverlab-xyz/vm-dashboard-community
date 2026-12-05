@@ -4,7 +4,9 @@ name: Coverage
 # nightly and on demand. Deliberately NOT on pull_request: it roughly doubles the suite's
 # runtime. It informs (which services and routers nothing exercises) and ratchets: the
 # nightly run goes red if total coverage falls below scripts/ci/coverage_baseline.json
-# (see coverage_summary.py). It does not gate PRs. The normal `tests` job is untouched.
+# (see coverage_summary.py). It does not gate PRs: the `diff-coverage` job in tests.yml
+# does that, for the lines a pull request adds, by running only the tests that name
+# the changed modules. The normal `tests` job is untouched.
 #
 # Mechanism: COVERAGE=1 makes scripts/ci/run_tests.sh run each file as
 # `coverage run --parallel-mode --source=web_dashboard` (one data file per process, so

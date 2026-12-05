@@ -322,6 +322,75 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: scripts/ci/docs_gate.sh "origin/${BASE_REF}"
 
+  # ── Diff coverage ───────────────────────────────────────────────────────────
+  #
+  # Are the lines this pull request ADDS to web_dashboard/ run by a test? The nightly
+  # coverage job ratchets the whole tree's total (22.8% when this was added), which
+  # moves too slowly to tell a pull request that its new code is untested, and running
+  # the whole suite under coverage here would roughly double CI time. So this runs only
+  # the test files that name a changed module (plus any test file the branch changed)
+  # and judges only the added lines. Lines a pull request merely MOVES, as a module
+  # split does, are excused: their coverage did not change. scripts/ci/diff_coverage.py
+  # says how, and how a `Coverage: none — <reason>` commit trailer opts out.
+  #
+  # A failing test here does not fail this job; the `tests` job owns pass/fail.
+  diff-coverage:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The check diffs against the merge base and reads the branch's commits.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"  # same as the tests job
+          cache: pip
+          cache-dependency-path: web_dashboard/requirements.txt
+
+      - name: Pick the test files that name a changed module
+        id: select
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python scripts/ci/diff_coverage.py select "origin/${BASE_REF}" > selected.txt
+          echo "Selected $(wc -l < selected.txt) test file(s):"
+          sed 's/^/  /' selected.txt
+          if [ -s selected.txt ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install dependencies
+        if: steps.select.outputs.any == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r web_dashboard/requirements.txt coverage==7.6.10
+
+      - name: Run them under coverage
+        if: steps.select.outputs.any == 'true'
+        env:
+          JOBS: "4"
+        run: |
+          mapfile -t files < selected.txt
+          COVERAGE=1 scripts/ci/run_tests.sh "${files[@]}" \
+            || echo "::notice::a selected test file failed; the tests job reports it"
+
+      - name: Check the added lines were run
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -o pipefail
+          python scripts/ci/diff_coverage.py check "origin/${BASE_REF}" | tee diff-coverage.txt
+
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f diff-coverage.txt ]; then
+            { echo '```'; grep -v '^::' diff-coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   # ── PostgreSQL ──────────────────────────────────────────────────────────────
   #
   # Production runs PostgreSQL; the job above runs SQLite. That is the right trade for
