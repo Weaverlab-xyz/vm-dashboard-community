@@ -90,6 +90,14 @@ hub and each move is mostly `_az.` hops into it — the same shape as the Azure 
 Order: `eso` → `sa_tokens` → `tunnels` → `impersonation` → `runner_ops` → `kubeconfigs`
 → `provision`. `provision` last because it is the most imported and carries the most tests.
 
+**Progress (2026-12-05):** `eso`, `sa_tokens`, `tunnels` and `impersonation` are done.
+`impersonation` moved 359 lines and 20 names (lines 3299–3657 of the pre-split file). `K8S_OIDC_PROVIDERS` and
+`_OIDC_GRANT_TYPES` stayed in the core with their banner, as planned. No test patched a moved name.
+The slice also fixed `split_module.py`, which stopped on an assertion when a line had a
+non-ASCII character before the name (`ast` column offsets are UTF-8 bytes, not characters). It also pointed
+`test_ps_k8s_rotator_rbac`'s namespace-default scan at `service_source()`, because two of its three
+reads had already left in the `sa_tokens` and `tunnels` slices. Next: `runner_ops`.
+
 ## `runners/agent/agent.py` — not now (6,933 lines)
 
 The call graph would split it. The surrounding contracts say not yet:
