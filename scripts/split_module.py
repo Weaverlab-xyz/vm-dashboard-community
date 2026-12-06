@@ -272,6 +272,9 @@ def main():
     edits = sorted(((n.lineno, n.col_offset, n.id) for n in loads if n.id in shared), reverse=True)
     for lineno, col, name in edits:
         line = mlines[lineno - 1]
+        # ast gives col_offset in UTF-8 BYTES; a non-ASCII character earlier on the line
+        # (an em dash in a message) would put a str index past the name.
+        col = len(line.encode("utf-8")[:col].decode("utf-8"))
         assert line[col:col + len(name)] == name, (lineno, col, name, line)
         mlines[lineno - 1] = line[:col] + "_az." + name + line[col + len(name):]
     body = "\n".join(mlines).rstrip("\n") + "\n"
