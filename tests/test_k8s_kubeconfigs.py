@@ -154,7 +154,9 @@ def test_eks_download_is_oidc_login_through_the_tunnel_port():
     assert cluster["certificate-authority-data"] == _CA
     exec_ = yaml.safe_load(out)["users"][0]["user"]["exec"]
     assert exec_["command"] == "kubectl" and exec_["args"][0] == "oidc-login"
-    assert any("idp.example.com" in a for a in exec_["args"])
+    flags = dict(a.split("=", 1) for a in exec_["args"] if "=" in a)
+    assert flags["--oidc-issuer-url"] == _OIDC["issuer"], flags
+    assert flags["--oidc-client-id"] == _OIDC["client_id"], flags
     assert _tokens(out) == []
 
 
