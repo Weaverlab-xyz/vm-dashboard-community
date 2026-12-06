@@ -169,13 +169,17 @@ def test_the_mint_defaults_agree_between_mint_and_revoke():
     """k8s_service.py once read pra_k8s_namespace with default 'kube-system' at mint and
     'pra-access' at revoke — inert while config.py supplied the value first, but arming
     the key in Settings would have made mint and revoke target different namespaces,
-    leaving a live cluster-admin token behind. Pin the literals to each other."""
+    leaving a live cluster-admin token behind. Pin the literals to each other.
+
+    Read through service_source: the mint moved to k8s_sa_tokens and the tunnel revoke to
+    k8s_tunnels, and a scan of k8s_service.py alone would no longer see either of them."""
     import re
-    src = open(os.path.join(_ROOT, "web_dashboard", "services", "k8s_service.py"),
-               encoding="utf-8").read()
-    defaults = set(re.findall(r"""_cfg\(["']pra_k8s_namespace["'],\s*["']([^"']+)["']\)""",
-                              src))
-    assert defaults == {"pra-access"}, f"pra_k8s_namespace defaults disagree: {defaults}"
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    src = service_source("k8s_service")
+    defaults = re.findall(r"""_cfg\(["']pra_k8s_namespace["'],\s*["']([^"']+)["']\)""", src)
+    assert len(defaults) >= 3, f"expected the mint, revoke and tunnel reads, found {defaults}"
+    assert set(defaults) == {"pra-access"}, f"pra_k8s_namespace defaults disagree: {defaults}"
 
 
 def test_deregister_pra_tunnel_skips_the_revoke_when_ps_managed():
