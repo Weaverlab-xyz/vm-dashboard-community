@@ -47,7 +47,8 @@ _SPLITS = {
     "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle", "clouddb_fa_sql",
                                "clouddb_ps_onboarding"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
-    "k8s_service": ("k8s_eso", "k8s_sa_tokens", "k8s_tunnels", "k8s_impersonation"),
+    "k8s_service": ("k8s_eso", "k8s_sa_tokens", "k8s_tunnels", "k8s_impersonation",
+                    "k8s_runner_ops"),
 }
 
 

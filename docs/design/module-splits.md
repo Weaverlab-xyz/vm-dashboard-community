@@ -96,7 +96,20 @@ Order: `eso` → `sa_tokens` → `tunnels` → `impersonation` → `runner_ops` 
 The slice also fixed `split_module.py`, which stopped on an assertion when a line had a
 non-ASCII character before the name (`ast` column offsets are UTF-8 bytes, not characters). It also pointed
 `test_ps_k8s_rotator_rbac`'s namespace-default scan at `service_source()`, because two of its three
-reads had already left in the `sa_tokens` and `tunnels` slices. Next: `runner_ops`.
+reads had already left in the `sa_tokens` and `tunnels` slices.
+
+`runner_ops` (2026-12-06) is smaller than the map: 252 lines, 10 names, from three ranges.
+It covers the worker transport (`_run_cluster_command`, `_run_sync`, `_write_kubeconfig`,
+`_helm_env`), the agent helm step and the apply/delete/helm wrappers, and the YAML helpers
+they share. Three things stay behind in the core:
+- `_runner_kubeconfig`, which tests replace.
+- `_on_agent` and its helpers.
+- the Rancher import and management-plane launch. A test replaces `_apply_manifest_via_runner`,
+  and `_import_into_rancher` calls it, so moving the caller beside it would hide the patch.
+
+One pyright baseline entry (`cluster.name` in `_helm_via_runner`) moved with the code. The
+Entitle agent install (`setup_entitle_agent` and its manifest builders, about 470 lines) has no
+patched names and makes a clean slice of its own. Next: `kubeconfigs`, then that.
 
 ## `runners/agent/agent.py` — not now (6,933 lines)
 
