@@ -51,7 +51,7 @@ ARG KUBECTL_SHA256_ARM64=a3953ad2b32eca0b429249a5fbdf4f8ef7d57223c45cc0401fd80fd
 # does not help, because the tag's current image is built from the same Debian snapshot.
 # See the root Dockerfile for the full note.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd \
+ && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd libssl3t64 openssl openssl-provider-legacy \
  && apt-get install -y --no-install-recommends \
         gcc \
         freetds-dev \
