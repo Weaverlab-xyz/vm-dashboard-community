@@ -427,9 +427,16 @@ def test_create_job_stamps_the_default_expiry():
 def test_registered_resources_are_not_stamped_at_their_register_seam():
     """Deleting a registered database/cluster only deregisters it, so stamping one would
     eventually make the dashboard forget somebody else's production resource. Only the
-    provision paths may stamp."""
-    for name in ("cloud_database_service.py", "k8s_service.py"):
-        path = os.path.join(_ROOT, "web_dashboard", "services", name)
+    provision paths may stamp.
+
+    Each service is read with every module split out of it (tests/_service_src.py):
+    register_pra_tunnel and its siblings already live in k8s_tunnels.py, where a scan of
+    k8s_service.py alone would never look."""
+    from _service_src import service_files
+    paths = [p for stem in ("cloud_database_service", "k8s_service") for p in service_files(stem)]
+    assert any(p.endswith("k8s_tunnels.py") for p in paths), paths
+    for path in paths:
+        name = os.path.basename(path)
         tree = ast.parse(_src(path))
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
