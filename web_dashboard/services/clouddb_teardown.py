@@ -366,7 +366,11 @@ async def run_decommission(db: Session, *, db_id: str, job_id: str) -> None:
         try:
             from . import secrets_backend_service
             await _az._to_thread(secrets_backend_service.delete_bt_secrets_safe, secret_ref)
-            _az.logger.info("clouddb Secrets Safe secret %r deleted db_id=%s", secret_ref, db_id)
+            # The ref is not logged: it descends from a name CodeQL classifies as
+            # sensitive (``bt_secret_ref``), so py/clear-text-logging-sensitive-data
+            # reads the NAME of the secret as the secret. It stays on the provisioning
+            # job's metadata, where an operator looks.
+            _az.logger.info("clouddb Secrets Safe secret deleted db_id=%s", db_id)
         except Exception as exc:
             errors.append(f"Secrets Safe secret: {exc}")
             _az.logger.warning("clouddb secrets-safe delete for %s failed: %s", db_id, exc)
