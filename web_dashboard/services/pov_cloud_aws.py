@@ -1072,9 +1072,12 @@ async def remove_vms(env_id: str, region: str, names: list) -> list:
 
 # ── power ────────────────────────────────────────────────────────────────────
 
-def _power_sync(env_id: str, region: str, action: str) -> int:
+def _power_sync(env_id: str, region: str, action: str, vm_ids=None) -> int:
     ec2 = aws_service._get_ec2_pinned(region)
-    ids = [i["InstanceId"] for i in _describe_sync(region, _env_filter(env_id))]
+    # `vm_ids` narrows to named instances, still inside the environment's own tag filter,
+    # so an id from another POV selects nothing rather than somebody else's VM.
+    ids = [i["InstanceId"] for i in _describe_sync(region, _env_filter(env_id))
+           if vm_ids is None or i["InstanceId"] in vm_ids]
     if not ids:
         return 0
     if action == "start":
@@ -1088,8 +1091,9 @@ def _power_sync(env_id: str, region: str, action: str) -> int:
     return len(ids)
 
 
-async def power(env_id: str, region: str, action: str) -> None:
-    count = await aws_service._to_thread(_power_sync, env_id, region, action)
+async def power(env_id: str, region: str, action: str, vm_ids=None) -> None:
+    count = await aws_service._to_thread(_power_sync, env_id, region, action,
+                                         set(vm_ids) if vm_ids is not None else None)
     logger.info("POV %s: %s %d instances in %s", env_id, action, count, region)
 
 

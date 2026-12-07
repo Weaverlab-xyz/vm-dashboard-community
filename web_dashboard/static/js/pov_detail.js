@@ -340,6 +340,77 @@
         }
       },
 
+      // ── Power, one guest (VMs tab) ----------------------------------------
+      //
+      // Same gating as the header pair, per row: both buttons while the POV's runstate is
+      // stale, otherwise the one that does something. Disabled while ANY power change is
+      // in flight on this page, because the server refuses a second one on a POV anyway
+      // and a refusal after a click is worse than a button that waits.
+      vmPowerBusy: '',
+      _vmPowerPoll: null,
+
+      vmTransitional(vm) {
+        return (vm.runstate || '') === 'busy';
+      },
+
+      showVmStart(vm) {
+        return (vm.runstate || '') !== 'running' || this.staleRunstate();
+      },
+
+      showVmSuspend(vm) {
+        return (vm.runstate || '') === 'running' || this.staleRunstate();
+      },
+
+      vmPowerEnabled(vm) {
+        return this.powerActionable() && !this.powerBusy && !this.vmPowerBusy
+          && !this.vmTransitional(vm);
+      },
+
+      vmPowerTitle(vm, verb) {
+        if (!this.powerActionable()) return `Only an active POV can have a guest ${verb.toLowerCase()}ed`;
+        if (this.vmTransitional(vm)) return 'This guest is changing state already';
+        return `${verb} ${vm.name || vm.id} only. The Start and Suspend at the top act on the whole POV.`;
+      },
+
+      async powerVm(vm, runstate) {
+        this.error = ''; this.notice = '';
+        this.vmPowerBusy = vm.id + ':' + runstate;
+        try {
+          const res = await this.apiFetch(
+            `/api/pov/managed/${this.envId}/vms/${encodeURIComponent(vm.id)}/power`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ runstate }),
+            });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.detail || `Could not change the power state (${res.status}).`);
+          this.notice = `${vm.name || vm.id}: requested ${runstate} — job ${data.job_id}.`;
+          this.watchVmPower(vm.id, runstate);
+        } catch (e) {
+          this.error = e.message;
+          this.vmPowerBusy = '';
+        }
+      },
+
+      // Re-read the environment until THIS guest shows the state asked for, or five
+      // minutes pass. A cloud has no suspend, so a suspended guest there reads "stopped".
+      // The buttons stay locked until then: the job is one per POV.
+      watchVmPower(vmId, runstate) {
+        if (this._vmPowerPoll) clearInterval(this._vmPowerPoll);
+        const want = runstate === 'running' ? ['running'] : ['suspended', 'stopped', 'halted'];
+        let left = 60;
+        this._vmPowerPoll = setInterval(async () => {
+          await this.loadEnv();
+          left -= 1;
+          const vm = ((this.env || {}).vms || []).find(v => v.id === vmId);
+          if (left <= 0 || !vm || want.includes(vm.runstate)) {
+            clearInterval(this._vmPowerPoll);
+            this._vmPowerPoll = null;
+            this.vmPowerBusy = '';
+          }
+        }, 5000);
+      },
+
       // The run schedule: when this POV starts (and, off Skytap, suspends) each day. Prompts,
       // matching the POV list page's editor; Skytap suspends itself, so it is only asked
       // for a start.

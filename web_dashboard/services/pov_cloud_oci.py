@@ -601,9 +601,10 @@ async def read_network(env_id: str, region: str) -> dict:
 
 # ── power ────────────────────────────────────────────────────────────────────
 
-def _power_sync(compartment: str, env_id: str, action: str) -> int:
+def _power_sync(compartment: str, env_id: str, action: str, vm_ids=None) -> int:
     compute, _vnet, _identity = _clients()
-    mine = [i for i in _list_instances_sync(compute, compartment) if _of_env(i, env_id)]
+    mine = [i for i in _list_instances_sync(compute, compartment)
+            if _of_env(i, env_id) and (vm_ids is None or i.id in vm_ids)]
     for inst in mine:
         # SOFTSTOP asks the guest to shut down and falls back to a hard stop after a
         # timeout, which is what a scheduled suspend of a customer's environment should
@@ -613,9 +614,11 @@ def _power_sync(compartment: str, env_id: str, action: str) -> int:
     return len(mine)
 
 
-async def power(env_id: str, region: str, action: str) -> None:
+async def power(env_id: str, region: str, action: str, vm_ids=None) -> None:
     compartment = _compartment(env_id)
-    count = await oci_service._to_thread(_power_sync, compartment, env_id, action)
+    count = await oci_service._to_thread(
+        _power_sync, compartment, env_id, action,
+        set(vm_ids) if vm_ids is not None else None)
     logger.info("POV %s: %s %d OCI instances", env_id, action, count)
 
 

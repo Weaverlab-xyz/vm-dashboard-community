@@ -332,7 +332,7 @@ def test_setup_and_overview_carry_start_and_suspend():
     """The list page's power controls, on the two tabs a POV is run from. Both buttons
     show while the runstate is stale -- the gating rule the list page learnt the hard way."""
     detail = _read(_DETAIL)
-    assert "x-show=\"tab === 'setup' || tab === 'overview'\"" in detail
+    assert "x-show=\"tab === 'setup' || tab === 'overview' || tab === 'vms'\"" in detail
     assert "@click=\"power('running')\"" in detail
     assert "@click=\"power('suspended')\"" in detail
     assert "/power`" in detail
@@ -341,6 +341,20 @@ def test_setup_and_overview_carry_start_and_suspend():
         assert helper in detail, f"the page calls {helper} but defines none"
     start = detail.split("showStart() {", 1)[1].split("},", 1)[0]
     assert "staleRunstate()" in start, "Start is hidden on a remembered runstate"
+
+
+def test_vms_tab_has_a_power_button_per_guest():
+    """One guest's Start / Suspend, on the VMs tab, through the per-VM route."""
+    detail = _read(_DETAIL)
+    vms = detail.split("<!-- ── VMs", 1)[1].split("<!-- ── Add VMs from a template", 1)[0]
+    assert ">Power</th>" in vms
+    assert "@click=\"powerVm(vm, 'running')\"" in vms
+    assert "@click=\"powerVm(vm, 'suspended')\"" in vms
+    assert 'colspan="7"' in vms, "the empty row must span the new column"
+    for helper in ("showVmStart(vm) {", "showVmSuspend(vm) {", "vmPowerEnabled(vm) {",
+                   "async powerVm(vm, runstate) {", "watchVmPower(vmId, runstate) {"):
+        assert helper in detail, f"the page calls {helper} but defines none"
+    assert "/vms/${encodeURIComponent(vm.id)}/power`" in detail
 
 
 if __name__ == "__main__":
