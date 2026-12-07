@@ -22,7 +22,6 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-_K8S = os.path.join(_ROOT, "web_dashboard", "services", "k8s_service.py")
 
 STORE = {}
 
@@ -194,19 +193,22 @@ def test_remove_then_reinstall_mints_a_fresh_token_under_the_same_default_name()
 
 
 # -- k8s_service wiring (source text only — the module is too heavy to import) ---
-
-def _src():
-    with open(_K8S, encoding="utf-8") as fh:
-        return fh.read()
-
+#
+# Read across k8s_service.py AND every module split out of it (tests/_service_src.py):
+# setup_entitle_agent now lives in k8s_entitle_agent.py.
 
 def _fn_code(name):
-    src = _src()
-    tree = ast.parse(src)
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-            return ast.get_source_segment(src, node) or ""
-    raise AssertionError(f"{name}() not found in k8s_service.py")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_files
+    paths = service_files("k8s_service")
+    for path in paths:
+        with open(path, encoding="utf-8") as fh:
+            src = fh.read()
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+                return ast.get_source_segment(src, node) or ""
+    raise AssertionError(f"{name}() not found in k8s_service.py or the modules split out of it: "
+                         f"{[os.path.basename(p) for p in paths]}")
 
 
 def test_remove_action_destroys_the_token_only_for_the_hosting_cluster():
