@@ -239,24 +239,76 @@ the core this map predicted (errors, config readers, `resolve_kubeconfig`, `_to_
 integration registration, the Password Safe rotator, the dashboard's SPIFFE identity and Entra
 federation, with the re-export blocks.
 
-## `runners/agent/agent.py` — not now (6,933 lines)
+## `runners/agent/agent.py` — not yet (6,936 lines)
 
-The call graph would split it. The surrounding contracts say not yet:
+The call graph would split it. Three things stood in the way. Re-checked on 2026-12-07,
+before planning the prerequisites, two turned out smaller than first written.
 
-- **Module identity.** About 35 tests load the file by *path* (`spec_from_file_location`),
-  not by package name. A sibling module would have to be found from that path, and a
-  moved name would be a different object in each test's private load.
-- **Shipping coupling.** The Dockerfile, CI and the self-updater all treat the agent as
-  one file. A second file changes what is copied, what is hashed and what the updater
-  replaces.
-- **Vendored canonicalization.** A contract test pins the vendored copy of the
-  canonicalization code byte-for-byte; moving code near it makes that test the first
-  casualty.
+- **Module identity: the real obstacle.** 32 test files reach the agent by its path. 25 load
+  it with `spec_from_file_location`, almost each under a private name of its own
+  (`agent_runner_seal`, `agent_ctl`, …). They do it for a reason: the agent reads 15
+  settings from the environment at import time (`DASHBOARD_URL`, `STATE_DIR`, …), so each
+  test sets its variables and then loads a fresh copy. 13 of them then replace
+  attributes on that copy, 35 times in `test_agent_local_seal` alone. If the agent were
+  several files, a fresh load of the entry file would still share sibling modules cached
+  from the first test that loaded them, with the first test's settings, and a patch on
+  the entry module would not reach code that moved into a sibling. The other 7 read the
+  source as text.
+- **Shipping: smaller than first written.** The agent ships only as the
+  `chrweav/dashboard-agent` image. `runners/agent/Dockerfile` does `COPY agent.py` and
+  `ENTRYPOINT ["python", "/app/agent.py"]`, and `publish-images.yml` reads `AGENT_VERSION`
+  from the file with `sed`. The updater (`runners/agent-updater`) does not replace a file:
+  it swaps the whole container for a newer signed image, so it needs no change. There is
+  no non-Docker install; the Windows path runs the same Linux image under Docker Desktop.
+- **Vendored canonicalization: smaller than first written.** `test_agent_runner_contract`
+  checks that the agent's vendored `serialize`, `canonical_request` and sealing code
+  produce *output* identical to the dashboard's. It compares bytes the code returns, not
+  the source, so moving the code breaks nothing as long as the names stay reachable.
+- **A risk not listed before: gates that parse one file.** Three checks in
+  `test_agent_runner_contract` parse `agent.py` with `ast`: the dependency allowlist
+  (`test_the_agent_depends_on_almost_nothing`), the header names, and "the agent never
+  writes a reply key to disk". After a split each would keep passing while no longer
+  seeing the code that moved. That silently weakens a security gate, so each has to
+  read every file of the agent before any code moves.
 
-Prerequisites before a split is worth proposing: (1) make the agent a package on disk
-with a stable import name, (2) teach the updater and Dockerfile about it, (3) move the
-~35 path-loading tests to the package name. Each is useful on its own. Do them first;
-re-run the clustering after, because the map above would not survive (1).
+### Prerequisites (proposed 2026-12-07)
+
+Three PRs, in order. None moves agent code between modules, and each is useful even if the
+split never happens.
+
+1. **One loader for the tests.** Add `tests/_agent_src.py`, like `_service_src.py`:
+   - `load_agent(name, **env)` sets the variables and returns a fresh copy, loaded by
+     path as today;
+   - `agent_source()` returns the agent's source text;
+   - `agent_files()` lists its files, for `ast` checks.
+
+   Move the 25 loaders and 7 readers onto it. The three single-file gates use
+   `agent_files()`. The agent, the Dockerfile and CI do not change. Afterwards how the
+   agent is found is decided in one file, so the next step changes the tests in one place.
+   Done when no test outside the helper names `runners/agent/agent.py`.
+2. **Make the agent a package.** `git mv runners/agent/agent.py
+   runners/agent/dashboard_agent/__init__.py` (history kept), with a two-line
+   `__main__.py`. The Dockerfile copies the package and runs `python -m dashboard_agent`;
+   the release workflow's `sed` reads the new path. `load_agent` drops every
+   `dashboard_agent*` entry from `sys.modules`, then imports the package by name, so every
+   module of the agent is fresh together and test isolation stays as it is. Comments in 11
+   dashboard files and 8 `agent.py:LINE` references in docs name the old path; they move in
+   the same PR. Checks:
+   - the image builds, starts, enrols and leases against a local dashboard;
+   - the image's version label still matches `AGENT_VERSION`;
+   - the updater's rollback still recognises the new image.
+3. **Map the split.** Re-run the clustering on the package and write the map here for
+   approval, as for the two service modules. Expect a different map from one drawn today:
+   with a package, a shared core can be a real module that tests patch, instead of
+   `_az` indirection.
+
+Risks:
+- An image built before step 2 and one built after differ only in layout and entrypoint.
+  The updater swaps whole images, so mixed versions in a fleet are fine. A pinned old
+  digest keeps its own entrypoint.
+- A test that held two copies of the agent at once would break under step 2's shared
+  `sys.modules`. None of the 25 loaders does that today; step 1's helper refuses it, so
+  none can start before step 2.
 
 ## Process commitments
 
