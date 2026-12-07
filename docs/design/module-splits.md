@@ -122,7 +122,18 @@ enable/disable, `_oidc_settings` and the dashboard's SPIFFE identity also stayed
 `tunnels` slice, so it no longer saw `register_pra_tunnel` and its siblings. It now reads
 each split family through `service_files()`.
 
-Next: the Entitle agent install, then `provision`.
+`entitle_agent` (2026-12-07): 465 lines and 12 names, moved to `k8s_entitle_agent.py`. It
+holds `setup_entitle_agent` (install and remove, on the cluster's agent, in-process or as one
+cloud-runner task), `run_entitle_agent`, and the manifest and one-shot command builders. The
+runner transport, `_on_agent`, `_helm_step`, `register_cluster_in_entitle` and the config
+readers stayed in the core, so tests that replace them still reach the moved code. Before the
+move nothing ran `setup_entitle_agent`; `test_k8s_entitle_agent` now runs every transport and
+both token outcomes on remove.
+
+`test_entitle_agent_token_lifecycle` read the function's source from `k8s_service.py` alone. It
+now searches `service_files()`.
+
+Next: `provision`, the last slice in this plan.
 
 ## `runners/agent/agent.py` — not now (6,933 lines)
 
