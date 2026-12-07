@@ -48,7 +48,7 @@ _SPLITS = {
                                "clouddb_ps_onboarding"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
     "k8s_service": ("k8s_eso", "k8s_sa_tokens", "k8s_tunnels", "k8s_impersonation",
-                    "k8s_runner_ops", "k8s_kubeconfigs", "k8s_entitle_agent"),
+                    "k8s_runner_ops", "k8s_kubeconfigs", "k8s_entitle_agent", "k8s_provision"),
 }
 
 
@@ -190,7 +190,9 @@ def test_moved_code_reaches_shared_names_only_through__az():
                                 f"import time; look it up as _az.NAME where it is used")
         # `__conditional_annotations__` is an implicit global Python 3.14's symbol table reports for a
         # module that has annotated module-level assignments; it is the interpreter's, not a shared name.
-        allowed = _defined_here(tree) | set(dir(builtins)) | {"__conditional_annotations__"}
+        # The module attributes (`__file__` …) are the new module's own, not shared names either.
+        allowed = _defined_here(tree) | set(dir(builtins)) | {"__conditional_annotations__", "__file__", "__name__",
+                                                           "__doc__", "__package__", "__spec__", "__loader__"}
         stray = sorted(_global_refs(symtable.symtable(source, mod_name, "exec")) - allowed)
         if stray:
             problems.append(f"{mod_name}: uses globals it neither defines nor imports: {stray} "

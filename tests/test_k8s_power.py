@@ -331,9 +331,9 @@ def test_decommission_from_stopped_and_aks_start_first():
         finally:
             kp._BACKEND_FACTORY = None
         assert any(c[0] == "start" for c in backend.calls) is want, (cloud, backend.calls)
-    src = open(os.path.join(_ROOT, "web_dashboard", "services", "k8s_service.py"),
-               encoding="utf-8").read()
-    body = src[src.index("async def run_decommission"):]
+    # getsource, not a read of k8s_service.py: run_decommission moved to k8s_provision.
+    import inspect
+    body = inspect.getsource(k8s_service.run_decommission)
     assert body.index("ensure_running_for_teardown") < body.index("ps_k8s_token_service.deregister")
     db.close()
 

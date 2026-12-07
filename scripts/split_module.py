@@ -184,7 +184,10 @@ def main():
     src_names = _top_level_names(src_tree.body)
     loads = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
     used = {n.id for n in loads}
-    builtin_names = set(dir(builtins))
+    # Plus the attributes every module has (`__file__`, `__name__` …): the new file has its
+    # own, and as a sibling in the same package its `__file__` points at the same directory.
+    builtin_names = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__",
+                                          "__spec__", "__loader__"}
 
     # A function-local `import time` of a module the source ALSO imports plainly at the top
     # (`import time`) is the same module either way, so it is not ambiguous. The new file
