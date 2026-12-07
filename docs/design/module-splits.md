@@ -89,6 +89,41 @@ What remains is about 800 lines more than the 1,737 the map predicted. Provision
 (`provision`, `run_provision_apply`) and teardown (`start_decommission`, `run_decommission`,
 `_teardown_ps_onboarding`) account for most of it.
 
+### Second round (proposed 2026-12-07)
+
+Two more slices, mapped by hand this time from the call graph of the 2,530-line remainder:
+each function's callers inside the file, and the test files that set each name.
+
+| New module | Lines | Names | Test files | Contents |
+|---|---|---|---|---|
+| `clouddb_provision` | ~810 | 14 | 26 | `provision`, `run_provision_apply`, the PRA jump-host and tunnel setup (`_pra_configured`, `_resolve_ecs_deploy_key`, `_ensure_jumpoint_node`, `_broker_tunnel`), adapter pairing, the Password Safe credential stash, `_DB_MILESTONES` and `_job_stream`, the GCP SQL instance reclaim and the provision-failure summary. |
+| `clouddb_teardown` | ~540 | 9 | 8 | `start_decommission`, `run_decommission`, `_teardown_ps_onboarding` and its step tables, and the `start_power` / `run_power` wrappers. |
+| *stays* | ~1,230 | | | The core, the shared helpers below, Password Safe onboarding eligibility, `_create_db_managed_user` and its jump-prep commands, `_stash_on_job`, `register_database`, `deregister_database`, `managed_account_ref`, `backfill_provisioned_db_names`, and the re-export blocks. |
+
+**What the patch rule says.** Five names that tests set are called by code in these slices:
+
+- `_create_db_managed_user` (set by `test_clouddb_provision_job_meta`, called by
+  `run_provision_apply`) stays in the core, as it did in the first round. The moved caller
+  reaches it as `_az._create_db_managed_user`, so the patch still lands.
+- `_tf_env` (set by `test_ps_native_db`, called by both slices) and `_to_thread` (called by
+  `run_decommission`) live in the core section and stay.
+- `_stash_on_job` (called by `_teardown_ps_onboarding`) already stays, from the first round.
+- `start_power` and `start_decommission` are set by tests but called by no moved code; their
+  callers look them up on `cloud_database_service`, so they can move.
+
+`_pscli_configured` stays in the core although only provisioning and onboarding eligibility
+read it, because eligibility stays. `_job_stream` moves with provisioning and teardown reaches
+it through `_az`, the one call between the two new modules.
+
+`test_clouddb_provision_job_meta` already runs `run_provision_apply`. Nothing runs
+`run_decommission`: three tests (`test_clouddb_adapter_secret_retirement`,
+`test_clouddb_gcp_destroy_after_sweep`, `test_clouddb_ps_registration`) only read its source
+out of `cloud_database_service.py`, so the teardown slice moves them to `service_source()` and
+adds a test that runs it, the way `k8s_provision` did: SQLite, with the cloud, Terraform and
+Password Safe calls replaced. Each PR also gets a diff-coverage check and a planted-bug check.
+
+Order: `provision` → `teardown`. One PR each.
+
 ## `k8s_service.py` — split (4,904 lines)
 
 At 12 hubs the core is almost empty and everything glues together; at **6** it is 8 names,
