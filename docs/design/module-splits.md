@@ -111,6 +111,19 @@ One pyright baseline entry (`cluster.name` in `_helm_via_runner`) moved with the
 Entitle agent install (`setup_entitle_agent` and its manifest builders, about 470 lines) has no
 patched names and makes a clean slice of its own. Next: `kubeconfigs`, then that.
 
+`kubeconfigs` (2026-12-06): 308 lines and 13 names in two ranges, moved to `k8s_kubeconfigs.py`.
+It holds the API-tunnel download and its stored-credential refusal, the on-prem Dex download,
+and `build_entra_oidc_kubeconfig` with its EKS, AKS and GKE builders. `stored_kubeconfig`, the
+internal danger this map named, stayed in the core with `resolve_kubeconfig`, which calls it,
+so the two tests that replace it still reach the moved builders through `_az`. Federation
+enable/disable, `_oidc_settings` and the dashboard's SPIFFE identity also stayed.
+
+`test_expiry_wiring`'s register-seam guard had been reading `k8s_service.py` alone since the
+`tunnels` slice, so it no longer saw `register_pra_tunnel` and its siblings. It now reads
+each split family through `service_files()`.
+
+Next: the Entitle agent install, then `provision`.
+
 ## `runners/agent/agent.py` — not now (6,933 lines)
 
 The call graph would split it. The surrounding contracts say not yet:
