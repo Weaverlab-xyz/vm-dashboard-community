@@ -134,6 +134,17 @@ the `_az.` form, as earlier slices' tests do. `split_module.py` learned that a f
 `test_clouddb_provision` covers the helpers nothing ran: `provision`'s refusals, the Gateway
 node check and deploy key, the tunnel, the adapter pairing and the credential stash.
 
+`teardown` (2026-12-07): 541 lines and 9 names in one range, moved to `clouddb_teardown.py` as
+mapped. `cloud_database_service.py` is now 1,216 lines. No test lost a patch. One pyright
+baseline entry (two `deploy_job.id` reads on an Optional) moved with `run_decommission`. Four tests
+read `run_decommission` as text. Two now find it with `ast` across `service_files()`, two with
+`inspect.getsource`. One of those had matched an 862-line window that spanned other functions.
+`job_service` and `terraform` stay imported in the core, unused there, because the split
+modules reach them through `_az` and tests patch them there. `test_clouddb_teardown` runs
+`run_decommission` end to end on SQLite for the first time: the clean path, accumulated
+failures, warnings only, a leftover adapter credential, the GCP sweep and retry, and the
+`start_decommission` refusals. That completes the second round.
+
 ## `k8s_service.py` — split (4,904 lines)
 
 At 12 hubs the core is almost empty and everything glues together; at **6** it is 8 names,

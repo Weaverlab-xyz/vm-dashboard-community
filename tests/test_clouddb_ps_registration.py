@@ -961,7 +961,10 @@ def test_a_decommission_retires_the_minted_fa_login_password():
     """clouddb/<id>/psfa holds a real database password. A decommission that left it
     behind would park a live credential in the config store for good -- the same
     argument that retires clouddb/<id>/admin, on the same line."""
-    body = _body("async def run_decommission(", "def list_databases(")
+    import inspect
+    # The function itself, wherever it lives: a text window from run_decommission to the
+    # next list_databases spanned other modules once it moved to clouddb_teardown.
+    body = inspect.getsource(svc.run_decommission)
     assert 'config_service.delete(f"clouddb/{db_id}/admin")' in body
     assert 'config_service.delete(f"clouddb/{db_id}/psfa")' in body
 

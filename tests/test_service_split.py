@@ -45,7 +45,7 @@ _SPLITS = {
                       "azure_ot_zoning", "azure_aci_runners"),
     "aws_service": ("aws_image_promote", "aws_ecs_runners"),
     "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle", "clouddb_fa_sql",
-                               "clouddb_ps_onboarding", "clouddb_provision"),
+                               "clouddb_ps_onboarding", "clouddb_provision", "clouddb_teardown"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners"),
     "k8s_service": ("k8s_eso", "k8s_sa_tokens", "k8s_tunnels", "k8s_impersonation",
                     "k8s_runner_ops", "k8s_kubeconfigs", "k8s_entitle_agent", "k8s_provision"),

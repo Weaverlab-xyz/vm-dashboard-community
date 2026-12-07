@@ -407,9 +407,17 @@ def test_an_undestroyed_adapter_is_reported_rather_than_assumed_gone():
 # ── How run_decommission grades each leftover ────────────────────────────────
 
 def _decommission_body():
-    src = Path(_ROOT, "web_dashboard", "services", "cloud_database_service.py").read_text(
-        encoding="utf-8")
-    return src.split("async def run_decommission(", 1)[1].split("\ndef ", 1)[0]
+    """run_decommission's source, wherever it lives in the cloud_database_service family
+    (it moved to clouddb_teardown; a read of cloud_database_service.py alone would miss it)."""
+    import ast
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_files
+    for path in service_files("cloud_database_service"):
+        src = Path(path).read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "run_decommission":
+                return ast.get_source_segment(src, node)
+    raise AssertionError("run_decommission() not found in the cloud_database_service family")
 
 
 def test_the_teardown_runs_both_retirements():
@@ -436,7 +444,8 @@ def test_a_leftover_credential_fails_the_job_and_a_leftover_function_warns():
 def test_the_blocking_delete_runs_off_the_event_loop():
     """Three cloud SDKs, all synchronous; called inline they stall every other request
     the worker is serving for the length of the teardown."""
-    assert "_to_thread(cloud_db_adapter_service.retire_admin_secret" in _decommission_body()
+    # run_decommission moved to clouddb_teardown, which reaches both as _az.NAME.
+    assert "_az._to_thread(_az.cloud_db_adapter_service.retire_admin_secret" in _decommission_body()
 
 
 def test_the_credential_goes_after_the_function_that_reads_it():
