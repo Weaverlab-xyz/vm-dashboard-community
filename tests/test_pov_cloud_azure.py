@@ -401,6 +401,32 @@ def test_an_unreadable_address_list_raises_rather_than_guessing():
         raise AssertionError("a failed address read fell through to a guess")
 
 
+def test_power_can_be_narrowed_to_named_vms():
+    """One guest's Start / Stop touches that VM and no other in the resource group."""
+    from types import SimpleNamespace
+    from web_dashboard.services import pov_cloud_azure
+
+    started, deallocated = [], []
+
+    class _Poller:
+        def result(self):
+            return None
+
+    vmops = SimpleNamespace(
+        list=lambda rg: [SimpleNamespace(name="a"), SimpleNamespace(name="b")],
+        begin_start=lambda rg, n: started.append(n) or _Poller(),
+        begin_deallocate=lambda rg, n: deallocated.append(n) or _Poller())
+    compute = SimpleNamespace(virtual_machines=vmops)
+
+    assert pov_cloud_azure._power_sync(compute, "rg", "stop", {"b"}) == 1
+    assert deallocated == ["b"]
+    assert pov_cloud_azure._power_sync(compute, "rg", "start", {"nope"}) == 0
+    assert started == []
+    # No filter is the whole environment, as before.
+    assert pov_cloud_azure._power_sync(compute, "rg", "start") == 2
+    assert started == ["a", "b"]
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items())
            if k.startswith("test_") and callable(v)]

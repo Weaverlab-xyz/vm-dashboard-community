@@ -818,9 +818,10 @@ async def read_network(env_id: str, region: str) -> dict:
 
 # ── power ────────────────────────────────────────────────────────────────────
 
-def _power_sync(project: str, env_id: str, action: str) -> int:
+def _power_sync(project: str, env_id: str, action: str, vm_ids=None) -> int:
     instances = _clients()["instances"]
-    found = _instances_sync(project, _label_filter(env_id))
+    found = [i for i in _instances_sync(project, _label_filter(env_id))
+             if vm_ids is None or i.name in vm_ids]
     ops = []
     for inst in found:
         zone = (inst.zone or "").rsplit("/", 1)[-1]
@@ -839,10 +840,12 @@ def _power_sync(project: str, env_id: str, action: str) -> int:
     return len(found)
 
 
-async def power(env_id: str, region: str, action: str) -> None:
+async def power(env_id: str, region: str, action: str, vm_ids=None) -> None:
     project = _project(env_id)
     async with _privileged(project, f"power:{env_id}:{action}"):
-        count = await gcp_service._to_thread(_power_sync, project, env_id, action)
+        count = await gcp_service._to_thread(
+            _power_sync, project, env_id, action,
+            set(vm_ids) if vm_ids is not None else None)
     logger.info("POV %s: %s %d GCE instances", env_id, action, count)
 
 

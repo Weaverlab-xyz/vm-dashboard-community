@@ -65,6 +65,12 @@ class FakeAdapter:
             raise RuntimeError(self.b["power_raises"])
         return {"id": env_id, "runstate": runstate}
 
+    async def set_vm_runstate(self, env_id, vm_id, runstate):
+        self.calls.append(("set_vm_runstate", env_id, vm_id, runstate))
+        if self.b.get("vm_power_raises"):
+            raise RuntimeError(self.b["vm_power_raises"])
+        return {"id": env_id}
+
     async def wait_for_runstate(self, env_id, target, **kw):
         self.calls.append(("wait", env_id, target))
         if self.b.get("wait_raises"):
@@ -362,6 +368,76 @@ def test_power_on_an_environment_that_does_not_exist_yet_is_refused():
     status, err = _job_status(jid)
     assert status == "failed"
     assert "never created" in err
+
+
+# ── power, one guest ─────────────────────────────────────────────────────────
+
+def _vm_power(a, env_id, vm_id, runstate):
+    o = _install(a)
+    try:
+        jid = _job("pov_env_power", env_id, vm_id=vm_id, runstate=runstate)
+        asyncio.run(pov_env_service.run_env_power(
+            jid, {"environment_id": env_id, "vm_id": vm_id, "runstate": runstate}))
+    finally:
+        _restore(o)
+    return jid
+
+
+def _provisioned(a):
+    o = _install(a)
+    try:
+        env_id = _new_env()
+        asyncio.run(pov_env_service.run_env_provision(
+            _job("pov_env_provision", env_id), {"environment_id": env_id}))
+    finally:
+        _restore(o)
+    return env_id
+
+
+def test_vm_power_changes_only_the_named_guest():
+    vms = [{"id": "v1", "name": "dc01", "os_family": "windows", "private_ip": "10.0.0.4",
+            "runstate": "suspended", "published_services": []}]
+    a = FakeAdapter(vms=vms)
+    env_id = _provisioned(a)
+    a.calls.clear()
+    jid = _vm_power(a, env_id, "v1", "suspended")
+    assert _job_status(jid)[0] == "completed"
+    verbs = [c[0] for c in a.calls]
+    assert ("set_vm_runstate", a.created_id, "v1", "suspended") in a.calls
+    # Never the whole-environment verbs: those would act on every guest.
+    assert "set_runstate" not in verbs and "wait" not in verbs
+
+
+def test_vm_power_on_a_guest_the_pov_does_not_have_is_refused():
+    a = FakeAdapter()
+    env_id = _provisioned(a)
+    a.calls.clear()
+    jid = _vm_power(a, env_id, "not-mine", "running")
+    status, err = _job_status(jid)
+    assert status == "failed" and "not one of this POV" in err
+    assert not any(c[0] == "set_vm_runstate" for c in a.calls)
+
+
+def test_vm_power_reports_a_platform_refusal():
+    a = FakeAdapter(vm_power_raises="conflict")
+    env_id = _provisioned(a)
+    jid = _vm_power(a, env_id, "v1", "running")
+    status, err = _job_status(jid)
+    assert status == "failed" and "conflict" in err and "dc01" in err
+
+
+def test_vm_power_that_never_settles_fails_instead_of_hanging():
+    # The fake's guest reports no runstate, so a Start is never confirmed.
+    a = FakeAdapter()
+    env_id = _provisioned(a)
+    old = (pov_env_service.VM_RUNSTATE_TIMEOUT_S, pov_env_service.VM_RUNSTATE_POLL_S)
+    pov_env_service.VM_RUNSTATE_TIMEOUT_S, pov_env_service.VM_RUNSTATE_POLL_S = 0.05, 0.01
+    try:
+        jid = _vm_power(a, env_id, "v1", "running")
+    finally:
+        pov_env_service.VM_RUNSTATE_TIMEOUT_S, pov_env_service.VM_RUNSTATE_POLL_S = old
+    status, err = _job_status(jid)
+    assert status == "failed" and "still" in err
 
 
 # ── the state guard ──────────────────────────────────────────────────────────

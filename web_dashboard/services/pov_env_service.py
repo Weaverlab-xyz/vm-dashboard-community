@@ -457,8 +457,94 @@ def set_vm_os(db: Session, env: PovEnvironment, vm_id: str, family: str) -> str:
 
 # ── power ────────────────────────────────────────────────────────────────────
 
+# How long a single guest gets to reach the state it was asked for. Skytap's own
+# environment wait allows thirty minutes; one guest never needs that.
+VM_RUNSTATE_TIMEOUT_S = 900
+VM_RUNSTATE_POLL_S = 10
+
+
+async def _wait_for_vm_runstate(env: PovEnvironment, vm_id: str, target: str,
+                                timeout_s: float | None = None,
+                                poll_s: float | None = None) -> dict:
+    """Poll the platform until ONE guest reports ``target``; return that guest.
+
+    Not ``wait_for_runstate``: that one waits for every VM in the environment to agree,
+    which a single-guest change never produces. Skytap's "busy" and a cloud's transitional
+    states are simply "not yet"; a guest that vanishes is an error, because a Stop that
+    waited forever on a deleted VM would hold a worker slot for the full timeout.
+    """
+    import asyncio
+    import time
+    # Read at call time, not bound as defaults, so a test can shorten them.
+    timeout_s = VM_RUNSTATE_TIMEOUT_S if timeout_s is None else timeout_s
+    poll_s = VM_RUNSTATE_POLL_S if poll_s is None else poll_s
+    mod = _adapter(env)
+    deadline = time.monotonic() + max(1, timeout_s)
+    seen = ""
+    while True:
+        detail = await mod.get_environment(env.platform_environment_id)
+        found = next((v for v in detail.get("vms") or []
+                      if str(v.get("id") or "") == vm_id), None)
+        if found is None:
+            raise RuntimeError(f"the platform no longer reports VM {vm_id}")
+        seen = (found.get("runstate") or "").lower()
+        if seen == target:
+            return found
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"VM {vm_id} was still {seen or 'in an unknown state'} after "
+                f"{int(timeout_s // 60)} minutes; the platform may have refused the change")
+        await asyncio.sleep(poll_s)
+
+
+async def _run_vm_power(db: Session, env: PovEnvironment, job_id: str, meta: dict) -> None:
+    """The one-guest half of ``run_env_power``: ``meta['vm_id']`` names the guest.
+
+    The same ``pov_env_power`` job type as the whole-environment change on purpose: the
+    in-flight guard, the retry policy and the reconcile sweeps already key on it, so a VM
+    change and an environment change cannot run over each other.
+
+    Deliberately skips the Password Safe power attributes. ``after_pov_power`` follows the
+    ENVIRONMENT's settled runstate onto every wired guest, and one guest's state is not it.
+    """
+    vm_id = str(meta.get("vm_id") or "").strip()
+    target = (meta.get("runstate") or "").strip().lower()
+    row = db.query(PovEnvironmentVM).filter(
+        PovEnvironmentVM.environment_id == env.id,
+        PovEnvironmentVM.platform_vm_id == vm_id).first()
+    if row is None:
+        job_service.set_failed(db, job_id, f"VM {vm_id!r} is not one of this POV's guests.")
+        return
+    label = row.name or vm_id
+    # A cloud has no suspend; the page's Suspend word means a stop there, as it does for
+    # the whole environment, and the guest reports "stopped".
+    settle = target
+    if env.platform in lab_platforms.CLOUD_PLATFORMS:
+        from . import pov_cloud_env
+        settle = pov_cloud_env.cloud_runstate(target)
+    mod = _adapter(env)
+    job_service.update_progress(db, job_id, 10, f"Requesting {target} on {label}…")
+    try:
+        await mod.set_vm_runstate(env.platform_environment_id, vm_id, target)
+        await _wait_for_vm_runstate(env, vm_id, settle)
+    except Exception as exc:  # noqa: BLE001
+        job_service.set_failed(db, job_id, f"could not take {label} to {target!r}: {exc}")
+        return
+    # Rows and the environment's own runstate, off the platform: the Runstate column and
+    # the header must not keep showing what this job just changed.
+    try:
+        await refresh_vms(db, env)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("POV %s: VM power done but the refresh failed: %s", env.id, exc)
+    job_service.set_completed(db, job_id, {"environment_id": env.id, "vm_id": vm_id,
+                                           "runstate": settle})
+
+
 async def run_env_power(job_id: str, meta: dict) -> None:
-    """Change an environment's runstate and wait for it to settle."""
+    """Change an environment's runstate and wait for it to settle.
+
+    With ``vm_id`` in the job metadata it changes that one guest instead.
+    """
     db = SessionLocal()
     try:
         env = get(db, meta.get("environment_id", ""))
@@ -467,6 +553,16 @@ async def run_env_power(job_id: str, meta: dict) -> None:
             return
         target = (meta.get("runstate") or "").strip().lower()
         mod = _adapter(env)
+
+        if meta.get("vm_id"):
+            if not env.platform_environment_id:
+                job_service.set_failed(
+                    db, job_id,
+                    "this environment was never created on the platform, so there is "
+                    "nothing to power on or off.")
+                return
+            await _run_vm_power(db, env, job_id, meta)
+            return
 
         if not env.platform_environment_id:
             job_service.set_failed(

@@ -135,6 +135,7 @@ implement is silently ignored, and an unscoped list looks exactly like a correct
 | **Build a template** | Instantiate a base template into a scratch environment, check it against [the template contract](#the-template-contract), install the metadata runner on its control node VM, save the environment back as a **new template**, then reap the scratch environment. See [building a template](skytap/building-a-template.md) |
 | **Create** | Instantiate a template, set the idle timer, power on, wait for it to settle, read the VMs back, then enrol [the control node's agent](skytap/control-node.md) |
 | **Start / Suspend** | A runstate change, then a poll until it settles |
+| **Start / Suspend one VM** | The **Power** column on the **VMs** tab: the same runstate change for a single guest, then a poll until that guest settles. One power job runs per POV at a time, so the buttons wait for it. Password Safe power attributes are left alone, because they follow the whole environment |
 | **Install control node** (**Rebuild control node** once its agent is online) | Re-issue the enrolment code and re-write the bootstrap. The remedy for every way the first attempt can fail |
 | **Gateway** | Start a BeyondTrust Gateway container on the control node VM, registered into this POV's PRA tenant |
 | **Resource Broker** | Run the staged Password Safe installer on a Windows VM, over WinRM from the control node |

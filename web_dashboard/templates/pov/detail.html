@@ -49,7 +49,7 @@
     <p class="text-sm text-red-700" x-text="error"></p>
   </div>
   <!-- The Setup tab's buttons, and Start / Suspend, report here; the other panels keep their own inline line. -->
-  <div x-show="notice && (tab === 'setup' || tab === 'overview')" class="bg-green-50 border border-green-200 rounded-lg px-4 py-3">
+  <div x-show="notice && (tab === 'setup' || tab === 'overview' || tab === 'vms')" class="bg-green-50 border border-green-200 rounded-lg px-4 py-3">
     <p class="text-sm text-green-800 break-all" x-text="notice"></p>
   </div>
 
@@ -79,8 +79,11 @@
                 :class="readyBadgeClass(ready ? ready.overall : '')"
                 :title="'Ready check: ' + readyLabel(ready ? ready.overall : '') + '. Open Overview for the details.'"
                 x-text="readyLabel(ready ? ready.overall : '')"></button>
-        <!-- Start / Suspend, on the two tabs an SE runs a POV from. -->
-        <div x-show="tab === 'setup' || tab === 'overview'"
+        <!-- Start / Suspend, on the tabs an SE runs a POV from; VMs is where the
+             per-guest runstates are read, so the whole-environment power sits beside them.
+             Power is the environment's, not a single guest's: no platform driver here
+             powers one VM on its own. -->
+        <div x-show="tab === 'setup' || tab === 'overview' || tab === 'vms'"
              class="flex items-center gap-2 shrink-0 sm:ml-auto sm:mr-6 sm:self-center">
           <span class="text-xs text-gray-500">
             <span x-text="env.runstate || 'unknown'"></span>
@@ -479,6 +482,8 @@
                 <th class="text-left px-4 py-2 font-medium">VM</th>
                 <th class="text-left px-4 py-2 font-medium">OS</th>
                 <th class="text-left px-4 py-2 font-medium">Runstate</th>
+                <!-- One guest's Start / Suspend. The header's pair acts on the whole POV. -->
+                <th class="text-left px-4 py-2 font-medium">Power</th>
                 <th class="text-left px-4 py-2 font-medium">Private address</th>
                 <!-- Which of this guest's stored platform credentials its runs use. Blank
                      is the normal state and means "choose by guest OS" — administrator on
@@ -523,6 +528,18 @@
                     </select>
                   </td>
                   <td class="px-4 py-2 text-gray-600" x-text="vm.runstate || '—'"></td>
+                  <td class="px-4 py-2 whitespace-nowrap">
+                    <button type="button" x-show="showVmStart(vm)" @click="powerVm(vm, 'running')"
+                            :disabled="!vmPowerEnabled(vm)"
+                            :title="vmPowerTitle(vm, 'Start')"
+                            class="text-xs px-2.5 py-1 rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                            x-text="vmPowerBusy === vm.id + ':running' ? 'Starting…' : 'Start'"></button>
+                    <button type="button" x-show="showVmSuspend(vm)" @click="powerVm(vm, 'suspended')"
+                            :disabled="!vmPowerEnabled(vm)"
+                            :title="vmPowerTitle(vm, 'Suspend')"
+                            class="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            x-text="vmPowerBusy === vm.id + ':suspended' ? 'Suspending…' : 'Suspend'"></button>
+                  </td>
                   <td class="px-4 py-2 text-gray-600" x-text="vm.private_ip || '—'"></td>
                   <!-- On a platform that stores VM credentials this is a USERNAME, never a
                        credential: the password is read live off the platform at every run
@@ -558,7 +575,7 @@
                 </tr>
               </template>
               <tr x-show="!(env.vms || []).length">
-                <td colspan="6" class="px-4 py-6 text-center text-gray-400">
+                <td colspan="7" class="px-4 py-6 text-center text-gray-400">
                   No VMs read back from the platform yet.
                 </td>
               </tr>

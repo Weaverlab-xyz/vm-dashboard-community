@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 __all__ = ["SkytapError", "SkytapAuthError", "VALID_RUNSTATES", "SHARE_ACCESS",
            "configured", "credentials", "configured_project_id", "verify",
            "list_templates", "list_environments", "get_environment",
-           "create_environment", "update_environment", "add_vms", "set_runstate",
+           "create_environment", "update_environment", "add_vms", "set_runstate", "set_vm_runstate",
            "wait_for_runstate", "delete_environment", "inject_bootstrap",
            "stored_credentials", "create_share", "delete_share",
            "get_template", "create_template", "delete_template",
@@ -508,6 +508,28 @@ async def set_runstate(env_id: str, runstate: str) -> dict:
     raw = await _client().request("PUT", f"/v2/configurations/{env_id}",
                                   json={"runstate": runstate})
     return _environment(raw) if isinstance(raw, dict) else await get_environment(env_id)
+
+
+async def set_vm_runstate(env_id: str, vm_id: str, runstate: str) -> dict:
+    """Ask ONE VM to change state. Does NOT wait.
+
+    Returns the environment, re-read, because Skytap answers with the VM and every caller
+    here wants the environment's VM list.
+    """
+    env_id = str(env_id or "").strip()
+    vm_id = str(vm_id or "").strip()
+    runstate = (runstate or "").strip().lower()
+    if runstate not in VALID_RUNSTATES:
+        raise SkytapError(
+            f"unsupported runstate {runstate!r}; expected one of "
+            f"{', '.join(VALID_RUNSTATES)}")
+    if not env_id or not vm_id:
+        raise SkytapError("an environment id and a VM id are both required")
+    # Nested under the environment, so a VM id from another environment is a 404 here
+    # rather than a state change on somebody else's guest.
+    await _client().request("PUT", f"/v2/configurations/{env_id}/vms/{vm_id}",
+                            json={"runstate": runstate})
+    return await get_environment(env_id)
 
 
 async def wait_for_runstate(env_id: str, target: str, *, timeout_s: float = 1800.0,

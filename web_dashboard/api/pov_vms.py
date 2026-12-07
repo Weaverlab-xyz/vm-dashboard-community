@@ -7,7 +7,7 @@ imported from it below is defined.
 """
 
 from fastapi import Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from ..database import PovEnvironmentVM, User, get_db
@@ -176,6 +176,55 @@ class VmOsRequest(BaseModel):
     Blank clears the override and hands the answer back to the platform.
     """
     os_family: str = ""
+
+
+class VmPowerRequest(BaseModel):
+    """Start or suspend ONE guest. Narrower than the environment's four words.
+
+    Stop and halt stay on the environment: on Skytap they end a guest's session state,
+    which is not something to offer one click away from a row in a table.
+    """
+    runstate: str
+
+    @field_validator("runstate")
+    @classmethod
+    def _known(cls, v: str) -> str:
+        v = (v or "").strip().lower()
+        if v not in ("running", "suspended"):
+            raise ValueError("runstate must be running or suspended")
+        return v
+
+
+@router.post("/managed/{env_id}/vms/{vm_id}/power", status_code=202,
+             dependencies=_POV_WRITE_OWN)
+def power_vm(env_id: str, vm_id: str, payload: VmPowerRequest,
+                   db: Session = Depends(get_db),
+                   current_user: User = Depends(get_current_user)):
+    """Start or suspend one guest of a POV, as a ``pov_env_power`` job."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    ok, why = pov_env_service.may_act_on(env)
+    if not ok:
+        raise HTTPException(status_code=409, detail=why)
+    row = (db.query(PovEnvironmentVM)
+             .filter(PovEnvironmentVM.environment_id == env.id,
+                     PovEnvironmentVM.platform_vm_id == vm_id).first())
+    if row is None:
+        raise HTTPException(status_code=404, detail="No such VM in this POV")
+    if pov_env_service.power_job_in_flight(db, env.id):
+        # One power change at a time per POV: two would each be waiting on a runstate the
+        # other is changing, and the guard is the same one the sweeps use.
+        raise HTTPException(
+            status_code=409,
+            detail="A power job is already running on this POV. Let it finish first.")
+    job = job_service.create_job(
+        db, job_type="pov_env_power",
+        created_by=getattr(current_user, "username", None),
+        workgroup=env.workgroup,
+        metadata={"environment_id": env.id, "vm_id": vm_id,
+                  "runstate": payload.runstate})
+    return {"job_id": job.id, "vm_id": vm_id, "runstate": payload.runstate}
 
 
 @router.post("/managed/{env_id}/vms/{vm_id}/os", dependencies=_POV_WRITE_OWN)

@@ -675,6 +675,27 @@ async def set_runstate(cloud: str, env_id: str, runstate: str) -> dict:
         "id": env_id, "runstate": "", "vms": [], "vm_count": 0}
 
 
+async def set_vm_runstate(cloud: str, env_id: str, vm_id: str, runstate: str) -> dict:
+    """Start or stop ONE guest of an environment. Does not wait.
+
+    The VM is checked against a fresh read of the environment first: a driver filters by
+    id inside the environment's own tag/group, so a stale or foreign id would otherwise
+    "succeed" against nothing — a Stop that reports success on a guest that kept running.
+    """
+    target = cloud_runstate(runstate)
+    if target not in VALID_RUNSTATES:
+        raise CloudEnvError(
+            f"{cloud} VMs can be {' or '.join(VALID_RUNSTATES)}, not {runstate!r}")
+    vm_id = (vm_id or "").strip()
+    found = await get_environment(cloud, env_id)
+    if vm_id not in {str(v.get("id") or "") for v in found.get("vms") or []}:
+        raise CloudEnvError(f"no VM {vm_id!r} in {cloud} POV environment {env_id}")
+    await driver(cloud).power(env_id, recorded_region(env_id, cloud),
+                              "start" if target == "running" else "stop", vm_ids={vm_id})
+    return await _read_or_none(cloud, env_id) or {
+        "id": env_id, "runstate": "", "vms": [], "vm_count": 0}
+
+
 async def _read_or_none(cloud: str, env_id: str):
     """``get_environment``, but a not-yet-visible environment is None rather than a raise.
 

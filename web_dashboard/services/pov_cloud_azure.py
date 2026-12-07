@@ -729,8 +729,11 @@ async def read_network(env_id: str, region: str) -> dict:
 
 # ── power ────────────────────────────────────────────────────────────────────
 
-def _power_sync(compute, env_id: str, action: str) -> int:
-    names = [vm.name for vm in compute.virtual_machines.list(env_id)]
+def _power_sync(compute, env_id: str, action: str, vm_ids=None) -> int:
+    # `vm_ids` are Azure VM names, listed from this POV's own resource group, so a name
+    # from another POV selects nothing.
+    names = [vm.name for vm in compute.virtual_machines.list(env_id)
+             if vm_ids is None or vm.name in vm_ids]
     pollers = []
     for name in names:
         if action == "start":
@@ -747,9 +750,11 @@ def _power_sync(compute, env_id: str, action: str) -> int:
     return len(names)
 
 
-async def power(env_id: str, region: str, action: str) -> None:
+async def power(env_id: str, region: str, action: str, vm_ids=None) -> None:
     _resource, compute, _network, _sub = await _clients()
-    count = await azure_service._to_thread(_power_sync, compute, env_id, action)
+    count = await azure_service._to_thread(
+        _power_sync, compute, env_id, action,
+        set(vm_ids) if vm_ids is not None else None)
     logger.info("POV %s: %s %d Azure VMs", env_id, action, count)
 
 

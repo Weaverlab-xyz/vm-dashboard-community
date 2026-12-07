@@ -97,6 +97,10 @@ async def set_runstate(env_id: str, runstate: str) -> dict:
     return await pov_cloud_env.set_runstate(CLOUD, env_id, runstate)
 
 
+async def set_vm_runstate(env_id: str, vm_id: str, runstate: str) -> dict:
+    return await pov_cloud_env.set_vm_runstate(CLOUD, env_id, vm_id, runstate)
+
+
 async def wait_for_runstate(env_id: str, target: str, **kwargs) -> dict:
     return await pov_cloud_env.wait_for_runstate(CLOUD, env_id, target, **kwargs)
 
