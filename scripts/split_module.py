@@ -197,6 +197,23 @@ def main():
                  for n_ in st.names if "." not in n_.name and n_.asname is None}
     benign = {u for u in imported if u in src_plain}      # same module as the source's top import
     needs_top = benign & _uncovered_loads(tree)           # ...but only if something relies on it
+    # The same for a package sibling: a function-local `from . import cloud_db_adapter_service`
+    # where the source also has `from . import (cloud_db_adapter_service, ...)` at the top.
+    # The new file is in the same package, so the local import still finds the same module.
+    # Only when every use is covered by such a local import, though: the top-level import the
+    # tool writes is a plain `import X`, which is wrong for a sibling module.
+    src_rel = {n_.asname or n_.name for st in src_tree.body
+               if isinstance(st, ast.ImportFrom) and st.level == 1 and st.module is None
+               for n_ in st.names}
+    loc_rel = {n_.asname or n_.name for st in ast.walk(tree)
+               if isinstance(st, ast.ImportFrom) and st.level == 1 and st.module is None
+               for n_ in st.names}
+    benign_rel = {u for u in imported if u in src_rel and u in loc_rel}
+    if benign_rel & _uncovered_loads(tree):
+        sys.exit("STOP: a sibling module is imported locally in one function and used without "
+                 f"that import in another: {sorted(benign_rel & _uncovered_loads(tree))}. Import it "
+                 "locally there too, or remove the local imports so it is reached as _az.NAME.")
+    benign |= benign_rel
     auto_std = {u for u in used if u in needs_top and u not in local_defs}
     std = set(stdlib) | auto_std
 

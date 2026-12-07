@@ -124,6 +124,16 @@ Password Safe calls replaced. Each PR also gets a diff-coverage check and a plan
 
 Order: `provision` → `teardown`. One PR each.
 
+`provision` (2026-12-07): 807 lines and 14 names in five ranges, moved to `clouddb_provision.py`
+as mapped. `cloud_database_service.py` is now 1,742 lines. The patch rule held: no test lost a
+patch, and both pyright baseline entries stayed in the core. Four tests read
+`run_provision_apply` as text. Two parsed `cloud_database_service.py` alone and now read
+`_clouddb_source()`. Two matched call text that the move rewrote to `_az.NAME`, and now spell
+the `_az.` form, as earlier slices' tests do. `split_module.py` learned that a function-local
+`from . import X`, matching the source's own top-level one, is the same module.
+`test_clouddb_provision` covers the helpers nothing ran: `provision`'s refusals, the Gateway
+node check and deploy key, the tunnel, the adapter pairing and the credential stash.
+
 ## `k8s_service.py` — split (4,904 lines)
 
 At 12 hubs the core is almost empty and everything glues together; at **6** it is 8 names,
