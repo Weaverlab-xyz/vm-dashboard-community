@@ -133,7 +133,28 @@ both token outcomes on remove.
 `test_entitle_agent_token_lifecycle` read the function's source from `k8s_service.py` alone. It
 now searches `service_files()`.
 
-Next: `provision`, the last slice in this plan.
+`provision` (2026-12-07): 1,201 lines and 36 names in two ranges, moved to `k8s_provision.py`.
+It holds `create_cluster` and `run_provision_apply`, the per-cloud Terraform variables and the
+GKE control-plane CIDR allocator, the provision-form pickers, the kubeconfig assembled from the
+apply's outputs, the milestones and rollback, power, decommission and `delete_cluster`.
+`register_cluster` stayed with the reads and writes it sits among. `_cfg_list` stayed too: it
+is shared with the Entitle agent install, and a test replaces it on `k8s_service`.
+`start_power` and `start_decommission` moved although tests replace them, because no moved
+code calls them: their callers look them up on `k8s_service`, so the replacement still lands.
+`region_catalog` is now imported by the new module itself, not reached through `_az`, so
+`k8s_service` lost that import and `os`.
+
+Before the move nothing ran `run_decommission`, `delete_cluster` or `create_cluster`'s
+refusals. `test_k8s_provision` runs them on SQLite with the cloud, Terraform and Entitle
+calls replaced. `test_k8s_power` read `run_decommission` out of `k8s_service.py`; it now uses
+`inspect.getsource`. `split_module.py` and `test_service_split` both treated `__file__` as an
+unknown global; they now accept the module attributes every module has.
+
+**The `k8s_service.py` plan is done.** The file went from 4,904 lines to 1,569. What is left is
+the core this map predicted (errors, config readers, `resolve_kubeconfig`, `_to_thread`,
+`_runner_kubeconfig`, `_on_agent`), plus registration, the Rancher management plane, Entitle
+integration registration, the Password Safe rotator, the dashboard's SPIFFE identity and Entra
+federation, with the re-export blocks.
 
 ## `runners/agent/agent.py` — not now (6,933 lines)
 
