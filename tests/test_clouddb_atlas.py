@@ -150,9 +150,11 @@ def test_the_provision_vars_never_carry_the_access_list_secretly_empty():
     # Filled in run_provision_apply from the gateway's egress IP; the builder only
     # passes an explicit list through. The apply path refuses an empty one.
     assert _build()["access_cidrs"] == []
-    src = open(os.path.join(_ROOT, "web_dashboard", "services",
-                            "cloud_database_service.py"), encoding="utf-8").read()
-    assert 'tf_variables["access_cidrs"] = _atlas_access_cidrs(egress_ip)' in src
+    # run_provision_apply moved to clouddb_provision, which reaches the helper as _az.NAME.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    src = service_source("cloud_database_service")
+    assert 'tf_variables["access_cidrs"] = _az._atlas_access_cidrs(egress_ip)' in src
     assert "reported no egress IP" in src
 
 

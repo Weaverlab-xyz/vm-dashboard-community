@@ -51,7 +51,6 @@ if _ROOT not in sys.path:
 
 _PAGE = os.path.join(_ROOT, "web_dashboard", "templates", "databases", "index.html")
 _API = os.path.join(_ROOT, "web_dashboard", "api", "cloud_databases.py")
-_SVC = os.path.join(_ROOT, "web_dashboard", "services", "cloud_database_service.py")
 
 CONF = {}
 CALLS = []
@@ -324,7 +323,7 @@ def test_the_checkbox_does_not_also_switch_off_the_legacy_credential_staging():
     secret is a separate feature on its own ``pscli_*`` gate — folding it in here would
     have a deployment with onboarding OFF quietly lose the staging it has today, from a
     checkbox that never mentioned it."""
-    src = ast.parse(open(_SVC, encoding="utf-8").read())
+    src = ast.parse(_clouddb_source())   # run_provision_apply moved to clouddb_provision
     fn = next(n for n in ast.walk(src)
               if isinstance(n, ast.AsyncFunctionDef) and n.name == "run_provision_apply")
     branch = next(n for n in ast.walk(fn)
@@ -346,7 +345,7 @@ def test_a_failed_onboarding_fails_the_job_instead_of_going_green():
     operator opted in, got no Password Safe artifacts, and only a mid-log line said so.
     Every except arm inside the ``if onboard_ctx:`` branch must re-raise (the outer
     handler marks the JOB failed), never append-and-continue."""
-    src = ast.parse(open(_SVC, encoding="utf-8").read())
+    src = ast.parse(_clouddb_source())   # run_provision_apply moved to clouddb_provision
     fn = next(n for n in ast.walk(src)
               if isinstance(n, ast.AsyncFunctionDef) and n.name == "run_provision_apply")
     branch = next(n for n in ast.walk(fn)
@@ -411,7 +410,8 @@ def test_mongodb_is_refused_on_every_cloud_and_oracle_only_off_rds():
     reason = svc._ps_ineligible_reason(_row(cloud="oci", engine="oracle", provider="autonomous"))
     assert reason, reason   # refused (OCI has no transport at all, so the cloud check wins)
     src = _clouddb_source()
-    assert "_ps_choice and _ps_ineligible_reason(row) is None" in src
+    # run_provision_apply moved to clouddb_provision, which reaches it as _az.NAME.
+    assert "_ps_choice and _az._ps_ineligible_reason(row) is None" in src
 
 
 def test_oracle_onboards_natively_and_skips_the_plugin_machinery():
