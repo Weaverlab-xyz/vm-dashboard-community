@@ -62,6 +62,33 @@ read differently from its neighbours, so only add it if the retarget list grows.
 
 Order: `tf_inputs` → `views` → `entitle` → `fa_sql` → `ps_onboarding`. One PR each.
 
+**Progress (2026-12-03): all five slices are done.** The file went from 5,404 lines to 2,530.
+
+- `tf_inputs` (2026-12-02): 431 lines, the per-engine Terraform variable builders and the
+  Oracle, Atlas, AWS and GCP helpers. `split_module.py` learned to refuse a block that binds
+  `_az`. The structural test learned to allow Python 3.14's `__conditional_annotations__` global.
+- `views` (2026-12-02): 212 lines, `list_databases`, `get_database`, `_serialize`, and the
+  Entitle and Password Safe eligibility checks with their tables. `split_module.py` gained
+  `--direct=` for names used at definition time that are not stdlib (`CloudDatabase`,
+  `Session`). Four source-scanning tests moved to `service_source()`.
+- `entitle` (2026-12-03): 399 lines, Entitle register and deregister, `connection_info` and
+  `ansible_connection_vars`. `_provision_job_for`, the internal danger named above, and
+  `connection_db_name` stayed in the core, so a patch on the original still reaches the moved
+  callers.
+- `fa_sql` (2026-12-03): 720 lines, the grant and login statement builders, Secret Manager
+  staging and `_create_db_managed_user_gcp`. No test patched a moved name.
+- `ps_onboarding` (2026-12-03): 1,212 lines and 24 names, from functional-account resolution
+  to `run_ps_register`. `_stash_on_job` stayed in the core because a test replaces it and the
+  moved onboarding calls it. Two pyright baseline entries moved with the code.
+
+`jump_prep` was not split: the map left it optional, and `_ensure_jumpoint_node` and
+`_broker_tunnel` are still in the core. `_create_db_managed_user` and its Azure variant also
+stayed, because tests replace them there.
+
+What remains is about 800 lines more than the 1,737 the map predicted. Provisioning
+(`provision`, `run_provision_apply`) and teardown (`start_decommission`, `run_decommission`,
+`_teardown_ps_onboarding`) account for most of it.
+
 ## `k8s_service.py` — split (4,904 lines)
 
 At 12 hubs the core is almost empty and everything glues together; at **6** it is 8 names,
