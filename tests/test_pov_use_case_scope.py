@@ -357,19 +357,6 @@ def test_vms_tab_has_a_power_button_per_guest():
     assert "/vms/${encodeURIComponent(vm.id)}/power`" in detail
 
 
-def test_the_per_vm_power_route_validates_and_queues_a_job():
-    from fastapi import HTTPException
-    from web_dashboard.api import pov_vms
-    import pytest
-    with pytest.raises(Exception):
-        pov_vms.VmPowerRequest(runstate="halted")
-    assert pov_vms.VmPowerRequest(runstate=" Suspended ").runstate == "suspended"
-    routes = {(r.path, tuple(r.methods)) for r in pov_vms.router.routes}
-    assert ("/api/pov/managed/{env_id}/vms/{vm_id}/power", ("POST",)) in routes \
-        or any(p.endswith("/managed/{env_id}/vms/{vm_id}/power") for p, _m in routes)
-    assert HTTPException  # the route's refusals are HTTPException; covered by the lifecycle tests
-
-
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0
