@@ -104,9 +104,17 @@ def test_a_failed_state_list_raises_rather_than_forgetting_nothing_quietly():
 
 
 def _decommission_body():
-    src = Path(_ROOT, "web_dashboard", "services", "cloud_database_service.py").read_text(
-        encoding="utf-8")
-    return src.split("async def run_decommission(", 1)[1].split("\ndef ", 1)[0]
+    """run_decommission's source, wherever it lives in the cloud_database_service family
+    (it moved to clouddb_teardown; a read of cloud_database_service.py alone would miss it)."""
+    import ast
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_files
+    for path in service_files("cloud_database_service"):
+        src = Path(path).read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "run_decommission":
+                return ast.get_source_segment(src, node)
+    raise AssertionError("run_decommission() not found in the cloud_database_service family")
 
 
 def test_children_are_forgotten_only_after_the_sweep_proves_the_instance_gone():
