@@ -4713,7 +4713,10 @@ def _run_ansible_sibling(policy: "Policy", *, image: str, files: dict, env: dict
             hostconfig["Mounts"] = list(_UI_ROBOT_HOSTCONFIG["Mounts"]) + [
                 {"Type": "volume", "Source": policy.ui_robot_svid_volume,
                  "Target": _UI_ROBOT_SVID_DIR, "ReadOnly": True}]
-        base_env = {"PYTHONUNBUFFERED": "1", "HOME": _JOB_DIR}
+        # PYTHONPATH because WorkingDir is the job dir, not the image's /app: `python -m robot`
+        # finds its package through the working directory, so without this it fails with
+        # "No module named robot" before running anything.
+        base_env = {"PYTHONUNBUFFERED": "1", "HOME": _JOB_DIR, "PYTHONPATH": "/app"}
     else:
         hostconfig = {**_ANSIBLE_HOSTCONFIG, "NetworkMode": network,
                       "NanoCpus": _ansible_nano_cpus(),
