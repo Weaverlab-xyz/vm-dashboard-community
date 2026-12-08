@@ -353,19 +353,6 @@ def test_a_busy_gateway_refuses_changes_before_anything_is_written():
         svc.ensure_mutable(_Row(status="failed"))
 
 
-if __name__ == "__main__":
-    failed = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn()
-                print("ok  ", name)
-            except Exception as exc:  # noqa: BLE001
-                failed += 1
-                print("FAIL", name, "-", exc)
-    sys.exit(1 if failed else 0)
-
-
 # ── Curated integrations ─────────────────────────────────────────────────────
 
 def _refused(fn, **kw):
@@ -466,3 +453,16 @@ def test_integration_usage_never_carries_a_token_and_is_labelled_from_docs():
         text = str(svc.integration_usage(row, key))
         assert "status" in text and "from-docs" in text
     _refused(svc.integration_usage, row=row, integration="nope")
+
+
+if __name__ == "__main__":
+    failed = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print("ok  ", name)
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                print("FAIL", name, "-", exc)
+    sys.exit(1 if failed else 0)
