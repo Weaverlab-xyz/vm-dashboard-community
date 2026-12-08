@@ -38,7 +38,12 @@ def _files(**bodies):
 
 
 def _run(paths, *, jobs=None, database_url=None):
-    env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "JOBS")}
+    # COVERAGE* too: this test is itself run under `coverage run` by the diff-coverage job,
+    # and the script it launches empties its COVERAGE_DIR on start. Inheriting COVERAGE=1
+    # made the inner run delete the OUTER run's data files, so every test file that had
+    # finished before this one lost its coverage and the check read ~0% for the branch.
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("DATABASE_URL", "JOBS", "COVERAGE", "COVERAGE_DIR", "COVERAGE_FILE")}
     env["PYTHON"] = sys.executable
     if jobs is not None:
         env["JOBS"] = str(jobs)
