@@ -314,6 +314,20 @@ Risks:
   `sys.modules`. None of the 25 loaders does that today; step 1's helper refuses it, so
   none can start before step 2.
 
+**Step 1 (2026-12-08):** `tests/_agent_src.py` added, with `load_agent`, `agent_source`,
+`agent_tree` and `agent_files`. `agent_tree` was not in the plan: it merges every file's top
+level into one module. 7 of the 16 files that read the source walk its syntax tree, look
+up a function by name or read a module-level literal, and one merged tree covers them all
+without rewriting each check. The 29 files that loaded or read the agent now reach it through the helper; the other 3
+of the 32 only name its path in prose. The 25 loaders
+and the source reads are converted, and the same 405 tests pass before and after. The three
+contract gates, plus the import scans in `test_agent_probes` and `test_agent_sibling_runner`,
+read every agent file. A planted sibling file that imports `subprocess` and `docker` now
+fails all three files; on the old single-file reads it would have passed. The reply-key gate
+now unparses `job_secret` from the merged tree instead of cutting it out of one file's text.
+Prose in docstrings and assertion messages still names `runners/agent/agent.py`; step 2
+renames the path and updates them with it.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.

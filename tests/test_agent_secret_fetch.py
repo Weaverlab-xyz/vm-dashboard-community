@@ -24,9 +24,9 @@ import importlib.util
 import json
 import os
 import sys
+from _agent_src import load_agent, agent_source  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_AGENT = os.path.join(_ROOT, "runners", "agent", "agent.py")
 _SEALING = os.path.join(_ROOT, "web_dashboard", "services", "agent_sealing.py")
 
 
@@ -38,7 +38,7 @@ def _load(name, path):
 
 
 try:
-    agent = _load("agent_runner", _AGENT)
+    agent = load_agent("agent_runner")
     sealing = _load("agent_sealing", _SEALING)
 except Exception as exc:  # pragma: no cover — deps missing
     try:
@@ -272,7 +272,7 @@ def test_emitted_lines_are_redacted_before_they_are_logged_or_sent():
 
 def test_the_progress_line_states_the_fact_and_not_the_value():
     """What the operator sees in Live Output while this happens."""
-    src = open(_AGENT, encoding="utf-8").read()
+    src = agent_source()
     assert "nothing is stored on this host" in src
     assert "fetching the credential for" in src
 
@@ -298,7 +298,7 @@ def test_a_very_short_secret_is_not_registered_for_scrubbing():
 
 def test_the_outbound_error_string_is_bounded_and_typed():
     """`execute` sends the exception type plus a shortened message, not the raw str()."""
-    src = open(_AGENT, encoding="utf-8").read()
+    src = agent_source()
     assert 'error=f"{type(exc).__name__}: {str(exc)[:400]}"' in src
     assert 'error=str(exc)[:1000]' not in src, "the unbounded raw message is back"
 

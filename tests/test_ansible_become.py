@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 
 from web_dashboard.services import ansible_become as ab          # noqa: E402
 from web_dashboard.services import ansible_run_meta, agent_ansible_meta  # noqa: E402
+from _agent_src import agent_tree  # noqa: E402
 
 FAILED = []
 
@@ -69,8 +70,7 @@ check("apply_to leaves the rest of the vars alone",
 # own copy. A method the dashboard offers and the agent refuses is a run that fails only
 # on agent-executed targets — parse the literal out rather than trust them to be edited
 # together.
-src = (ROOT / "runners" / "agent" / "agent.py").read_text(encoding="utf-8")
-tree = ast.parse(src)
+tree = agent_tree()
 agent_methods = None
 for node in ast.walk(tree):
     if (isinstance(node, ast.Assign)

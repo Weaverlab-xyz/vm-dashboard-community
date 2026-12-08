@@ -18,6 +18,7 @@ Runs under pytest, or standalone:
 import os
 import re
 import sys
+from _agent_src import agent_source  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _SCRIPT = os.path.join(_ROOT, "scripts", "Enable-VmrestAutostart.ps1")
@@ -243,8 +244,7 @@ def test_the_operator_guide_documents_it():
 def test_the_agents_refusal_points_at_that_section():
     """"could not reach vmrest" is the message an operator sees at the moment this
     happens to them, and after a reboot it is nearly always this and not the network."""
-    with open(os.path.join(_ROOT, "runners", "agent", "agent.py"), encoding="utf-8") as fh:
-        agent = fh.read()
+    agent = agent_source()
     assert "could not reach vmrest" in agent
     assert _ANCHOR in agent, "the refusal no longer names the autostart section"
 

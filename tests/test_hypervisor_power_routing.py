@@ -58,6 +58,7 @@ import importlib.util
 import os
 import re
 import sys
+from _agent_src import agent_tree  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _API = os.path.join(_ROOT, "web_dashboard", "api")
@@ -68,7 +69,7 @@ _DEPS = os.path.join(_API, "hypervisor_deps.py")
 # using it — a cloud router importing from a hypervisor-named module invites a
 # second copy, which is the thing this whole file exists to prevent.
 _BATCH = os.path.join(_API, "power_batch.py")
-_AGENT = os.path.join(_ROOT, "runners", "agent", "agent.py")
+_AGENT = agent_tree()
 _SIBLING = os.path.join(_ROOT, "runners", "hypervisor", "run.py")
 _CONNS = os.path.join(_ROOT, "web_dashboard", "services",
                      "hypervisor_connection_service.py")
@@ -101,7 +102,10 @@ def _read(path: str) -> str:
         return handle.read()
 
 
-def _tree(path: str) -> ast.Module:
+def _tree(path) -> ast.Module:
+    """A file's syntax tree; a tree passed in (the agent's, from _agent_src) as it is."""
+    if isinstance(path, ast.Module):
+        return path
     return ast.parse(_read(path), filename=path)
 
 
@@ -138,7 +142,8 @@ def _literal(path: str, name: str):
         if isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id == name for t in node.targets):
             return ast.literal_eval(node.value)
-    raise AssertionError(f"{name} not found in {os.path.basename(path)}")
+    where = "the agent" if isinstance(path, ast.Module) else os.path.basename(path)
+    raise AssertionError(f"{name} not found in {where}")
 
 
 def _vsphere_actions() -> dict:

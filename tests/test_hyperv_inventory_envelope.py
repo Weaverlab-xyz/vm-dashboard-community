@@ -31,10 +31,11 @@ import json
 import os
 import sys
 import types
+from _agent_src import agent_tree  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _RUNNER = os.path.join(_ROOT, "runners", "hypervisor", "run.py")
-_AGENT = os.path.join(_ROOT, "runners", "agent", "agent.py")
+_AGENT = agent_tree()
 
 try:
     _spec = importlib.util.spec_from_file_location("hv_runner_env", _RUNNER)
@@ -115,7 +116,8 @@ def _inventory_pages(path, wanted):
     AST rather than an import: both files are standalone scripts whose dependencies
     (winrm, pyVmomi, xmlrpc over TLS) are not installed here.
     """
-    tree = ast.parse(open(path, encoding="utf-8").read(), path)
+    tree = path if isinstance(path, ast.Module) else ast.parse(
+        open(path, encoding="utf-8").read(), path)
     out = []
     for fn in [n for n in ast.walk(tree)
                if isinstance(n, ast.FunctionDef) and wanted(n.name)]:
