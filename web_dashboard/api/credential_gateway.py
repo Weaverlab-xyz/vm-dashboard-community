@@ -9,6 +9,10 @@ Credential Gateway API — gated by the ``credential_gateway_enabled`` flag.
   DELETE /api/credential-gateway/connectors/{n}   — remove a connector
   POST   /api/credential-gateway/connectors/terraform-cloud — one-click Terraform connector
   GET    /api/credential-gateway/usage/terraform-cloud      — copy-paste usage
+  POST   /api/credential-gateway/integrations/{github,github-actions,kubernetes,ansible}
+  DELETE /api/credential-gateway/accounts/{name}  — remove a CCP account mapping
+  GET    /api/credential-gateway/integrations     — the curated integration list
+  GET    /api/credential-gateway/usage/{integration}
 
 Reads need ``cloud_function:read``; every change is admin-only, because the gateway fronts
 credential authority and a caller token is a credential. Each change re-renders the
@@ -177,3 +181,129 @@ def terraform_cloud_usage(host: str = "", caller: str = "terraform",
     """Usage text pointed at this instance. Never contains a token -- a placeholder."""
     _require_enabled()
     return svc.terraform_cloud_usage(_instance(db), host=host, caller=caller)
+
+
+# ── Curated integrations ─────────────────────────────────────────────────────
+
+class _Ref(BaseModel):
+    secret_path: str = ""          # Workload Credentials
+    system: str = ""               # Password Safe
+    account: str = ""
+
+
+class GitHubRequest(_Ref):
+    caller_name: str = "github"
+    cidrs: Optional[list[str]] = None
+
+
+class GitHubActionsRequest(_Ref):
+    repo: str
+    branch: str = "main"
+    safe: str
+    object: str
+    caller_name: str = "github-actions"
+
+
+class KubernetesRequest(_Ref):
+    issuer: str
+    namespace: str
+    service_account: str = ""
+    safe: str
+    object: str
+    caller_name: str = "k8s-pods"
+
+
+class AnsibleRequest(_Ref):
+    app_id: str
+    safe: str
+    object: str
+    caller_name: str = "ansible"
+
+
+@router.get("/integrations")
+def list_integrations(user: User = Depends(require_permission("cloud_function", "read"))):
+    _require_enabled()
+    return [{"id": k, **v} for k, v in svc.INTEGRATIONS.items()]
+
+
+def _connect(db, user, fn, usage_name, **kwargs):
+    row = _instance(db)
+    try:
+        svc.ensure_mutable(row)
+        result = fn(db, row, **kwargs)
+        applied = svc.start_apply(db, row, created_by=user.username)
+    except CredentialGatewayError as exc:
+        raise _bad(exc)
+    usage = svc.integration_usage(row, usage_name, caller=result.get("caller", ""),
+                                  safe=result.get("safe", ""), object=result.get("object", ""),
+                                  app_id=result.get("app_id", ""))
+    return {**result, "job_id": applied["job_id"], "usage": usage}
+
+
+@router.post("/integrations/github")
+def connect_github(body: GitHubRequest, db: Session = Depends(get_db),
+                   user: User = Depends(require_admin)):
+    _require_enabled()
+    return _connect(db, user, svc.connect_github, "github", secret_path=body.secret_path,
+                    system=body.system, account=body.account, caller_name=body.caller_name,
+                    cidrs=body.cidrs)
+
+
+@router.post("/integrations/github-actions")
+def connect_github_actions(body: GitHubActionsRequest, db: Session = Depends(get_db),
+                           user: User = Depends(require_admin)):
+    _require_enabled()
+    return _connect(db, user, svc.connect_github_actions, "github-actions", repo=body.repo,
+                    branch=body.branch, safe=body.safe, obj=body.object,
+                    secret_path=body.secret_path, system=body.system, account=body.account,
+                    caller_name=body.caller_name)
+
+
+@router.post("/integrations/kubernetes")
+def connect_kubernetes(body: KubernetesRequest, db: Session = Depends(get_db),
+                       user: User = Depends(require_admin)):
+    _require_enabled()
+    return _connect(db, user, svc.connect_kubernetes, "kubernetes", issuer=body.issuer,
+                    namespace=body.namespace, service_account=body.service_account,
+                    safe=body.safe, obj=body.object, secret_path=body.secret_path,
+                    system=body.system, account=body.account, caller_name=body.caller_name)
+
+
+@router.post("/integrations/ansible")
+def connect_ansible(body: AnsibleRequest, db: Session = Depends(get_db),
+                    user: User = Depends(require_admin)):
+    _require_enabled()
+    return _connect(db, user, svc.connect_ansible, "ansible", app_id=body.app_id,
+                    safe=body.safe, obj=body.object, secret_path=body.secret_path,
+                    system=body.system, account=body.account, caller_name=body.caller_name)
+
+
+@router.delete("/accounts/{name}")
+def remove_account(name: str, db: Session = Depends(get_db),
+                   user: User = Depends(require_admin)):
+    _require_enabled()
+    row = _instance(db)
+    try:
+        svc.ensure_mutable(row)
+        svc.remove_account(db, row, name)
+        return svc.start_apply(db, row, created_by=user.username)
+    except CredentialGatewayError as exc:
+        raise _bad(exc)
+
+
+@router.get("/usage/{integration}")
+def integration_usage(integration: str, safe: str = "Prod", object: str = "deploy-key",
+                      app_id: str = "ansible", caller: str = "",
+                      db: Session = Depends(get_db),
+                      user: User = Depends(require_permission("cloud_function", "read"))):
+    """Usage text pointed at this instance. Never contains a token -- a placeholder."""
+    _require_enabled()
+    if integration not in svc.INTEGRATIONS:
+        raise HTTPException(status_code=404, detail="unknown integration")
+    kwargs = {"safe": safe, "object": object, "app_id": app_id}
+    if caller:
+        kwargs["caller"] = caller
+    try:
+        return svc.integration_usage(_instance(db), integration, **kwargs)
+    except CredentialGatewayError as exc:
+        raise _bad(exc)

@@ -86,7 +86,9 @@
       <ul class="divide-y divide-gray-100 mb-3" x-show="gw && gw.callers.length" x-cloak>
         <template x-for="c in (gw ? gw.callers : [])" :key="c.name">
           <li class="py-2 flex items-center justify-between text-sm">
-            <span class="font-mono" x-text="c.name"></span>
+            <span><span class="font-mono" x-text="c.name"></span>
+              <span class="text-xs text-gray-400"
+                    x-text="c.auth === 'jwt' ? '· verified token, ' + c.subject.join(', ') : (c.auth === 'app' ? '· AppID ' + c.app_id : '· shared token')"></span></span>
             <button @click="removeCaller(c.name)" :disabled="!idle()" class="text-xs text-red-600 hover:underline disabled:opacity-40">Remove</button>
           </li>
         </template>
@@ -113,50 +115,71 @@
         </template>
       </ul>
       <p class="text-sm text-gray-400" x-show="gw && !gw.connectors.length">No connectors yet.</p>
+      <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wide mt-4 mb-1" x-show="gw && gw.accounts.length" x-cloak>CCP accounts</h3>
+      <ul class="divide-y divide-gray-100" x-show="gw && gw.accounts.length" x-cloak>
+        <template x-for="a in (gw ? gw.accounts : [])" :key="a.name">
+          <li class="py-2 flex items-center justify-between text-sm">
+            <span><span class="font-mono" x-text="a.safe + ' / ' + a.object"></span>
+              <span class="text-xs text-gray-400" x-text="'(' + a.callers.join(', ') + ')'"></span></span>
+            <button @click="removeAccount(a.name)" :disabled="!idle()" class="text-xs text-red-600 hover:underline disabled:opacity-40">Remove</button>
+          </li>
+        </template>
+      </ul>
     </div>
 
-    <!-- DevOps: Terraform Cloud -->
+    <!-- DevOps integrations: a short, hand-picked list for building cloud infrastructure -->
     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-      <h2 class="text-sm font-semibold text-gray-700 uppercase tracking-wide">DevOps · Terraform Cloud</h2>
+      <h2 class="text-sm font-semibold text-gray-700 uppercase tracking-wide">DevOps integrations</h2>
       <p class="text-xs text-gray-500 mt-1 mb-3">
-        Scripts and pipelines that call the HCP Terraform / Terraform Enterprise API through the
-        gateway's proxy get the API token added on the way out and never hold it. This is
-        <strong>API-token injection</strong> — not a Terraform provider and not dynamic
-        credentials — and it has not been run live yet.
+        Pipelines, playbooks and pods use a credential without holding it. None of these has been
+        run against a live tenant yet.
       </p>
+      <div class="flex flex-wrap gap-2 mb-3">
+        <template x-for="it in integrations" :key="it.id">
+          <button @click="pick(it.id)" type="button"
+                  class="text-xs px-3 py-1 rounded-full border"
+                  :class="integration === it.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'"
+                  x-text="it.title"></button>
+        </template>
+      </div>
+      <p class="text-xs text-gray-500 mb-3" x-text="current().summary"></p>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div class="sm:col-span-2">
-          <label class="block text-xs text-gray-500 mb-1">Host <span class="text-gray-400">(blank = app.terraform.io; use your own for Terraform Enterprise)</span></label>
-          <input type="text" x-model="tfc.host" placeholder="app.terraform.io"
-                 class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
-        </div>
+        <template x-for="f in current().fields" :key="f.key">
+          <div :class="f.wide ? 'sm:col-span-2' : ''">
+            <label class="block text-xs text-gray-500 mb-1" x-text="f.label"></label>
+            <input type="text" x-model="form[f.key]" :placeholder="f.ph"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
+          </div>
+        </template>
         <template x-if="providerType === 'workloadcreds'">
           <div class="sm:col-span-2">
-            <label class="block text-xs text-gray-500 mb-1">Workload Credentials secret path holding the API token</label>
-            <input type="text" x-model="tfc.secret_path" placeholder="prod/terraform/api-token"
+            <label class="block text-xs text-gray-500 mb-1" x-text="'Workload Credentials secret path holding ' + current().what"></label>
+            <input type="text" x-model="form.secret_path" placeholder="prod/team/secret"
                    class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
           </div>
         </template>
         <template x-if="providerType === 'passwordsafe'">
           <div class="sm:col-span-2 grid grid-cols-2 gap-3">
             <div><label class="block text-xs text-gray-500 mb-1">Managed system</label>
-              <input type="text" x-model="tfc.system" class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono"></div>
+              <input type="text" x-model="form.system" class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono"></div>
             <div><label class="block text-xs text-gray-500 mb-1">Managed account</label>
-              <input type="text" x-model="tfc.account" class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono"></div>
+              <input type="text" x-model="form.account" class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono"></div>
           </div>
         </template>
         <div>
           <label class="block text-xs text-gray-500 mb-1">Caller name</label>
-          <input type="text" x-model="tfc.caller_name" class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
+          <input type="text" x-model="form.caller_name" class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
         </div>
         <div class="flex items-end">
-          <button @click="connectTfc()" :disabled="!idle()"
-                  class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium px-3 py-1.5 rounded-lg">Connect Terraform</button>
+          <button @click="connect()" :disabled="!idle()"
+                  class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium px-3 py-1.5 rounded-lg"
+                  x-text="'Connect ' + current().title"></button>
         </div>
       </div>
+      <p class="text-[11px] text-amber-700 mt-3" x-show="current().warn" x-text="current().warn"></p>
       <div x-show="usage" x-cloak class="mt-4 text-xs">
-        <p class="text-gray-500 mb-1">Try it from inside the environment:</p>
-        <code class="block bg-gray-50 border border-gray-200 rounded px-2 py-1 font-mono break-all" x-text="usage && usage.curl"></code>
+        <p class="text-gray-500 mb-1">Usage:</p>
+        <pre class="bg-gray-50 border border-gray-200 rounded px-2 py-1 font-mono whitespace-pre-wrap break-all" x-text="usage && (usage.curl || usage.snippet)"></pre>
         <p class="text-gray-400 mt-2" x-text="usage && usage.note"></p>
       </div>
     </div>
@@ -170,7 +193,40 @@ function credentialGatewayPage() {
     loading: true, busy: false,
     toast: '', toastType: 'success', secretOnce: null, usage: null,
     newCaller: '',
-    tfc: { host: '', secret_path: '', system: '', account: '', caller_name: 'terraform' },
+    integration: 'terraform-cloud',
+    form: { caller_name: 'terraform' },
+    integrations: [
+      { id: 'terraform-cloud', title: 'Terraform Cloud', caller: 'terraform', what: 'the Terraform API token',
+        summary: 'Automation calling the HCP Terraform or Terraform Enterprise API through the proxy gets the token added on the way out. API-token injection only: not a Terraform provider and not dynamic credentials.',
+        fields: [{ key: 'host', label: 'Host (blank = app.terraform.io; your own for Terraform Enterprise)', ph: 'app.terraform.io', wide: true }] },
+      { id: 'github', title: 'GitHub API', caller: 'github', what: 'the GitHub token',
+        summary: 'Automation that opens PRs against your infrastructure repositories calls api.github.com through the proxy with no token of its own. Use a fine-grained token.',
+        fields: [] },
+      { id: 'github-actions', title: 'GitHub Actions', caller: 'github-actions', what: 'the credential',
+        summary: 'A workflow job proves who it is with GitHub OIDC and fetches a credential. No stored secret. Pinned to one repository and branch.',
+        warn: 'GitHub-hosted runners come from the public internet, so the CCP app needs a public ingress they are allowed through. A private gateway needs a self-hosted runner.',
+        fields: [
+          { key: 'repo', label: 'Repository', ph: 'owner/name' },
+          { key: 'branch', label: 'Branch (exact)', ph: 'main' },
+          { key: 'safe', label: 'Safe', ph: 'Prod' },
+          { key: 'object', label: 'Object', ph: 'deploy-key' }] },
+      { id: 'kubernetes', title: 'Kubernetes pod', caller: 'k8s-pods', what: 'the credential',
+        summary: 'A pod proves who it is with a projected service-account token and fetches a credential. Leave the service account blank to allow the whole namespace.',
+        warn: 'The gateway must reach the cluster OIDC issuer. A private cluster needs its key set supplied to the gateway.',
+        fields: [
+          { key: 'issuer', label: 'Cluster OIDC issuer URL', ph: 'https://oidc.example/id/ABC', wide: true },
+          { key: 'namespace', label: 'Namespace', ph: 'billing' },
+          { key: 'service_account', label: 'Service account (optional)', ph: 'api' },
+          { key: 'safe', label: 'Safe', ph: 'Prod' },
+          { key: 'object', label: 'Object', ph: 'db-reader' }] },
+      { id: 'ansible', title: 'Ansible', caller: 'ansible', what: 'the credential',
+        summary: 'Playbooks fetch a credential with cyberark.pas.cyberark_credential. That module identifies itself by AppID only, which is a label, so a CCP ingress allow-list is required.',
+        warn: 'Set the CCP ingress allow-list in Settings to your controller range first, or this is refused.',
+        fields: [
+          { key: 'app_id', label: 'AppID', ph: 'ansible' },
+          { key: 'safe', label: 'Safe', ph: 'Prod' },
+          { key: 'object', label: 'Object', ph: 'db-reader' }] },
+    ],
 
     async init() {
       await this.load();
@@ -189,6 +245,14 @@ function credentialGatewayPage() {
         this.providerType = r.provider_type || '';
       } catch (e) { this.notify(e.message, 'error'); }
       finally { this.loading = false; }
+    },
+
+    current() { return this.integrations.find(i => i.id === this.integration); },
+
+    pick(id) {
+      this.integration = id;
+      this.form = { caller_name: this.current().caller };
+      this.usage = null;
     },
 
     idle() { return !this.busy && this.gw && ['available', 'failed'].includes(this.gw.status); },
@@ -231,9 +295,16 @@ function credentialGatewayPage() {
                       'Connector removed; applying.');
     },
 
-    async connectTfc() {
-      const r = await this.run(() => API.post('/api/credential-gateway/connectors/terraform-cloud', this.tfc),
-                               'Terraform connector added; applying.');
+    removeAccount(name) {
+      return this.run(() => API.del('/api/credential-gateway/accounts/' + encodeURIComponent(name)),
+                      'Account removed; applying.');
+    },
+
+    async connect() {
+      const path = this.integration === 'terraform-cloud'
+        ? '/api/credential-gateway/connectors/terraform-cloud'
+        : '/api/credential-gateway/integrations/' + this.integration;
+      const r = await this.run(() => API.post(path, this.form), this.current().title + ' connected; applying.');
       if (r) {
         this.usage = r.usage;
         if (r.token) this.secretOnce = { caller: r.caller, token: r.token };

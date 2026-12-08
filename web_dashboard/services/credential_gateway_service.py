@@ -134,6 +134,7 @@ def load_spec(row: CredentialGateway) -> dict:
     spec = json.loads(row.spec) if row.spec else {}
     spec.setdefault("callers", [])
     spec.setdefault("connectors", [])
+    spec.setdefault("accounts", [])
     return spec
 
 
@@ -158,8 +159,14 @@ def serialize(row: Optional[CredentialGateway]) -> Optional[dict]:
         "status": row.status, "ccp_url": row.ccp_url or "",
         "proxy_host": row.proxy_host or "", "proxy_port": row.proxy_port or "",
         "image_version": row.image_version or "", "schema_version": row.schema_version or "",
-        "callers": [{"name": c["name"], "cidrs": c.get("cidrs", [])}
-                    for c in spec["callers"]],
+        "callers": [{"name": c["name"], "cidrs": c.get("cidrs", []),
+                     "auth": c.get("auth", "token"),
+                     "subject": (c.get("jwt") or {}).get("subject")
+                     or (c.get("jwt") or {}).get("subject_prefix") or [],
+                     "app_id": c.get("app_id", "")} for c in spec["callers"]],
+        "accounts": [{"name": a["name"], "safe": a["safe"], "object": a["object"],
+                      "callers": a.get("callers", []), "preset": a.get("preset", "")}
+                     for a in spec["accounts"]],
         "connectors": [{"name": c["name"], "host": c["host"], "preset": c.get("preset", ""),
                         "callers": c.get("callers", [])} for c in spec["connectors"]],
         "deploy_job_id": row.deploy_job_id, "error": row.error or "",
@@ -245,7 +252,14 @@ def render_config(row: CredentialGateway, role: str, provider: dict) -> str:
     spec = load_spec(row)
     callers = []
     for c in spec["callers"]:
-        entry = {"name": c["name"], "token_file": f"{MOUNT}/caller-{c['name']}.token"}
+        auth = c.get("auth", "token")
+        entry = {"name": c["name"]}
+        if auth == "jwt":
+            entry["jwt"] = dict(c["jwt"])
+        elif auth == "app":
+            entry["app_id"] = c["app_id"]
+        else:
+            entry["token_file"] = f"{MOUNT}/caller-{c['name']}.token"
         if c.get("cidrs"):
             entry["cidrs"] = list(c["cidrs"])
         callers.append(entry)
@@ -265,7 +279,10 @@ def render_config(row: CredentialGateway, role: str, provider: dict) -> str:
         doc["proxy"] = {"listen": ":3128"}
     doc["providers"] = [provider]
     doc["callers"] = callers
-    doc["ccp_accounts"] = []
+    doc["ccp_accounts"] = [
+        {"safe": a["safe"], "object": a["object"], "provider": PROVIDER_NAME,
+         "ref": dict(a["ref"]), "callers": list(a.get("callers", []))}
+        for a in spec["accounts"]] if role == "ccp" else []
     return _dump(doc)
 
 
@@ -277,6 +294,8 @@ def render_files(row: CredentialGateway) -> dict:
     spec = load_spec(row)
     files = dict(secret_files)
     for c in spec["callers"]:
+        if c.get("auth", "token") != "token":
+            continue            # JWT / AppID callers have no stored secret
         token = config_service.get_fresh(caller_secret_key(row.id, c["name"])) or ""
         if len(token) < 20:
             # The gateway ignores a shorter token, so a caller whose secret went missing
@@ -527,14 +546,15 @@ def remove_caller(db: Session, row: CredentialGateway, name: str) -> None:
     spec = load_spec(row)
     if not any(c["name"] == name for c in spec["callers"]):
         raise CredentialGatewayError(f"no caller named {name!r}")
-    using = [c["name"] for c in spec["connectors"] if name in c.get("callers", [])]
+    using = [c["name"] for c in spec["connectors"] + spec["accounts"]
+             if name in c.get("callers", [])]
     if using:
         raise CredentialGatewayError(
             f"caller {name!r} is still used by connector(s) {', '.join(using)}")
     spec["callers"] = [c for c in spec["callers"] if c["name"] != name]
     _save_spec(db, row, spec)
     try:
-        config_service.delete(caller_secret_key(row.id, name))
+        config_service.delete(caller_secret_key(row.id, name))   # no-op for JWT / AppID
     except Exception as exc:
         logger.warning("credential gateway: could not delete caller secret %s: %s", name, exc)
 
@@ -547,20 +567,26 @@ def remove_connector(db: Session, row: CredentialGateway, name: str) -> None:
     _save_spec(db, row, spec)
 
 
-def terraform_cloud_ref(secret_path: str = "", system: str = "", account: str = "") -> dict:
-    """The provider reference that locates the Terraform API token."""
+def secret_ref(secret_path: str = "", system: str = "", account: str = "",
+               what: str = "the credential") -> dict:
+    """The provider reference that locates a stored secret, shaped for the gateway's
+    configured provider."""
     if provider_type() == "workloadcreds":
         path = (secret_path or "").strip().strip("/")
         if not path:
             raise CredentialGatewayError(
-                "the secret path in Workload Credentials is required "
+                f"the secret path in Workload Credentials holding {what} is required "
                 "(for example prod/terraform/api-token)")
         return {"path": path}
     if not (system or "").strip() or not (account or "").strip():
         raise CredentialGatewayError(
-            "the Password Safe system and account holding the Terraform API token "
-            "are required")
+            f"the Password Safe system and account holding {what} are required")
     return {"system": system.strip(), "account": account.strip()}
+
+
+def terraform_cloud_ref(secret_path: str = "", system: str = "", account: str = "") -> dict:
+    """The provider reference that locates the Terraform API token."""
+    return secret_ref(secret_path, system, account, "the Terraform API token")
 
 
 def connect_terraform_cloud(db: Session, row: CredentialGateway, *, host: str = "",
@@ -577,23 +603,30 @@ def connect_terraform_cloud(db: Session, row: CredentialGateway, *, host: str = 
     token added on the way out. It is NOT a Terraform provider and NOT dynamic
     credentials -- those need a different mechanism and are not claimed here.
     """
-    target = (host or TERRAFORM_CLOUD_HOST).strip().lower()
+    return _connect_proxy(
+        db, row, preset="terraform-cloud", prefix="tfc", host=host or TERRAFORM_CLOUD_HOST,
+        ref=terraform_cloud_ref(secret_path, system, account),
+        inject={"type": "bearer"}, caller_name=caller_name, cidrs=cidrs)
+
+
+def _connect_proxy(db, row, *, preset, prefix, host, ref, inject, caller_name, cidrs) -> dict:
+    """A caller plus one injecting proxy connector. Shared by the proxy-pattern presets."""
+    target = (host or "").strip().lower()
     if not _HOST_RE.match(target):
         raise CredentialGatewayError(f"{host!r} is not a valid host name")
-    ref = terraform_cloud_ref(secret_path, system, account)
     clean_caller = _check_name(caller_name, "caller")
     spec = load_spec(row)
-    name = "tfc-" + re.sub(r"[^a-z0-9]+", "-", target).strip("-")[:26]
+    name = prefix + "-" + re.sub(r"[^a-z0-9]+", "-", target).strip("-")[:26]
     if any(c["name"] == name for c in spec["connectors"]):
         raise CredentialGatewayError(
-            f"a Terraform connector for {target} already exists ({name}); remove it first")
+            f"a {preset} connector for {target} already exists ({name}); remove it first")
     minted = None
     if not any(c["name"] == clean_caller for c in spec["callers"]):
         minted = add_caller(db, row, name=clean_caller, cidrs=cidrs)
         spec = load_spec(row)
     spec["connectors"].append({
-        "name": name, "host": target, "preset": "terraform-cloud",
-        "ref": ref, "inject": {"type": "bearer"}, "callers": [clean_caller]})
+        "name": name, "host": target, "preset": preset,
+        "ref": ref, "inject": inject, "callers": [clean_caller]})
     _save_spec(db, row, spec)
     return {"connector": name, "host": target, "caller": clean_caller,
             "token": minted["token"] if minted else None}
@@ -620,3 +653,202 @@ def terraform_cloud_usage(row: CredentialGateway, *, host: str = "", caller: str
                  "set, and it must never be exposed to the internet."),
         "status": "from-docs",
     }
+
+
+# ── Curated integrations ─────────────────────────────────────────────────────
+# A short, hand-picked list for building and configuring cloud infrastructure. The
+# gateway's own catalog is larger on purpose and is NOT mirrored here.
+#
+# Two patterns. "proxy": a shared-token caller plus an injecting connector (the
+# pipeline calls an API through the proxy and the token is added on the way out).
+# "ccp": a caller that needs no stored secret (a verified JWT, or an AppID behind an
+# ingress allow-list) plus a CCP account mapping the credential the caller may fetch.
+
+INTEGRATIONS = {
+    "terraform-cloud": {
+        "title": "Terraform Cloud", "pattern": "proxy", "status": "from-docs",
+        "summary": "Inject a Terraform API token for automation that drives runs and workspaces."},
+    "github": {
+        "title": "GitHub API", "pattern": "proxy", "status": "from-docs",
+        "summary": "Let automation open PRs and read repositories without a PAT in the pipeline."},
+    "github-actions": {
+        "title": "GitHub Actions (OIDC)", "pattern": "ccp", "status": "from-docs",
+        "summary": "A workflow job proves who it is with GitHub's OIDC token and fetches a credential. No stored secret."},
+    "kubernetes": {
+        "title": "Kubernetes pod", "pattern": "ccp", "status": "from-docs",
+        "summary": "A pod proves who it is with a projected service-account token and fetches a credential."},
+    "ansible": {
+        "title": "Ansible", "pattern": "ccp", "status": "from-docs",
+        "summary": "Playbooks fetch a credential through cyberark.pas.cyberark_credential."},
+}
+
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9_./-]{1,200}$")
+_K8S_NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$")
+_APPID_RE = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
+_ACCT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
+OIDC_AUDIENCE = "ccgateway"
+
+
+def connect_github(db: Session, row: CredentialGateway, *, secret_path: str = "",
+                   system: str = "", account: str = "", caller_name: str = "github",
+                   cidrs=None) -> dict:
+    """GitHub API token injection for api.github.com (bearer). Same shape and same
+    limits as the Terraform connector: it injects a stored token; nothing more."""
+    return _connect_proxy(
+        db, row, preset="github", prefix="gh", host="api.github.com",
+        ref=secret_ref(secret_path, system, account, "the GitHub token"),
+        inject={"type": "bearer"}, caller_name=caller_name, cidrs=cidrs)
+
+
+def _add_secretless_caller(db, row, *, name, auth, extra) -> str:
+    clean = _check_name(name, "caller")
+    spec = load_spec(row)
+    if any(c["name"] == clean for c in spec["callers"]):
+        raise CredentialGatewayError(f"caller {clean!r} already exists")
+    spec["callers"].append({"name": clean, "auth": auth, "cidrs": [], **extra})
+    _save_spec(db, row, spec)
+    return clean
+
+
+def _add_account(db, row, *, preset, caller, safe, obj, ref) -> dict:
+    for label, value in (("safe", safe), ("object", obj)):
+        if not _ACCT_RE.match((value or "").strip()):
+            raise CredentialGatewayError(
+                f"{label} {value!r} must be 1-64 letters, digits, '.', '_' or '-'")
+    spec = load_spec(row)
+    safe, obj = safe.strip(), obj.strip()
+    if any(a["safe"] == safe and a["object"] == obj for a in spec["accounts"]):
+        raise CredentialGatewayError(f"an account for Safe={safe} Object={obj} already exists")
+    name = re.sub(r"[^a-z0-9]+", "-", f"{preset}-{safe}-{obj}".lower()).strip("-")[:48]
+    spec["accounts"].append({"name": name, "safe": safe, "object": obj, "ref": ref,
+                             "callers": [caller], "preset": preset})
+    _save_spec(db, row, spec)
+    return {"account": name, "safe": safe, "object": obj}
+
+
+def connect_github_actions(db: Session, row: CredentialGateway, *, repo: str, branch: str = "main",
+                           safe: str, obj: str, secret_path: str = "", system: str = "",
+                           account: str = "", caller_name: str = "github-actions") -> dict:
+    """A secretless caller for ONE repository and branch, plus the account it may fetch.
+
+    The subject is always pinned to an exact repo and branch: an issuer with no subject
+    rule would let every GitHub repository fetch the credential, so there is no way to
+    leave it blank or use a wildcard here.
+    """
+    if not _REPO_RE.match((repo or "").strip()):
+        raise CredentialGatewayError("repository must look like owner/name")
+    if not _BRANCH_RE.match((branch or "").strip()) or "*" in branch:
+        raise CredentialGatewayError("branch must be an exact branch name (no wildcards)")
+    ref = secret_ref(secret_path, system, account, "the credential")
+    subject = f"repo:{repo.strip()}:ref:refs/heads/{branch.strip()}"
+    caller = _add_secretless_caller(
+        db, row, name=caller_name, auth="jwt",
+        extra={"jwt": {"issuer": GITHUB_OIDC_ISSUER, "audience": OIDC_AUDIENCE,
+                       "subject": [subject]}})
+    out = _add_account(db, row, preset="github-actions", caller=caller, safe=safe, obj=obj, ref=ref)
+    return {**out, "caller": caller, "subject": subject}
+
+
+def connect_kubernetes(db: Session, row: CredentialGateway, *, issuer: str, namespace: str,
+                       service_account: str = "", safe: str, obj: str, secret_path: str = "",
+                       system: str = "", account: str = "",
+                       caller_name: str = "k8s-pods") -> dict:
+    """A secretless caller for pods in one namespace (optionally one service account)."""
+    iss = (issuer or "").strip().rstrip("/")
+    if not iss.startswith("https://") or len(iss) < 12:
+        raise CredentialGatewayError("the cluster issuer must be an https:// URL")
+    ns = (namespace or "").strip()
+    sa = (service_account or "").strip()
+    if not _K8S_NAME_RE.match(ns) or (sa and not _K8S_NAME_RE.match(sa)):
+        raise CredentialGatewayError("namespace and service account must be Kubernetes names")
+    ref = secret_ref(secret_path, system, account, "the credential")
+    jwt = {"issuer": iss, "audience": OIDC_AUDIENCE}
+    if sa:
+        jwt["subject"] = [f"system:serviceaccount:{ns}:{sa}"]
+    else:
+        jwt["subject_prefix"] = [f"system:serviceaccount:{ns}:"]
+    caller = _add_secretless_caller(db, row, name=caller_name, auth="jwt", extra={"jwt": jwt})
+    out = _add_account(db, row, preset="kubernetes", caller=caller, safe=safe, obj=obj, ref=ref)
+    return {**out, "caller": caller, "subject": (jwt.get("subject") or jwt["subject_prefix"])[0]}
+
+
+def connect_ansible(db: Session, row: CredentialGateway, *, app_id: str, safe: str, obj: str,
+                    secret_path: str = "", system: str = "", account: str = "",
+                    caller_name: str = "ansible") -> dict:
+    """An AppID caller for the cyberark.pas module, plus the account it may fetch.
+
+    The module cannot send a bearer token, and behind Container Apps ingress the gateway
+    never sees the client's address, so an AppID is only a LABEL here. The network control
+    is the ingress allow-list, so this refuses to run without one rather than leave the
+    credential open to anything that can reach the endpoint.
+    """
+    if not _csv(_cfg("credential_gateway_allowed_cidrs")):
+        raise CredentialGatewayError(
+            "Ansible identifies itself by AppID only, which is a label, not a secret. Set a "
+            "CCP ingress allow-list (credential_gateway_allowed_cidrs) to the controller's "
+            "address range first")
+    if not _APPID_RE.match((app_id or "").strip()):
+        raise CredentialGatewayError("AppID must be 2-64 letters, digits, '.', '_' or '-'")
+    ref = secret_ref(secret_path, system, account, "the credential")
+    caller = _add_secretless_caller(db, row, name=caller_name, auth="app",
+                                    extra={"app_id": app_id.strip()})
+    out = _add_account(db, row, preset="ansible", caller=caller, safe=safe, obj=obj, ref=ref)
+    return {**out, "caller": caller, "app_id": app_id.strip()}
+
+
+def remove_account(db: Session, row: CredentialGateway, name: str) -> None:
+    spec = load_spec(row)
+    if not any(a["name"] == name for a in spec["accounts"]):
+        raise CredentialGatewayError(f"no account named {name!r}")
+    spec["accounts"] = [a for a in spec["accounts"] if a["name"] != name]
+    _save_spec(db, row, spec)
+
+
+def integration_usage(row: CredentialGateway, integration: str, **p) -> dict:
+    """Copy-paste usage for an integration, pointed at THIS instance. Never a token."""
+    base = row.ccp_url or "https://<ccp-host>"
+    if integration == "terraform-cloud":
+        return terraform_cloud_usage(row, host=p.get("host", ""),
+                                     caller=p.get("caller", "terraform"))
+    if integration == "github":
+        caller = p.get("caller", "github")
+        proxy = (f"http://{caller}:<caller-token>@{row.proxy_host or '<proxy-host>'}:"
+                 f"{row.proxy_port or '3128'}")
+        return {"curl": f"curl -x {proxy} http://api.github.com/user", "status": "from-docs"}
+    safe, obj = p.get("safe", "Prod"), p.get("object", "deploy-key")
+    query = f"AppID=ci&Safe={safe}&Object={obj}"
+    if integration == "github-actions":
+        return {"snippet": "\n".join([
+            "permissions:", "  id-token: write", "  contents: read", "steps:", "  - run: |",
+            '      TOKEN=$(curl -sH "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" '
+            f'"$ACTIONS_ID_TOKEN_REQUEST_URL&audience={OIDC_AUDIENCE}" | jq -r .value)',
+            '      SECRET=$(curl -s -H "Authorization: Bearer $TOKEN" '
+            f'"{base}/AIMWebService/api/Accounts?{query}&Reason=$GITHUB_RUN_ID" | jq -r .Content)',
+            '      echo "::add-mask::$SECRET"']),
+            "note": "GitHub-hosted runners come from the public internet: the CCP app needs a "
+                    "public ingress they are allowed through, or use a self-hosted runner.",
+            "status": "from-docs"}
+    if integration == "kubernetes":
+        return {"snippet": "\n".join([
+            "volumes:", "  - name: gw-token", "    projected:", "      sources:",
+            f"        - serviceAccountToken: {{audience: {OIDC_AUDIENCE}, "
+            "expirationSeconds: 600, path: token}",
+            '# then: curl -H "Authorization: Bearer $(cat /var/run/secrets/gateway/token)" '
+            f'"{base}/AIMWebService/api/Accounts?{query}"']),
+            "note": "The gateway must reach the cluster's OIDC issuer; a private cluster needs "
+                    "its key set supplied to the gateway.",
+            "status": "from-docs"}
+    if integration == "ansible":
+        return {"snippet": "\n".join([
+            "- name: Get the credential from the gateway",
+            "  cyberark.pas.cyberark_credential:",
+            f'    api_base_url: "{base}"',
+            f'    app_id: "{p.get("app_id", "ansible")}"',
+            f'    query: "Safe={safe};Object={obj}"',
+            "    validate_certs: true", "  register: cred", "  no_log: true"]),
+            "note": "ansible-galaxy collection install cyberark.pas. The AppID is a label; the "
+                    "CCP ingress allow-list is what restricts who can call.",
+            "status": "from-docs"}
+    raise CredentialGatewayError(f"unknown integration {integration!r}")

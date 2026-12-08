@@ -53,27 +53,54 @@ says exactly why a deploy is blocked when it is.
 
 A caller is a pipeline or script allowed to ask the gateway for a credential. Adding one
 mints a token (256 bits) and shows it **once**; afterwards it exists only encrypted in the
-dashboard and as a file in the gateway. Callers authenticate by token only. Behind Container
-Apps ingress the gateway sees the platform's address rather than the client's, so a source
-CIDR on a CCP caller would never match.
+dashboard and as a file in the gateway. Shared-token callers authenticate by token only.
+Behind Container Apps ingress the gateway sees the platform's address rather than the
+client's, so a source CIDR on a CCP caller would never match. The integrations below can
+also add callers that hold no token at all (a verified GitHub or Kubernetes token, or an
+AppID).
 
-## DevOps: Terraform Cloud
+## DevOps integrations
 
-The **Connect Terraform** form adds a caller and a proxy connector for `app.terraform.io`
-(or your own Terraform Enterprise host). A script that calls the HCP Terraform API through
-the gateway's proxy has the API token added on the way out:
+The dashboard ships a short, hand-picked list aimed at building and configuring cloud
+infrastructure. It is deliberately not a browser for the gateway's whole integration
+catalog. Each one is a card on the page with a one-click connect and usage text pointed at
+your instance. All five are written from the vendors' public documentation and none has
+been run against a live tenant.
+
+| Integration | Pattern | What it does |
+|---|---|---|
+| Terraform Cloud | proxy | API-token injection for `app.terraform.io` or your own Terraform Enterprise host |
+| GitHub API | proxy | API-token injection for `api.github.com`, for automation that opens PRs on infrastructure repositories |
+| GitHub Actions | CCP, verified token | a workflow job proves who it is with GitHub OIDC and fetches a credential; no stored secret |
+| Kubernetes pod | CCP, verified token | a pod fetches a credential with a projected service-account token; no stored secret |
+| Ansible | CCP, AppID | `cyberark.pas.cyberark_credential` fetches a credential in a playbook |
+
+**Proxy pattern.** The connector adds a caller and a bearer-injecting connector, and a
+script that calls the API through the proxy has the token added on the way out:
 
 ```text
 curl -x http://<caller>:<token>@<proxy-host>:3128 http://app.terraform.io/api/v2/account/details
 ```
 
 The token lives in Workload Credentials (a secret path) or Password Safe (a system and
-account); the connector only references it.
+account); the connector only references it. This is token injection. It is not a Terraform
+provider, it does not issue dynamic credentials, and a Terraform run executing on
+HashiCorp's own runners cannot reach a proxy inside your environment.
 
-This is **API-token injection**. It is not a Terraform provider, it does not issue dynamic
-credentials, and a Terraform run executing on HashiCorp's own runners cannot reach a proxy
-inside your environment. It is for your own automation calling the API. It has not been run
-against a live Terraform Cloud organisation.
+**CCP pattern.** The connector adds a caller that needs no stored secret, plus a CCP account
+(a Safe and Object) mapped to the credential that caller may fetch.
+
+- **GitHub Actions** pins the caller to one repository and one exact branch. A wildcard or a
+  blank branch is refused, because an issuer with no subject rule would let every GitHub
+  repository fetch the credential. GitHub-hosted runners come from the public internet, so
+  the CCP app needs a public ingress they are allowed through; a private gateway needs a
+  self-hosted runner.
+- **Kubernetes** matches a namespace, or one service account in it. The gateway must be able
+  to reach the cluster's OIDC issuer; a private cluster needs its key set supplied.
+- **Ansible** identifies itself by AppID only, because the module cannot send a token. An
+  AppID is a label, not a secret, and behind Container Apps ingress the gateway never sees
+  the caller's address. The network control is therefore the CCP ingress allow-list, and
+  connecting Ansible is refused until one is set.
 
 ## Security notes
 

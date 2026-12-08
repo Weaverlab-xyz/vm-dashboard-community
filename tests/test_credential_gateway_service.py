@@ -364,3 +364,105 @@ if __name__ == "__main__":
                 failed += 1
                 print("FAIL", name, "-", exc)
     sys.exit(1 if failed else 0)
+
+
+# ── Curated integrations ─────────────────────────────────────────────────────
+
+def _refused(fn, **kw):
+    try:
+        fn(**kw)
+    except svc.CredentialGatewayError:
+        return
+    raise AssertionError(f"{kw} should have been refused")
+
+
+def _rendered(row):
+    provider = svc.render_provider()[0]
+    return yaml.safe_load(svc.render_config(row, "ccp", provider))
+
+
+def test_github_actions_caller_is_pinned_and_holds_no_secret():
+    with _Config() as cfg:
+        row = _Row()
+        out = svc.connect_github_actions(_Db(), row, repo="acme/infra", branch="main",
+                                         safe="Prod", obj="deploy-key", secret_path="a/b")
+        assert out["subject"] == "repo:acme/infra:ref:refs/heads/main"
+        assert not cfg.written, "a JWT caller has no token to store"
+        doc = _rendered(row)
+        assert doc["callers"] == [{"name": "github-actions", "jwt": {
+            "issuer": svc.GITHUB_OIDC_ISSUER, "audience": "ccgateway",
+            "subject": ["repo:acme/infra:ref:refs/heads/main"]}}]
+        assert doc["ccp_accounts"] == [{"safe": "Prod", "object": "deploy-key",
+                                        "provider": "gw", "ref": {"path": "a/b"},
+                                        "callers": ["github-actions"]}]
+        assert svc.render_files(row)  # no token file demanded for a JWT caller
+
+
+def test_github_actions_refuses_wildcards_and_bad_repos():
+    with _Config():
+        for kw in ({"repo": "acme"}, {"repo": "acme/infra", "branch": "release/*"},
+                   {"repo": "acme/infra", "branch": ""}):
+            _refused(svc.connect_github_actions, db=_Db(), row=_Row(), safe="Prod",
+                     obj="k", secret_path="a/b", **kw)
+
+
+def test_kubernetes_namespace_prefix_and_exact_service_account():
+    with _Config():
+        row = _Row()
+        out = svc.connect_kubernetes(_Db(), row, issuer="https://oidc.example/id/A/",
+                                     namespace="billing", safe="Prod", obj="db",
+                                     secret_path="a/b")
+        assert out["subject"] == "system:serviceaccount:billing:"
+        jwt = _rendered(row)["callers"][0]["jwt"]
+        assert jwt["issuer"] == "https://oidc.example/id/A"
+        assert jwt["subject_prefix"] == ["system:serviceaccount:billing:"]
+        row2 = _Row()
+        svc.connect_kubernetes(_Db(), row2, issuer="https://oidc.example/id/A",
+                               namespace="billing", service_account="api", safe="Prod",
+                               obj="db", secret_path="a/b")
+        assert _rendered(row2)["callers"][0]["jwt"]["subject"] == [
+            "system:serviceaccount:billing:api"]
+        _refused(svc.connect_kubernetes, db=_Db(), row=_Row(), issuer="http://insecure",
+                 namespace="x", safe="P", obj="o", secret_path="a/b")
+
+
+def test_ansible_needs_an_ingress_allow_list_before_it_is_connected():
+    with _Config():
+        _refused(svc.connect_ansible, db=_Db(), row=_Row(), app_id="ansible", safe="Prod",
+                 obj="db", secret_path="a/b")
+    with _Config(credential_gateway_allowed_cidrs="203.0.113.0/24"):
+        row = _Row()
+        svc.connect_ansible(_Db(), row, app_id="ansible", safe="Prod", obj="db",
+                            secret_path="a/b")
+        assert _rendered(row)["callers"] == [{"name": "ansible", "app_id": "ansible"}]
+
+
+def test_github_api_is_a_bearer_connector_on_api_github_com():
+    with _Config():
+        row = _Row()
+        out = svc.connect_github(_Db(), row, secret_path="a/b")
+        assert out["host"] == "api.github.com" and out["token"]
+        spec = svc.load_spec(row)
+        assert spec["connectors"][0]["inject"] == {"type": "bearer"}
+
+
+def test_an_account_blocks_removing_its_caller_and_accounts_only_render_for_ccp():
+    with _Config():
+        row = _Row()
+        svc.connect_github_actions(_Db(), row, repo="acme/infra", safe="Prod", obj="k",
+                                   secret_path="a/b")
+        _refused(svc.remove_caller, db=_Db(), row=row, name="github-actions")
+        provider = svc.render_provider()[0]
+        proxy = yaml.safe_load(svc.render_config(row, "proxy", provider))
+        assert proxy["ccp_accounts"] == []
+        svc.remove_account(_Db(), row, svc.load_spec(row)["accounts"][0]["name"])
+        svc.remove_caller(_Db(), row, "github-actions")
+
+
+def test_integration_usage_never_carries_a_token_and_is_labelled_from_docs():
+    row = _Row()
+    row.ccp_url = "https://ccgw-ccp.example.io"
+    for key in svc.INTEGRATIONS:
+        text = str(svc.integration_usage(row, key))
+        assert "status" in text and "from-docs" in text
+    _refused(svc.integration_usage, row=row, integration="nope")
