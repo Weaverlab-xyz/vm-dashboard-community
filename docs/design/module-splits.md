@@ -1,11 +1,15 @@
 # Splitting the next large modules
 
-> **Audience:** contributor · **Profile:** `both` · **Read this when:** you are about to split `cloud_database_service.py`, `k8s_service.py` or `runners/agent/agent.py`, or you want to know why one of them is not being split yet.
+> **Audience:** contributor · **Profile:** `both` · **Read this when:** you want to know how `cloud_database_service.py` and `k8s_service.py` were split, or why `runners/agent/agent.py` is not split yet.
 
 Azure, AWS and GCP service modules have each been split with `scripts/split_module.py` (see
-CONTRIBUTING.md, "Splitting a large service module"). This note is the analysis for the
-three that remain. It is a spike: **no code moves here**, only a proposed map for each,
-the risks the call graph and the tests expose, and the order to do them in.
+CONTRIBUTING.md, "Splitting a large service module"). This note began as the analysis for
+the three that remained: a proposed map for each, the risks the call graph and the tests
+exposed, and the order to do them in. It now also records how each slice went.
+
+**Status (2026-12-07):** `cloud_database_service.py` (5,404 → 1,216 lines, two rounds) and
+`k8s_service.py` (4,904 → 1,569) are done; each section ends with its progress notes.
+`runners/agent/agent.py` is still deferred until the prerequisites in its section are met.
 
 ## How the maps were found
 
@@ -267,11 +271,15 @@ re-run the clustering after, because the map above would not survive (1).
 - Add each new module to `_SPLITS` in `tests/test_service_split.py`, and move any
   pyright-baseline entries and silent-except baseline entries with the code.
 - Annotations in moved code are not evaluated at definition time on Python 3.14 but are
-  on 3.12; a `_az.X` inside an annotation would break the 3.12 image. The tool's
-  shared-name rewrite must not touch annotations; check this on the first slice.
+  on 3.12; a `_az.X` inside an annotation would break the 3.12 image. Settled:
+  `split_module.py` stops when moved code reads a shared name at definition time (an
+  annotation, default, decorator or base class); the new module imports such names itself
+  with `--direct`. The clouddb `teardown` slice needed it for `Job`.
 
-## Not verified
+## Verification
 
-The maps come from static analysis of Python 3.14 syntax trees. Nothing was run on
-Python 3.12 (the production runtime) and local pyright was blocked, so both are checked
-by CI on the first slice, not by this note.
+The maps came from static analysis of Python 3.14 syntax trees, and when this note was
+written nothing had run on Python 3.12, the production runtime, and pyright had not run
+locally. Both have since been checked on every slice. CI runs the tests and the pyright
+ratchet on 3.12, the version of the Dockerfile's base image. Pyright also ran locally
+before the clouddb second-round slices were pushed.
