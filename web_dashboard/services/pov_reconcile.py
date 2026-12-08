@@ -233,6 +233,16 @@ async def reconcile(db: Session, platform: str, *, job_id: str = "") -> dict:
                         env.name, env.runstate or "?", runstate)
             env.runstate = runstate
             changed = True
+            # The VM rows carry their own runstate and nothing else moves them: a
+            # suspend started on the platform side would leave every guest reading
+            # "running" under a "suspended" header. Best effort -- never fail the pass.
+            try:
+                from . import pov_env_service
+                db.commit()
+                await pov_env_service.refresh_vms(db, env)
+            except Exception:  # noqa: BLE001
+                logger.warning("POV reconcile: could not refresh VMs for %s", env.name,
+                               exc_info=True)
 
         limited = bool(raw.get("rate_limited"))
         if limited != bool(env.rate_limited):
