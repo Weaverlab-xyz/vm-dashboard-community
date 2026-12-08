@@ -39,3 +39,9 @@ a6b5400d5534ab9c56da1b346cc8e96444fe0abf:docs/integrations/vmware.md:curl-auth-u
 49d3ddf1384c8e8558eb2ac8fd96238a5918c997:tests/test_pov_ui_robot.py:generic-api-key:82
 49d3ddf1384c8e8558eb2ac8fd96238a5918c997:tests/test_pov_ui_robot.py:generic-api-key:237
 49d3ddf1384c8e8558eb2ac8fd96238a5918c997:tests/test_pov_ui_robot.py:generic-api-key:278
+# Checked 2026-12-08: `password_secret_name = "registry-password"` in the Credential Gateway module is
+# the NAME of a Container Apps secret (the attribute is called that); the value is a variable.
+a9458220ef8fce95afa9bc728a21b44e507e80f4:terraform/credential_gateway/azure_container_app/main.tf:hashicorp-tf-password:177
+# Checked 2026-12-08: a made-up Workload Credentials token constant in the Credential Gateway unit
+# tests, asserted to never appear in a rendered config. No real credential.
+a9458220ef8fce95afa9bc728a21b44e507e80f4:tests/test_credential_gateway_service.py:generic-api-key:34
