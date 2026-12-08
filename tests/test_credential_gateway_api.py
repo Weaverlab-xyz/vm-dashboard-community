@@ -8,7 +8,9 @@ router's own behaviour (what it refuses, what it returns, what it never leaks).
 import os
 import sys
 
-_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+# Normalised: coverage keys a module by the path it was imported through, so a `tests/..`
+# root would file this test's lines under a different name than the rest of the suite.
+_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, _ROOT)
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-credential-gateway-api")
 
