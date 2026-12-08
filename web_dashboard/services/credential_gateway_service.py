@@ -94,31 +94,44 @@ def terraform_available() -> bool:
 
 # ── Versions ─────────────────────────────────────────────────────────────────
 
-def schema_for_version(version: str) -> str:
-    """``26.1`` from ``26.1.0``; raises if this renderer was never taught that line."""
+def schema_problem(version: str) -> Optional[str]:
+    """Why this image version cannot be rendered for, or ``None``. A plain return, not an
+    exception, so the pre-flight can show the reason without routing it through one."""
     raw = (version or "").strip().lstrip("v")
     parts = raw.split(".")
     if len(parts) < 2 or not all(p.isdigit() for p in parts[:2]):
-        raise CredentialGatewayError(
-            f"image version {version!r} is not a YY.MINOR.PATCH release tag")
+        return f"image version {version!r} is not a YY.MINOR.PATCH release tag"
     schema = f"{int(parts[0])}.{int(parts[1])}"
     if schema not in SUPPORTED_SCHEMAS:
-        raise CredentialGatewayError(
-            f"image version {raw} uses config schema {schema}, which this dashboard "
-            f"cannot render (it knows {', '.join(sorted(SUPPORTED_SCHEMAS))}). The "
-            "gateway rejects unknown config fields, so deploying it would crash-loop")
-    return schema
+        return (f"image version {raw} uses config schema {schema}, which this dashboard "
+                f"cannot render (it knows {', '.join(sorted(SUPPORTED_SCHEMAS))}). The "
+                "gateway rejects unknown config fields, so deploying it would crash-loop")
+    return None
+
+
+def schema_for_version(version: str) -> str:
+    """``26.1`` from ``26.1.0``; raises if this renderer was never taught that line."""
+    problem = schema_problem(version)
+    if problem:
+        raise CredentialGatewayError(problem)
+    parts = (version or "").strip().lstrip("v").split(".")
+    return f"{int(parts[0])}.{int(parts[1])}"
+
+
+def image_problem() -> Optional[str]:
+    version = _cfg("credential_gateway_image_version").lstrip("v")
+    if not version or version == "latest":
+        return "credential_gateway_image_version must be a pinned release tag, not 'latest'"
+    if not _cfg("credential_gateway_image_repo"):
+        return "credential_gateway_image_repo is not set"
+    return None
 
 
 def image_ref() -> str:
-    version = _cfg("credential_gateway_image_version").lstrip("v")
-    if not version or version == "latest":
-        raise CredentialGatewayError(
-            "credential_gateway_image_version must be a pinned release tag, not 'latest'")
-    repo = _cfg("credential_gateway_image_repo")
-    if not repo:
-        raise CredentialGatewayError("credential_gateway_image_repo is not set")
-    return f"{repo}:{version}"
+    problem = image_problem()
+    if problem:
+        raise CredentialGatewayError(problem)
+    return f"{_cfg('credential_gateway_image_repo')}:{_cfg('credential_gateway_image_version').lstrip('v')}"
 
 
 # ── Row + spec ───────────────────────────────────────────────────────────────
@@ -178,12 +191,31 @@ def serialize(row: Optional[CredentialGateway]) -> Optional[dict]:
 
 # ── Rendering ────────────────────────────────────────────────────────────────
 
+def provider_problem() -> Optional[str]:
+    """Why the gateway's own identity is unusable, or ``None`` (a plain return, see
+    :func:`schema_problem`)."""
+    value = (_cfg("credential_gateway_provider_type") or "workloadcreds").lower()
+    if value not in _PROVIDER_TYPES:
+        return (f"credential_gateway_provider_type {value!r} must be one of "
+                f"{', '.join(_PROVIDER_TYPES)}")
+    if value == "workloadcreds":
+        if not (_cfg("credential_gateway_wlc_site_id")
+                and config_service.get_fresh("credential_gateway_wlc_token")):
+            return ("Workload Credentials provider needs credential_gateway_wlc_site_id and "
+                    "credential_gateway_wlc_token")
+        return None
+    if not (_cfg("credential_gateway_ps_base_url")
+            and config_service.get_fresh("credential_gateway_ps_api_key")
+            and _cfg("credential_gateway_ps_runas")):
+        return ("Password Safe provider needs credential_gateway_ps_base_url, "
+                "credential_gateway_ps_api_key and credential_gateway_ps_runas")
+    return None
+
+
 def provider_type() -> str:
     value = (_cfg("credential_gateway_provider_type") or "workloadcreds").lower()
     if value not in _PROVIDER_TYPES:
-        raise CredentialGatewayError(
-            f"credential_gateway_provider_type {value!r} must be one of "
-            f"{', '.join(_PROVIDER_TYPES)}")
+        raise CredentialGatewayError(provider_problem())
     return value
 
 
@@ -364,13 +396,9 @@ def deploy_ineligible_reason(db: Session) -> Optional[str]:
     if existing is not None and existing.status != "failed":
         return (f"a Credential Gateway already exists ({existing.name}, "
                 f"{existing.status}) — the gateway is single-tenant, so there is one")
-    try:
-        image_ref()
-        schema_for_version(_cfg("credential_gateway_image_version"))
-        render_provider()
-    except CredentialGatewayError as exc:
-        return str(exc)
-    return None
+    return (image_problem()
+            or schema_problem(_cfg("credential_gateway_image_version"))
+            or provider_problem())
 
 
 def start_deploy(db: Session, *, created_by: str = "") -> dict:
