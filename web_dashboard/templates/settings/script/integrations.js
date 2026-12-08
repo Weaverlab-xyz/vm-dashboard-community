@@ -62,6 +62,8 @@ function settingsIntegrations() {
         desc: 'Provision (EKS/AKS/GKE), register, and broker Kubernetes clusters — PRA tunnels + Entitle real-identity JIT.' },
       { key: 'cloud_functions', label: 'Cloud Functions',        group: 'cloud', hasConfig: true,  enabled: false,
         desc: 'Deploy a dashboard-authored handler as an AWS Lambda, an Azure Function App, or a GCP Cloud Run function — optionally attached to a VPC/VNet so it can reach private resources. Each gets a stable HTTPS endpoint protected by a shared bearer secret.' },
+      { key: 'credential_gateway', label: 'Credential Gateway', group: 'cloud', hasConfig: true,  enabled: false,
+        desc: 'Run the Credential Gateway as two managed Azure Container Apps, so pipelines and automation use a credential without holding it. A CCP-compatible API plus an injecting proxy, with a one-click Terraform Cloud connector.' },
       { key: 'remote_agents', label: 'Remote Agents',           group: 'platform', hasConfig: true,  enabled: false,
         desc: 'Containerised agents inside private networks that poll out to this dashboard to discover on-premises Kubernetes clusters and databases. No inbound firewall rules. Adds an Agents page for registering and revoking them. Terminate TLS in front of the dashboard before enabling — this is the only API that serves callers outside your own network.' },
       { key: 'spiffe',       label: 'SPIFFE and SPIRE',         group: 'platform', hasConfig: true,  enabled: true, configOnly: true,
@@ -162,6 +164,7 @@ function settingsIntegrations() {
           cloud_database: features.cloud_database,
           k8s_management: features.k8s_management,
           cloud_functions: features.cloud_functions,
+          credential_gateway: features.credential_gateway,
           // Miss an entry here and the toggle renders permanently OFF however the flag
           // is really set — silent, because nothing errors. Notifications was missing
           // one until now. Pinned by tests/test_settings_integrations.py.

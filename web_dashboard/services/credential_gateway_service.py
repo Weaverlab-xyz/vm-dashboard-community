@@ -1,0 +1,622 @@
+"""Deploy and run the managed Credential Gateway on Azure Container Apps.
+
+The Credential Gateway (github.com/Weaverlab-xyz/Credential-Gateway) is a CCP-compatible
+API plus an injecting forward proxy that lets pipelines and automation USE a credential
+held in Workload Credentials / Password Safe without ever holding it. This module makes
+the dashboard the thing that deploys and configures it.
+
+**The dashboard renders the gateway's configuration; it never edits it in place.** The
+gateway runs with its admin console switched off and ``watch_config`` on, and everything
+it reads -- ``ccgateway.conf``, one ``conn-*.yaml`` per connector, the token files -- is
+an Azure Container Apps secret mounted as a file. So the desired state lives in the
+``CredentialGateway.spec`` column (non-secret) plus config_service (secrets), every change
+is a terraform apply of freshly rendered files, and there is no writable volume to lose.
+
+**Secrets are never persisted in job metadata.** Unlike the Cloud Functions service this
+one keeps no stripped variable snapshot: :func:`tf_variables` rebuilds the full set from
+the row and config_service on every apply AND destroy, so a destroy can never be wedged by
+a variable that was stripped at deploy time.
+
+**Two apps, one image.** Container Apps gives an app one primary ingress; the gateway has
+an HTTP front end (CCP, 8443) and a raw-TCP one (the proxy, 3128). See
+terraform/credential_gateway/azure_container_app/main.tf.
+
+**Single tenant by design.** The gateway has one config and one audit chain per process,
+so the dashboard models ONE instance and makes no isolation claim beyond that.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+from typing import Optional
+
+import yaml
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..database import CredentialGateway
+from ..utils.clock import utcnow
+from . import config_service, job_service, terraform, terraform_provider_env
+
+logger = logging.getLogger(__name__)
+
+# The config schema generations this renderer knows how to write. The gateway parses its
+# config STRICTLY -- an unknown field stops startup or refuses a reload -- so rendering for
+# a version this code has not been taught is how a deploy ends up crash-looping. Teach the
+# renderer first, then add the generation here; deploy refuses anything else.
+SUPPORTED_SCHEMAS = frozenset({"26.0", "26.1"})
+
+DEFAULT_NAME = "ccgw"           # ccgw-ccp and ccgw-proxy; 32-char Container App name limit
+PROVIDER_NAME = "gw"
+MOUNT = "/etc/ccgateway"        # where the secret volume lands (matches the module)
+_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}[a-z0-9]$")
+_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:\d{1,5})?$")
+
+TERRAFORM_CLOUD_HOST = "app.terraform.io"
+
+_TEMPLATE_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "terraform", "credential_gateway", "azure_container_app")
+_DEPLOYMENTS_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "terraform", "deployments")
+
+_PROVIDER_TYPES = ("workloadcreds", "passwordsafe")
+
+
+class CredentialGatewayError(Exception):
+    pass
+
+
+def _cfg(key: str) -> str:
+    return str(config_service.get(key) or getattr(settings, key, "") or "").strip()
+
+
+def _int_cfg(key: str, default: int) -> int:
+    try:
+        value = int(str(config_service.get(key) or getattr(settings, key, default)).strip())
+    except (TypeError, ValueError):
+        return default
+    return value if value >= 1 else default
+
+
+def _deploy_dir(job_id: str) -> str:
+    return os.path.join(_DEPLOYMENTS_DIR, job_id)
+
+
+def terraform_available() -> bool:
+    return shutil.which(settings.terraform_executable) is not None
+
+
+# ── Versions ─────────────────────────────────────────────────────────────────
+
+def schema_for_version(version: str) -> str:
+    """``26.1`` from ``26.1.0``; raises if this renderer was never taught that line."""
+    raw = (version or "").strip().lstrip("v")
+    parts = raw.split(".")
+    if len(parts) < 2 or not all(p.isdigit() for p in parts[:2]):
+        raise CredentialGatewayError(
+            f"image version {version!r} is not a YY.MINOR.PATCH release tag")
+    schema = f"{int(parts[0])}.{int(parts[1])}"
+    if schema not in SUPPORTED_SCHEMAS:
+        raise CredentialGatewayError(
+            f"image version {raw} uses config schema {schema}, which this dashboard "
+            f"cannot render (it knows {', '.join(sorted(SUPPORTED_SCHEMAS))}). The "
+            "gateway rejects unknown config fields, so deploying it would crash-loop")
+    return schema
+
+
+def image_ref() -> str:
+    version = _cfg("credential_gateway_image_version").lstrip("v")
+    if not version or version == "latest":
+        raise CredentialGatewayError(
+            "credential_gateway_image_version must be a pinned release tag, not 'latest'")
+    repo = _cfg("credential_gateway_image_repo")
+    if not repo:
+        raise CredentialGatewayError("credential_gateway_image_repo is not set")
+    return f"{repo}:{version}"
+
+
+# ── Row + spec ───────────────────────────────────────────────────────────────
+
+def current(db: Session) -> Optional[CredentialGateway]:
+    return (db.query(CredentialGateway)
+            .filter(CredentialGateway.status != "deleted")
+            .order_by(CredentialGateway.created_at.desc())
+            .first())
+
+
+def load_spec(row: CredentialGateway) -> dict:
+    spec = json.loads(row.spec) if row.spec else {}
+    spec.setdefault("callers", [])
+    spec.setdefault("connectors", [])
+    return spec
+
+
+def _save_spec(db: Session, row: CredentialGateway, spec: dict) -> None:
+    row.spec = json.dumps(spec, sort_keys=True)
+    row.updated_at = utcnow()
+    db.commit()
+
+
+def caller_secret_key(gw_id: str, name: str) -> str:
+    return f"credential_gateway/{gw_id}/caller/{name}"
+
+
+def serialize(row: Optional[CredentialGateway]) -> Optional[dict]:
+    """The row for the API/UI. Never carries a secret: callers are listed by name and
+    network scope only, and their token is shown once, at creation."""
+    if row is None:
+        return None
+    spec = load_spec(row)
+    return {
+        "id": row.id, "name": row.name, "cloud": row.cloud, "region": row.region,
+        "status": row.status, "ccp_url": row.ccp_url or "",
+        "proxy_host": row.proxy_host or "", "proxy_port": row.proxy_port or "",
+        "image_version": row.image_version or "", "schema_version": row.schema_version or "",
+        "callers": [{"name": c["name"], "cidrs": c.get("cidrs", [])}
+                    for c in spec["callers"]],
+        "connectors": [{"name": c["name"], "host": c["host"], "preset": c.get("preset", ""),
+                        "callers": c.get("callers", [])} for c in spec["connectors"]],
+        "deploy_job_id": row.deploy_job_id, "error": row.error or "",
+        "created_by": row.created_by,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+# ── Rendering ────────────────────────────────────────────────────────────────
+
+def provider_type() -> str:
+    value = (_cfg("credential_gateway_provider_type") or "workloadcreds").lower()
+    if value not in _PROVIDER_TYPES:
+        raise CredentialGatewayError(
+            f"credential_gateway_provider_type {value!r} must be one of "
+            f"{', '.join(_PROVIDER_TYPES)}")
+    return value
+
+
+def render_provider() -> tuple:
+    """``(provider dict, secret files, secret env)`` for the gateway's one provider.
+
+    The gateway gets its OWN identity, set on the Credential Gateway panel, rather than
+    the dashboard's global bt_* / pscli_* credentials: it should be least-privilege, and
+    a compromised gateway should not reach what the dashboard itself can.
+    """
+    kind = provider_type()
+    if kind == "workloadcreds":
+        site = _cfg("credential_gateway_wlc_site_id")
+        token = config_service.get_fresh("credential_gateway_wlc_token") or ""
+        if not site or not token:
+            raise CredentialGatewayError(
+                "Workload Credentials provider needs credential_gateway_wlc_site_id and "
+                "credential_gateway_wlc_token")
+        return ({"name": PROVIDER_NAME, "type": "workloadcreds", "site_id": site,
+                 "token_file": f"{MOUNT}/provider-token", "cache_ttl": "60s"},
+                {"provider-token": token}, {})
+    base = _cfg("credential_gateway_ps_base_url")
+    key = config_service.get_fresh("credential_gateway_ps_api_key") or ""
+    runas = _cfg("credential_gateway_ps_runas")
+    if not base or not key or not runas:
+        raise CredentialGatewayError(
+            "Password Safe provider needs credential_gateway_ps_base_url, "
+            "credential_gateway_ps_api_key and credential_gateway_ps_runas")
+    # No cache_ttl: a Password Safe check-in may rotate the password, so the gateway's
+    # default (never cache) is the safe one.
+    return ({"name": PROVIDER_NAME, "type": "passwordsafe", "base_url": base.rstrip("/"),
+             "auth": "apikey", "api_key_env": "PS_API_KEY", "runas": runas,
+             "duration_minutes": 5},
+            {"ps-api-key": key}, {"PS_API_KEY": "ps-api-key"})
+
+
+def render_connector(connector: dict) -> dict:
+    """One connector file's content from a spec entry."""
+    body = {
+        "name": connector["name"],
+        "match": {"host": connector["host"]},
+        "provider": PROVIDER_NAME,
+        "ref": dict(connector["ref"]),
+        "inject": dict(connector["inject"]),
+        "callers": list(connector.get("callers", [])),
+    }
+    if connector.get("path_prefix"):
+        body["match"]["path_prefix"] = connector["path_prefix"]
+    return body
+
+
+def _dump(doc: dict) -> str:
+    return yaml.safe_dump(doc, sort_keys=False, default_flow_style=False)
+
+
+def render_config(row: CredentialGateway, role: str, provider: dict) -> str:
+    """``ccgateway.conf`` for one of the two apps (``ccp`` or ``proxy``).
+
+    The admin console is left OUT (a missing listen disables it), which is stricter than
+    ``admin.read_only``: there is no management surface to reach at all. Callers
+    authenticate by shared token only -- behind Container Apps ingress the TCP peer is the
+    platform's proxy, so a source CIDR on a CCP caller would never match.
+    """
+    if role not in ("ccp", "proxy"):
+        raise CredentialGatewayError(f"unknown role {role!r}")
+    spec = load_spec(row)
+    callers = []
+    for c in spec["callers"]:
+        entry = {"name": c["name"], "token_file": f"{MOUNT}/caller-{c['name']}.token"}
+        if c.get("cidrs"):
+            entry["cidrs"] = list(c["cidrs"])
+        callers.append(entry)
+    doc: dict = {
+        "audit_file": "stdout",        # the Log Analytics workspace is the audit trail
+        "log_format": "json",
+        "watch_config": "10s",
+        "shutdown_delay": "5s",
+        "fleet_size": _int_cfg("credential_gateway_max_replicas", 2),
+        "connectors_dir": MOUNT,
+        "ops": {"listen": ":8081"},
+    }
+    if role == "ccp":
+        # The platform terminates TLS at the ingress; the gateway speaks plain HTTP behind it.
+        doc["ccp"] = {"listen": ":8443", "insecure_http": True}
+    else:
+        doc["proxy"] = {"listen": ":3128"}
+    doc["providers"] = [provider]
+    doc["callers"] = callers
+    doc["ccp_accounts"] = []
+    return _dump(doc)
+
+
+def render_files(row: CredentialGateway) -> dict:
+    """Everything the two apps mount: ``ccp_config``, ``proxy_config``, ``common_files``
+    (connectors + secret files), ``secret_env``. Raises on anything incomplete."""
+    schema_for_version(_cfg("credential_gateway_image_version"))
+    provider, secret_files, secret_env = render_provider()
+    spec = load_spec(row)
+    files = dict(secret_files)
+    for c in spec["callers"]:
+        token = config_service.get_fresh(caller_secret_key(row.id, c["name"])) or ""
+        if len(token) < 20:
+            # The gateway ignores a shorter token, so a caller whose secret went missing
+            # would silently stop matching. Refuse the apply instead.
+            raise CredentialGatewayError(
+                f"caller {c['name']!r} has no stored token (or one under 20 characters) "
+                "-- remove and re-add it")
+        files[f"caller-{c['name']}.token"] = token
+    for c in spec["connectors"]:
+        files[f"conn-{c['name']}.yaml"] = _dump(render_connector(c))
+    return {
+        "ccp_config": render_config(row, "ccp", provider),
+        "proxy_config": render_config(row, "proxy", provider),
+        "common_files": files,
+        "secret_env": secret_env,
+    }
+
+
+def _csv(raw: str) -> list:
+    return [p.strip() for p in (raw or "").split(",") if p.strip()]
+
+
+def tf_variables(row: CredentialGateway) -> dict:
+    """The FULL terraform variable set, secrets included, rebuilt from current state."""
+    rendered = render_files(row)
+    resource_group = (_cfg("credential_gateway_resource_group")
+                      or _cfg("azure_resource_group"))
+    location = _cfg("credential_gateway_location") or _cfg("azure_location")
+    variables = {
+        "resource_group_name": resource_group,
+        "location": row.region or location,
+        "name": row.name,
+        "image": image_ref(),
+        "ccp_config": rendered["ccp_config"],
+        "proxy_config": rendered["proxy_config"],
+        "common_files": rendered["common_files"],
+        "secret_env": rendered["secret_env"],
+        "max_replicas": _int_cfg("credential_gateway_max_replicas", 2),
+        "ccp_allowed_cidrs": _csv(_cfg("credential_gateway_allowed_cidrs")),
+        "proxy_external": config_service.get_bool(
+            "credential_gateway_proxy_external", settings.credential_gateway_proxy_external),
+    }
+    user = _cfg("credential_gateway_registry_user")
+    if user:
+        variables["registry_username"] = user
+        variables["registry_password"] = (
+            config_service.get_fresh("credential_gateway_registry_token") or "")
+    return variables
+
+
+# ── Eligibility + lifecycle ──────────────────────────────────────────────────
+
+def deploy_ineligible_reason(db: Session) -> Optional[str]:
+    """Why a deploy cannot start, or ``None``. One source of truth for the button, the API
+    pre-flight and :func:`start_deploy`, so the button never offers what the endpoint
+    refuses."""
+    if not terraform_available():
+        return "terraform is not available in this image, so nothing can be deployed"
+    if not _cfg("azure_subscription_id"):
+        return "no Azure subscription configured — set it in Settings → Azure"
+    if not (_cfg("credential_gateway_resource_group") or _cfg("azure_resource_group")):
+        return "no resource group configured for the Credential Gateway"
+    if not (_cfg("credential_gateway_location") or _cfg("azure_location")):
+        return "no Azure region configured for the Credential Gateway"
+    existing = current(db)
+    if existing is not None and existing.status != "failed":
+        return (f"a Credential Gateway already exists ({existing.name}, "
+                f"{existing.status}) — the gateway is single-tenant, so there is one")
+    try:
+        image_ref()
+        schema_for_version(_cfg("credential_gateway_image_version"))
+        render_provider()
+    except CredentialGatewayError as exc:
+        return str(exc)
+    return None
+
+
+def start_deploy(db: Session, *, created_by: str = "") -> dict:
+    reason = deploy_ineligible_reason(db)
+    if reason:
+        raise CredentialGatewayError(reason)
+    row = current(db)            # a failed one is retried in place, state and all
+    if row is None:
+        row = CredentialGateway(
+            name=DEFAULT_NAME, cloud="azure",
+            region=_cfg("credential_gateway_location") or _cfg("azure_location"),
+            status="deploying", spec=json.dumps({"callers": [], "connectors": []}),
+            created_by=created_by)
+        db.add(row)
+        db.flush()
+    row.status = "deploying"
+    row.error = None
+    row.image_version = _cfg("credential_gateway_image_version").lstrip("v")
+    row.schema_version = schema_for_version(row.image_version)
+    job = job_service.create_job(
+        db, job_type="credential_gateway_deploy", created_by=created_by,
+        metadata={"gw_id": row.id, "mode": "deploy", "name": row.name})
+    if not row.deploy_job_id:
+        # Terraform state lives under this job's key; every later apply reuses it.
+        row.deploy_job_id = job.id
+    db.commit()
+    return {"ok": True, "gw_id": row.id, "job_id": job.id}
+
+
+def ensure_mutable(row: CredentialGateway) -> None:
+    """Refuse a change the apply that follows it would refuse -- checked BEFORE the spec
+    or a secret is touched, so a refused change leaves nothing half-written."""
+    if row.status not in ("available", "failed"):
+        raise CredentialGatewayError(
+            f"the gateway is {row.status}; wait for it to finish before changing it")
+
+
+def start_apply(db: Session, row: CredentialGateway, *, created_by: str = "") -> dict:
+    """Queue a re-apply of freshly rendered config (a caller or connector changed)."""
+    ensure_mutable(row)
+    row.status = "updating"
+    job = job_service.create_job(
+        db, job_type="credential_gateway_deploy", created_by=created_by,
+        metadata={"gw_id": row.id, "mode": "apply", "name": row.name})
+    db.commit()
+    return {"ok": True, "gw_id": row.id, "job_id": job.id}
+
+
+def _job_stream(job_id: str, start_msg: str):
+    from .cloud_function_service import _job_stream as stream
+    return stream(job_id, 5, start_msg)
+
+
+async def run_deploy(db: Session, *, gw_id: str, job_id: str, mode: str = "deploy") -> None:
+    row = db.get(CredentialGateway, gw_id)
+    if row is None:
+        logger.warning("credential gateway apply: row %s vanished", gw_id)
+        return
+    job_service.set_running(db, job_id)
+    try:
+        variables = tf_variables(row)
+        outputs = await terraform.apply(
+            _deploy_dir(row.deploy_job_id or job_id), variables,
+            template_dir=_TEMPLATE_DIR,
+            env=terraform_provider_env.provider_env("azure"),
+            on_line=_job_stream(job_id, "Deploying the Credential Gateway…"))
+        row.resource_id = str(outputs.get("resource_id") or "")
+        row.ccp_url = str(outputs.get("ccp_url") or "")
+        row.proxy_host = str(outputs.get("proxy_host") or "")
+        row.proxy_port = str(outputs.get("proxy_port") or "3128")
+        row.image_version = _cfg("credential_gateway_image_version").lstrip("v")
+        row.schema_version = schema_for_version(row.image_version)
+        row.status = "available"
+        row.error = None
+        row.updated_at = utcnow()
+        db.commit()
+        job_service.set_completed(db, job_id, result={
+            "gw_id": row.id, "ccp_url": row.ccp_url, "proxy_host": row.proxy_host,
+            "mode": mode})
+    except Exception as exc:
+        # A failed UPDATE leaves the previous revision serving; only a failed first
+        # deploy is "failed" in the sense that there is nothing running.
+        row.status = "available" if (mode == "apply" and row.ccp_url) else "failed"
+        row.error = str(exc)[:2000]
+        row.updated_at = utcnow()
+        db.commit()
+        logger.error("credential gateway %s failed for %s: %s", mode, gw_id, exc)
+        job_service.set_failed(db, job_id, str(exc))
+
+
+def start_teardown(db: Session, row: CredentialGateway, *, created_by: str = "") -> dict:
+    if row.status in ("deploying", "updating", "deleting"):
+        raise CredentialGatewayError(f"the gateway is {row.status}; wait for it to finish")
+    row.status = "deleting"
+    job = job_service.create_job(
+        db, job_type="credential_gateway_teardown", created_by=created_by,
+        metadata={"gw_id": row.id, "name": row.name})
+    db.commit()
+    return {"ok": True, "gw_id": row.id, "job_id": job.id}
+
+
+async def run_teardown(db: Session, *, gw_id: str, job_id: str) -> None:
+    row = db.get(CredentialGateway, gw_id)
+    if row is None:
+        logger.warning("credential gateway teardown: row %s vanished", gw_id)
+        return
+    job_service.set_running(db, job_id)
+    try:
+        if row.deploy_job_id:
+            variables = tf_variables(row)
+            await terraform.destroy(
+                _deploy_dir(row.deploy_job_id), variables=variables,
+                template_dir=_TEMPLATE_DIR,
+                env=terraform_provider_env.provider_env("azure"),
+                on_line=_job_stream(job_id, "Destroying the Credential Gateway…"))
+        spec = load_spec(row)
+        for c in spec["callers"]:
+            try:
+                config_service.delete(caller_secret_key(row.id, c["name"]))
+            except Exception as exc:
+                logger.warning("credential gateway: could not delete caller secret %s: %s",
+                               c["name"], exc)
+        row.status = "deleted"
+        row.updated_at = utcnow()
+        db.commit()
+        job_service.set_completed(db, job_id, result={"gw_id": row.id})
+    except Exception as exc:
+        row.status = "failed"
+        row.error = str(exc)[:2000]
+        row.updated_at = utcnow()
+        db.commit()
+        logger.error("credential gateway teardown failed for %s: %s", gw_id, exc)
+        job_service.set_failed(db, job_id, str(exc))
+
+
+# ── Callers and connectors ───────────────────────────────────────────────────
+
+def _check_name(name: str, what: str) -> str:
+    clean = (name or "").strip().lower()
+    if not _NAME_RE.match(clean):
+        raise CredentialGatewayError(
+            f"{what} name {name!r} must be 3-32 lowercase letters, digits or '-', "
+            "starting with a letter")
+    return clean
+
+
+def _normalise_cidrs(cidrs) -> list:
+    import ipaddress
+    out = []
+    for raw in cidrs or []:
+        try:
+            out.append(str(ipaddress.ip_network(str(raw).strip(), strict=False)))
+        except ValueError:
+            raise CredentialGatewayError(f"{raw!r} is not a CIDR block")
+    return out
+
+
+def add_caller(db: Session, row: CredentialGateway, *, name: str, cidrs=None) -> dict:
+    """Register a caller and mint its shared token. The token is returned ONCE here and
+    is only ever readable by the gateway afterwards (it is stored encrypted)."""
+    clean = _check_name(name, "caller")
+    spec = load_spec(row)
+    if any(c["name"] == clean for c in spec["callers"]):
+        raise CredentialGatewayError(f"caller {clean!r} already exists")
+    token = secrets.token_urlsafe(32)          # 43 chars, well over the gateway's 20 floor
+    config_service.set(caller_secret_key(row.id, clean), token)
+    spec["callers"].append({"name": clean, "cidrs": _normalise_cidrs(cidrs)})
+    _save_spec(db, row, spec)
+    return {"name": clean, "token": token}
+
+
+def remove_caller(db: Session, row: CredentialGateway, name: str) -> None:
+    spec = load_spec(row)
+    if not any(c["name"] == name for c in spec["callers"]):
+        raise CredentialGatewayError(f"no caller named {name!r}")
+    using = [c["name"] for c in spec["connectors"] if name in c.get("callers", [])]
+    if using:
+        raise CredentialGatewayError(
+            f"caller {name!r} is still used by connector(s) {', '.join(using)}")
+    spec["callers"] = [c for c in spec["callers"] if c["name"] != name]
+    _save_spec(db, row, spec)
+    try:
+        config_service.delete(caller_secret_key(row.id, name))
+    except Exception as exc:
+        logger.warning("credential gateway: could not delete caller secret %s: %s", name, exc)
+
+
+def remove_connector(db: Session, row: CredentialGateway, name: str) -> None:
+    spec = load_spec(row)
+    if not any(c["name"] == name for c in spec["connectors"]):
+        raise CredentialGatewayError(f"no connector named {name!r}")
+    spec["connectors"] = [c for c in spec["connectors"] if c["name"] != name]
+    _save_spec(db, row, spec)
+
+
+def terraform_cloud_ref(secret_path: str = "", system: str = "", account: str = "") -> dict:
+    """The provider reference that locates the Terraform API token."""
+    if provider_type() == "workloadcreds":
+        path = (secret_path or "").strip().strip("/")
+        if not path:
+            raise CredentialGatewayError(
+                "the secret path in Workload Credentials is required "
+                "(for example prod/terraform/api-token)")
+        return {"path": path}
+    if not (system or "").strip() or not (account or "").strip():
+        raise CredentialGatewayError(
+            "the Password Safe system and account holding the Terraform API token "
+            "are required")
+    return {"system": system.strip(), "account": account.strip()}
+
+
+def connect_terraform_cloud(db: Session, row: CredentialGateway, *, host: str = "",
+                            secret_path: str = "", system: str = "", account: str = "",
+                            caller_name: str = "terraform", cidrs=None) -> dict:
+    """The one-click Terraform Cloud connector.
+
+    Adds (1) a caller for the automation that will call the Terraform API and (2) a
+    proxy connector that injects the stored API token as a bearer credential for the
+    host. The caller never sees the token.
+
+    **What this is, and is not.** It is API-token injection: a script or pipeline calling
+    the HCP Terraform / Terraform Enterprise API through the gateway's proxy gets the
+    token added on the way out. It is NOT a Terraform provider and NOT dynamic
+    credentials -- those need a different mechanism and are not claimed here.
+    """
+    target = (host or TERRAFORM_CLOUD_HOST).strip().lower()
+    if not _HOST_RE.match(target):
+        raise CredentialGatewayError(f"{host!r} is not a valid host name")
+    ref = terraform_cloud_ref(secret_path, system, account)
+    clean_caller = _check_name(caller_name, "caller")
+    spec = load_spec(row)
+    name = "tfc-" + re.sub(r"[^a-z0-9]+", "-", target).strip("-")[:26]
+    if any(c["name"] == name for c in spec["connectors"]):
+        raise CredentialGatewayError(
+            f"a Terraform connector for {target} already exists ({name}); remove it first")
+    minted = None
+    if not any(c["name"] == clean_caller for c in spec["callers"]):
+        minted = add_caller(db, row, name=clean_caller, cidrs=cidrs)
+        spec = load_spec(row)
+    spec["connectors"].append({
+        "name": name, "host": target, "preset": "terraform-cloud",
+        "ref": ref, "inject": {"type": "bearer"}, "callers": [clean_caller]})
+    _save_spec(db, row, spec)
+    return {"connector": name, "host": target, "caller": clean_caller,
+            "token": minted["token"] if minted else None}
+
+
+def terraform_cloud_usage(row: CredentialGateway, *, host: str = "", caller: str = "terraform",
+                          token: str = "<caller-token>") -> dict:
+    """Copy-paste usage for a connected Terraform host, pointed at THIS instance.
+
+    The proxy URL carries the caller's token as proxy credentials (any username, token as
+    password); the gateway strips it before the request leaves. HTTP, not HTTPS, to the
+    proxy hop is deliberate: the gateway forwards to the destination over HTTPS itself,
+    which is what lets it add the header.
+    """
+    target = host or TERRAFORM_CLOUD_HOST
+    proxy = f"http://{caller}:{token}@{row.proxy_host or '<proxy-host>'}:{row.proxy_port or '3128'}"
+    return {
+        "proxy_url": proxy,
+        "curl": f"curl -x {proxy} http://{target}/api/v2/account/details",
+        "env": [f"HTTP_PROXY={proxy}", "NO_PROXY=localhost,127.0.0.1"],
+        "note": ("API-token injection only: this is not a Terraform provider and does not "
+                 "issue dynamic credentials. The proxy is reachable from inside the "
+                 "Container Apps environment unless credential_gateway_proxy_external is "
+                 "set, and it must never be exposed to the internet."),
+        "status": "from-docs",
+    }

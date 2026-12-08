@@ -99,7 +99,8 @@ def test_cloud_services_is_the_settings_cloud_tab():
     settings = settings_source()
     cloud_keys = set(re.findall(r"\{ key: '([a-z0-9_]+)',[^}]*?group: 'cloud'", settings))
     page_of = {"portainer": "containers", "cloud_database": "databases",
-               "k8s_management": "k8s", "cloud_functions": "functions"}
+               "k8s_management": "k8s", "cloud_functions": "functions",
+               "credential_gateway": "credential_gateway"}
     assert set(page_of) <= cloud_keys, (
         f"Settings' cloud tab no longer holds {sorted(set(page_of) - cloud_keys)}")
     assert _ids(_groups()["cloud_services"][1]) == set(page_of.values())
@@ -127,7 +128,8 @@ def test_a_flag_gated_group_is_guarded_by_its_links_flags():
                         "hyperv_enabled", "nutanix_enabled", "xcpng_enabled"},
         "clouds": {"cloud_pages"},
         "cloud_services": {"portainer_enabled", "cloud_database_enabled",
-                           "k8s_management_enabled", "cloud_functions_enabled"},
+                           "k8s_management_enabled", "cloud_functions_enabled",
+                           "credential_gateway_enabled"},
         "preview": {"vdesktops_enabled", "directories_enabled", "workload_lab_enabled"},
     }
     for gid, flags in want.items():

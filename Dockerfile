@@ -266,6 +266,10 @@ COPY terraform/k8s_cluster/oci_oke/ ./terraform/k8s_cluster/oci_oke/
 # Function App / Cloud Run function. Same rule as above: a missing COPY here is a
 # _materialize failure at deploy time, in the published image only.
 COPY terraform/cloud_function/ ./terraform/cloud_function/
+# Credential Gateway module (driven by credential_gateway_service) -- two Container Apps
+# from one image. Same rule: a missing COPY is a _materialize failure at deploy time, in
+# the published image only. azurerm ~> 3.0 is already in the provider cache above.
+COPY terraform/credential_gateway/ ./terraform/credential_gateway/
 # Certificate-authority provisioning modules (driven by cert_lab_service): the GCP CAS
 # pool + root CA + enrollment service account behind the Certificate plugin's `gcpcas`
 # backend. Same rule as above -- a missing COPY here is a _materialize failure at

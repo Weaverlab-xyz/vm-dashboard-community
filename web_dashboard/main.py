@@ -1110,6 +1110,7 @@ from .api import spiffe_oidc as spiffe_oidc_api  # noqa: E402
 from .api import workload_k8s as workload_k8s_api  # noqa: E402
 from .api import workload_cloud as workload_cloud_api  # noqa: E402
 from .api import cloud_functions as cloud_functions_api  # noqa: E402
+from .api import credential_gateway as credential_gateway_api  # noqa: E402
 from .api import entitle_rest as entitle_rest_api  # noqa: E402
 from .api import pra as pra_api  # noqa: E402
 from .api import audit as audit_api
@@ -1336,6 +1337,8 @@ app.include_router(directories_api.router,
 # so a stale route can't leak either).
 app.include_router(cloud_functions_api.router,
                    dependencies=[_feature_gate("cloud_functions_enabled")])
+app.include_router(credential_gateway_api.router,
+                   dependencies=[_feature_gate("credential_gateway_enabled")])
 app.include_router(cert_lab_api.router,
                    dependencies=[_feature_gate("cert_lab_enabled")])
 app.include_router(spire_lab_api.router,
@@ -2064,6 +2067,15 @@ async def functions_page(request: Request):
     """Cloud Functions page (preview). Nav-, page- and router-gated on
     cloud_functions_enabled."""
     return templates.TemplateResponse(request, "functions/index.html", {"request": request})
+
+
+@app.get("/credential-gateway", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("credential_gateway_enabled")])
+async def credential_gateway_page(request: Request):
+    """Credential Gateway page. Nav-, page- and router-gated on
+    credential_gateway_enabled."""
+    return templates.TemplateResponse(request, "credential_gateway/index.html",
+                                      {"request": request})
 
 
 @app.get("/k8s", response_class=HTMLResponse, include_in_schema=False,
