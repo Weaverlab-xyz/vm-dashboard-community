@@ -668,7 +668,7 @@ MIN_CLOUD_WINDOWS_VERSION = (2, 9)
 MIN_K8S_VERSION = (2, 13)
 
 # The agent's own ceiling on `ansible.max_concurrent` (ANSIBLE_MAX_CONCURRENT_CEILING in
-# runners/agent/agent.py). A report above it is clamped: the value sizes a throttle, and an
+# runners/agent/dashboard_agent/__init__.py). A report above it is clamped: the value sizes a throttle, and an
 # agent claiming a thousand slots must not buy itself a thousand times the request budget.
 MAX_REPORTED_ANSIBLE_SLOTS = 8
 

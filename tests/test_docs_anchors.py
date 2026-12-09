@@ -264,7 +264,7 @@ def _bare_refs():
 def test_every_doc_page_named_outside_a_link_exists():
     """A runner prints one of these AT AN OPERATOR, at the moment it refuses their job.
 
-    ``runners/agent/agent.py`` refused a Config Management run with "see
+    ``runners/agent/dashboard_agent/__init__.py`` refused a Config Management run with "see
     docs/platform/spiffe/remote-agents.md#agent-executed-ansible" long after that heading had been renamed
     to "Agent-executed Config Management" — so the operator being told why their job
     failed was sent to a page that scrolled nowhere.

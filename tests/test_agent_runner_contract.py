@@ -1,6 +1,6 @@
 """The contract between the dashboard and the agent container.
 
-``runners/agent/agent.py`` ships and versions independently of the dashboard — it is a
+``runners/agent/dashboard_agent/__init__.py`` ships and versions independently of the dashboard — it is a
 separate image with its own build context, exactly like ``runners/promote/entrypoint.py``
 — so it vendors its own copy of the request canonicalization instead of importing
 ``web_dashboard.services.agent_signing``.

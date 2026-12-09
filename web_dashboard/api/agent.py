@@ -406,7 +406,7 @@ async def signed_agent(request: Request, db: Session = Depends(get_db)) -> Remot
             body=await request.body(), ip=_client_ip(request))
     except AgentThrottled as exc:
         # 429, never 401: the agent reads a 401 as "I was revoked" and stops for good
-        # (see `lease` in runners/agent/agent.py), where a 429 makes it back off and
+        # (see `lease` in runners/agent/dashboard_agent/__init__.py), where a 429 makes it back off and
         # come back. Getting this wrong would turn a load spike into a dead fleet.
         raise _throttled(exc)
     except AgentError as exc:

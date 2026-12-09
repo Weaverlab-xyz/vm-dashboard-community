@@ -15,7 +15,7 @@
 There are two problems, and they are different enough that one tool should not solve both.
 
 1. **The remote agent keeps a long-lived private key on disk.**
-   - `runners/agent/agent.py` generates an Ed25519 key at enrolment and writes it, unencrypted, to `/var/lib/dashboard-agent/identity.json`.
+   - `runners/agent/dashboard_agent/__init__.py` generates an Ed25519 key at enrolment and writes it, unencrypted, to `/var/lib/dashboard-agent/identity.json`.
    - [`docs/platform/spiffe/remote-agents/agent-host.md`](../platform/spiffe/remote-agents/agent-host.md) is honest about this: whoever can read the volume *is* the agent until someone re-issues it.
 2. **People reach Kubernetes six different ways.**
    - EKS, AKS, GKE and OKE each have their own token exec plugin and their own user model.
@@ -86,7 +86,7 @@ The SPIRE agent has to prove which node it is on before it gets an SVID. How it 
 - That is the main reason the legacy path is permanent rather than a migration with an end date.
 
 **`sealing.key` is a separate key and is out of scope.**
-- It is the agent's host-local AES key for `password_sealed:` / `client_secret_sealed:` values (`agent.py:438`).
+- It is the agent's host-local AES key for `password_sealed:` / `client_secret_sealed:` values (`dashboard_agent/__init__.py:477`).
 - It is not an authentication credential, and SPIRE does not replace it.
 - It stays in the `agent_state` volume in both modes. The agent overlay keeps that volume for this reason.
 

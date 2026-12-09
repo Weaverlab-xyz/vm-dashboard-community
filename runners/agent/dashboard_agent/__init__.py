@@ -6931,6 +6931,3 @@ def _install_drain(slots: "JobSlots") -> None:
 
     signal.signal(signal.SIGTERM, _stop)
 
-
-if __name__ == "__main__":
-    sys.exit(main())

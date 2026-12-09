@@ -41,7 +41,11 @@ RUN pip install --no-cache-dir \
         "cryptography>=42.0" \
         "smbprotocol>=1.12.0"
 
+# The agent is the dashboard_agent package. agent.py beside it only starts the package, so
+# the entrypoint stays `python /app/agent.py` and a container created from an older image's
+# settings still starts this one.
 COPY agent.py /app/agent.py
+COPY dashboard_agent/ /app/dashboard_agent/
 
 # The agent version this image runs (AGENT_VERSION in agent.py), as a label: the updater
 # (runners/agent-updater) checks it before swapping, so a digest cannot pass for a version

@@ -78,7 +78,7 @@ def _scan(std_out=b"", std_err=b"", status_code=0):
 
     Returns ``(page, "")`` or ``(None, reason)``. A refusal is a printed JSON object and
     a non-zero exit, never an exception — that is the contract the agent reads, in
-    ``runners/agent/agent.py::_run_sibling``.
+    ``runners/agent/dashboard_agent/__init__.py::_run_sibling``.
     """
     fake = types.ModuleType("winrm")
     session = _FakeSession(_FakeResult(std_out, std_err, status_code))

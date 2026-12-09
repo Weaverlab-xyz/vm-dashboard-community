@@ -152,13 +152,13 @@ jobs:
         if: matrix.sign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
 
-      # The agent version (AGENT_VERSION in agent.py), which differs from the release tag:
+      # The agent version (AGENT_VERSION in dashboard_agent/__init__.py), which differs from the release tag:
       # baked into the image as the `dashboard-agent.version` label the updater checks.
       - name: Read the agent version
         id: agent
         if: matrix.sign
         run: |
-          v=$(sed -n 's/^AGENT_VERSION = "\([0-9.]*\)"$/\1/p' runners/agent/agent.py)
+          v=$(sed -n 's/^AGENT_VERSION = "\([0-9.]*\)"$/\1/p' runners/agent/dashboard_agent/__init__.py)
           test -n "$v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
 

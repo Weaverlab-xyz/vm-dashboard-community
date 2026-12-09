@@ -466,7 +466,7 @@ def _runner_kubeconfig(kubeconfig: str) -> str:
 # fit that set stays on the worker. So do the token mints (they hand a secret BACK) and
 # the Rancher transport.
 
-# The agent's own `--set` rule (runners/agent/agent.py _K8S_SET_RE), checked here first so
+# The agent's own `--set` rule (runners/agent/dashboard_agent/__init__.py _K8S_SET_RE), checked here first so
 # a value it would refuse stays on the worker instead of failing on the agent.
 _AGENT_SET_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\[\]\\-]{0,127}=[^\r\n]{0,1024}$")
 
