@@ -2156,6 +2156,32 @@ class CloudFunctionsFeatureConfig(BaseModel):
     gcp_functions_service_account: str = ""
 
 
+class CredentialGatewayFeatureConfig(BaseModel):
+    """Config panel for the managed Credential Gateway (two Azure Container Apps).
+
+    The toggle owns `credential_gateway_enabled` through its own `enabled` field. The
+    gateway gets an identity of its OWN here -- the Workload Credentials or Password Safe
+    credential it reads from -- rather than the dashboard's global singletons, so it runs
+    least-privilege. Three of these are secrets: the ghcr pull token, the WLC token and
+    the Password Safe API key (see secret_hygiene.SECRET_KEYS)."""
+    enabled: bool = False
+    credential_gateway_image_version: str = "26.1.0"
+    credential_gateway_image_repo: str = "ghcr.io/weaverlab-xyz/credential-gateway"
+    credential_gateway_registry_user: str = ""
+    credential_gateway_registry_token: str = ""
+    credential_gateway_resource_group: str = ""
+    credential_gateway_location: str = ""
+    credential_gateway_max_replicas: int = 2
+    credential_gateway_allowed_cidrs: str = ""
+    credential_gateway_proxy_external: bool = False
+    credential_gateway_provider_type: str = "workloadcreds"
+    credential_gateway_wlc_site_id: str = ""
+    credential_gateway_wlc_token: str = ""
+    credential_gateway_ps_base_url: str = ""
+    credential_gateway_ps_api_key: str = ""
+    credential_gateway_ps_runas: str = ""
+
+
 class CertLabFeatureConfig(BaseModel):
     """Config-only panel (no `enabled`) for the Certificate Lab PREVIEW feature.
     The preview toggle owns `cert_lab_enabled`; this panel holds the Password Safe
@@ -2475,6 +2501,7 @@ _FEATURE_MODELS = {
     "multi_region":   MultiRegionFeatureConfig,
     "oidc":           OidcFeatureConfig,
     "cloud_functions": CloudFunctionsFeatureConfig,
+    "credential_gateway": CredentialGatewayFeatureConfig,
     "cert_lab": CertLabFeatureConfig,
     "spire_lab": SpireLabFeatureConfig,
     "workload_credentials": WorkloadCredentialsFeatureConfig,

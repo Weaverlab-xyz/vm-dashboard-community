@@ -186,3 +186,42 @@ class Gateway(Base):
 
     created_by = Column(String(100), nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class CredentialGateway(Base):
+    """The managed Credential Gateway (docs/cloud-services/credential-gateway.md).
+
+    One row per deployed instance -- in practice one, because the gateway is
+    single-tenant by design (one config, one audit chain) and the dashboard models it
+    that way rather than implying isolation it does not have. Two Azure Container Apps
+    back it: ``ccp_url`` is the HTTP CCP API, ``proxy_host``/``proxy_port`` the TCP
+    injecting proxy.
+
+    ``spec`` is the NON-secret desired state as JSON (callers, connectors); the config
+    the gateway reads is RENDERED from it on every apply, never edited in place, which
+    is why the gateway can run read-only. Secret values (caller tokens, the provider
+    credential) live in config_service under ``credential_gateway/<id>/...`` and only
+    their names appear in ``spec``.
+    """
+    __tablename__ = "credential_gateways"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name = Column(String(60), nullable=False, index=True)
+    cloud = Column(String(20), nullable=False, default="azure")
+    region = Column(String(64), nullable=True)
+    status = Column(String(32), nullable=False, default="deploying", index=True)
+
+    resource_id = Column(String(500), nullable=True)       # the CCP app's ARM id
+    ccp_url = Column(String(500), nullable=True)
+    proxy_host = Column(String(255), nullable=True)
+    proxy_port = Column(String(8), nullable=True)
+    image_version = Column(String(32), nullable=True)      # the pinned tag applied
+    schema_version = Column(String(16), nullable=True)     # config schema the render targeted
+
+    spec = Column(Text, nullable=True)                     # JSON: callers + connectors
+    deploy_job_id = Column(String(36), nullable=True)      # terraform state lives under this job
+    error = Column(Text, nullable=True)
+
+    created_by = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, nullable=True)

@@ -1,0 +1,470 @@
+"""The managed Credential Gateway: config rendering, callers, the Terraform connector.
+
+The properties worth pinning are the ones whose failure is a gateway that DEPLOYS but does
+the wrong thing, because the gateway parses its config strictly and ignores what it cannot
+match:
+
+  * a pinned, known-schema image only -- `latest` or an untaught line is refused
+  * no secret value ever appears in a rendered config; secrets are files / env names
+  * the two apps get the listener each one needs, and the admin console is never rendered
+  * a caller whose token is missing or under the gateway's 20-char floor refuses the apply
+    instead of silently never matching
+  * the Terraform connector has the exact shape the gateway's own catalog entry declares
+  * every variable the service sends is one the module declares (terraform treats an
+    undeclared -var as a hard error)
+
+No database, no cloud, no terraform binary: config_service is stubbed and the module is
+read as text. Stdlib + PyYAML.
+"""
+import os
+import re
+import sys
+
+import yaml
+
+# Normalised: coverage keys a module by the path it was imported through, so a `tests/..`
+# root would file this test's lines under a different name than the rest of the suite.
+_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, _ROOT)
+os.environ.setdefault("JWT_SECRET_KEY", "test-secret-credential-gateway")
+
+from web_dashboard.services import config_service  # noqa: E402
+from web_dashboard.services import credential_gateway_service as svc  # noqa: E402
+
+_TF = os.path.join(_ROOT, "terraform", "credential_gateway", "azure_container_app", "main.tf")
+
+_WLC_TOKEN = "wlc-pat-0123456789abcdef0123456789"
+
+
+class _Db:
+    def commit(self):
+        pass
+
+
+class _Row:
+    def __init__(self, **kw):
+        self.id = kw.get("id", "gw-1")
+        self.name = kw.get("name", svc.DEFAULT_NAME)
+        self.region = kw.get("region", "centralus")
+        self.status = kw.get("status", "available")
+        self.spec = kw.get("spec", None)
+        self.updated_at = None
+        self.proxy_host = kw.get("proxy_host", "ccgw-proxy.internal.example")
+        self.proxy_port = kw.get("proxy_port", "3128")
+
+
+class _Config:
+    """Swap config_service's accessors for a dict, restoring on exit."""
+
+    def __init__(self, **values):
+        self.values = {
+            "credential_gateway_image_version": "26.1.0",
+            "credential_gateway_image_repo": "ghcr.io/weaverlab-xyz/credential-gateway",
+            "credential_gateway_provider_type": "workloadcreds",
+            "credential_gateway_wlc_site_id": "00000000-0000-0000-0000-000000000001",
+            "credential_gateway_wlc_token": _WLC_TOKEN,
+            "credential_gateway_max_replicas": "3",
+            "azure_resource_group": "rg-lab",
+            "azure_location": "centralus",
+        }
+        self.values.update(values)
+        self.written = {}
+
+    def __enter__(self):
+        self._saved = (config_service.get, config_service.get_fresh, config_service.set,
+                       config_service.delete, config_service.get_bool)
+        lookup = lambda key, default="", *a, **kw: self.values.get(  # noqa: E731
+            key, self.written.get(key, default))
+        config_service.get = lookup
+        config_service.get_fresh = lookup
+        config_service.set = lambda key, value, *a, **kw: self.written.__setitem__(key, value)
+        config_service.delete = lambda key, *a, **kw: self.written.pop(key, None)
+        config_service.get_bool = lambda key, default=False: bool(
+            self.values.get(key, default))
+        return self
+
+    def __exit__(self, *exc):
+        (config_service.get, config_service.get_fresh, config_service.set,
+         config_service.delete, config_service.get_bool) = self._saved
+
+
+# ── Versions ─────────────────────────────────────────────────────────────────
+
+def test_known_schema_lines_are_accepted():
+    assert svc.schema_for_version("26.1.0") == "26.1"
+    assert svc.schema_for_version("v26.0.3") == "26.0"
+
+
+def test_an_untaught_or_unpinned_version_is_refused():
+    """The gateway rejects unknown config fields, so rendering for a line this code has not
+    been taught is how a deploy ends up crash-looping."""
+    for bad in ("27.0.0", "99.9.9", "latest", "", "26"):
+        try:
+            svc.schema_for_version(bad)
+        except svc.CredentialGatewayError:
+            continue
+        raise AssertionError(f"{bad!r} should have been refused")
+    with _Config(credential_gateway_image_version="latest"):
+        try:
+            svc.image_ref()
+        except svc.CredentialGatewayError:
+            pass
+        else:
+            raise AssertionError("image_ref must refuse :latest")
+
+
+def test_the_image_is_pinned_to_the_configured_tag():
+    with _Config():
+        assert svc.image_ref() == "ghcr.io/weaverlab-xyz/credential-gateway:26.1.0"
+
+
+# ── Rendering ────────────────────────────────────────────────────────────────
+
+def test_each_app_gets_only_its_own_listener_and_never_the_console():
+    with _Config():
+        row = _Row()
+        provider, _files, _env = svc.render_provider()
+        ccp = yaml.safe_load(svc.render_config(row, "ccp", provider))
+        proxy = yaml.safe_load(svc.render_config(row, "proxy", provider))
+    assert ccp["ccp"] == {"listen": ":8443", "insecure_http": True}
+    assert "proxy" not in ccp
+    assert proxy["proxy"] == {"listen": ":3128"}
+    assert "ccp" not in proxy
+    for doc in (ccp, proxy):
+        assert "admin" not in doc, "the management console must not be rendered at all"
+        assert doc["audit_file"] == "stdout"
+        assert doc["ops"] == {"listen": ":8081"}
+        assert doc["fleet_size"] == 3
+        assert doc["connectors_dir"] == svc.MOUNT
+
+
+def test_no_secret_value_appears_in_a_rendered_config():
+    with _Config() as cfg:
+        row = _Row()
+        svc.add_caller(_Db(), row, name="ci-runners")
+        caller_token = cfg.written[svc.caller_secret_key(row.id, "ci-runners")]
+        rendered = svc.render_files(row)
+    for text in (rendered["ccp_config"], rendered["proxy_config"]):
+        assert _WLC_TOKEN not in text
+        assert caller_token not in text
+        assert f"{svc.MOUNT}/provider-token" in text
+        assert f"{svc.MOUNT}/caller-ci-runners.token" in text
+    assert rendered["common_files"]["provider-token"] == _WLC_TOKEN
+    assert rendered["common_files"]["caller-ci-runners.token"] == caller_token
+
+
+def test_password_safe_provider_passes_its_key_by_env_name_not_value():
+    with _Config(credential_gateway_provider_type="passwordsafe",
+                 credential_gateway_ps_base_url="https://ps.example.com/",
+                 credential_gateway_ps_api_key="ps-key-value-0123456789",
+                 credential_gateway_ps_runas="svc-ccgw"):
+        provider, files, env = svc.render_provider()
+    assert provider["api_key_env"] == "PS_API_KEY"
+    assert "ps-key-value-0123456789" not in str(provider)
+    assert provider["base_url"] == "https://ps.example.com"
+    assert "cache_ttl" not in provider, "a check-in may rotate the password; never cache"
+    assert env == {"PS_API_KEY": "ps-api-key"}
+    assert files == {"ps-api-key": "ps-key-value-0123456789"}
+
+
+def test_an_incomplete_provider_refuses_to_render():
+    for values in ({"credential_gateway_wlc_token": ""},
+                   {"credential_gateway_wlc_site_id": ""},
+                   {"credential_gateway_provider_type": "passwordsafe"},
+                   {"credential_gateway_provider_type": "vault"}):
+        with _Config(**values):
+            try:
+                svc.render_provider()
+            except svc.CredentialGatewayError:
+                continue
+        raise AssertionError(f"{values} should have been refused")
+
+
+def test_a_caller_with_no_usable_token_refuses_the_apply():
+    """The gateway ignores a token under 20 characters, so a caller whose secret went
+    missing would silently stop matching. Refuse instead."""
+    with _Config() as cfg:
+        row = _Row()
+        svc.add_caller(_Db(), row, name="pipeline")
+        cfg.written[svc.caller_secret_key(row.id, "pipeline")] = "short"
+        try:
+            svc.render_files(row)
+        except svc.CredentialGatewayError as exc:
+            assert "pipeline" in str(exc)
+        else:
+            raise AssertionError("a caller with a short token must refuse the render")
+
+
+# ── Callers ──────────────────────────────────────────────────────────────────
+
+def test_a_minted_caller_token_clears_the_gateways_floor():
+    with _Config():
+        minted = svc.add_caller(_Db(), _Row(), name="ci-job")
+    assert len(minted["token"]) >= 20
+
+
+def test_caller_names_are_validated_and_unique():
+    with _Config():
+        row = _Row()
+        svc.add_caller(_Db(), row, name="ci-job")
+        for bad in ("ci-job", "ci", "CI x", "1ci-job", "a", "ci_runner"):
+            try:
+                svc.add_caller(_Db(), row, name=bad)
+            except svc.CredentialGatewayError:
+                continue
+            raise AssertionError(f"{bad!r} should have been refused")
+        try:
+            svc.add_caller(_Db(), row, name="ok", cidrs=["not-a-cidr"])
+        except svc.CredentialGatewayError:
+            pass
+        else:
+            raise AssertionError("a bad CIDR must be refused")
+
+
+def test_removing_a_caller_in_use_is_refused_and_removal_deletes_its_secret():
+    with _Config() as cfg:
+        row = _Row()
+        svc.connect_terraform_cloud(_Db(), row, secret_path="prod/terraform/token")
+        try:
+            svc.remove_caller(_Db(), row, "terraform")
+        except svc.CredentialGatewayError as exc:
+            assert "still used" in str(exc)
+        else:
+            raise AssertionError("a caller a connector uses must not be removable")
+        svc.remove_connector(_Db(), row, "tfc-app-terraform-io")
+        svc.remove_caller(_Db(), row, "terraform")
+        assert svc.caller_secret_key(row.id, "terraform") not in cfg.written
+
+
+# ── Terraform Cloud connector ────────────────────────────────────────────────
+
+def test_the_terraform_connector_matches_the_gateways_own_catalog_shape():
+    """integrations/entries/terraform-cloud.yaml in the gateway repo: match.host
+    app.terraform.io, inject type bearer. The ref locates the token; the caller never
+    sees it."""
+    with _Config() as cfg:
+        row = _Row()
+        result = svc.connect_terraform_cloud(_Db(), row, secret_path="/prod/terraform/token/")
+        files = svc.render_files(row)["common_files"]
+    assert result["connector"] == "tfc-app-terraform-io"
+    assert result["host"] == "app.terraform.io"
+    assert len(result["token"]) >= 20
+    connector = yaml.safe_load(files["conn-tfc-app-terraform-io.yaml"])
+    assert connector == {
+        "name": "tfc-app-terraform-io",
+        "match": {"host": "app.terraform.io"},
+        "provider": svc.PROVIDER_NAME,
+        "ref": {"path": "prod/terraform/token"},
+        "inject": {"type": "bearer"},
+        "callers": ["terraform"],
+    }
+    assert cfg.written, "the caller token must be stored encrypted"
+
+
+def test_terraform_enterprise_host_and_a_second_connect():
+    with _Config():
+        row = _Row()
+        out = svc.connect_terraform_cloud(_Db(), row, host="TFE.Example.com",
+                                          secret_path="a/b", caller_name="tfe-ci")
+        assert out["host"] == "tfe.example.com"
+        for kwargs in ({"host": "TFE.example.com"}, {"host": "bad host!"}):
+            try:
+                svc.connect_terraform_cloud(_Db(), row, secret_path="a/b",
+                                            caller_name="other", **kwargs)
+            except svc.CredentialGatewayError:
+                continue
+            raise AssertionError(f"{kwargs} should have been refused")
+
+
+def test_an_existing_caller_is_reused_without_minting_a_second_token():
+    with _Config():
+        row = _Row()
+        svc.add_caller(_Db(), row, name="terraform")
+        out = svc.connect_terraform_cloud(_Db(), row, secret_path="a/b")
+    assert out["token"] is None
+
+
+def test_the_password_safe_reference_needs_system_and_account():
+    with _Config(credential_gateway_provider_type="passwordsafe",
+                 credential_gateway_ps_base_url="https://ps.example.com",
+                 credential_gateway_ps_api_key="ps-key-value-0123456789",
+                 credential_gateway_ps_runas="svc"):
+        assert svc.terraform_cloud_ref(system="web01", account="svc-tf") == {
+            "system": "web01", "account": "svc-tf"}
+        for kwargs in ({"system": "web01"}, {"account": "svc-tf"}, {}):
+            try:
+                svc.terraform_cloud_ref(**kwargs)
+            except svc.CredentialGatewayError:
+                continue
+            raise AssertionError(f"{kwargs} should have been refused")
+
+
+def test_usage_is_honest_and_carries_no_real_token_by_default():
+    usage = svc.terraform_cloud_usage(_Row())
+    assert "<caller-token>" in usage["proxy_url"]
+    assert "ccgw-proxy.internal.example:3128" in usage["proxy_url"]
+    assert "not a Terraform provider" in usage["note"]
+    assert usage["status"] == "from-docs"
+
+
+# ── The module and the service agree ─────────────────────────────────────────
+
+def test_every_variable_the_service_sends_is_declared_by_the_module():
+    """Terraform treats an undeclared -var as a hard error, before touching anything."""
+    with open(_TF, encoding="utf-8") as fh:
+        declared = set(re.findall(r'^variable\s+"([^"]+)"', fh.read(), re.M))
+    with _Config(credential_gateway_registry_user="octocat",
+                 credential_gateway_registry_token="ghp_" + "x" * 30,
+                 azure_subscription_id="sub"):
+        sent = set(svc.tf_variables(_Row()))
+    assert sent <= declared, f"module does not declare: {sorted(sent - declared)}"
+
+
+def test_registry_credentials_are_sent_only_when_a_pull_user_is_set():
+    with _Config():
+        assert "registry_username" not in svc.tf_variables(_Row())
+    with _Config(credential_gateway_registry_user="octocat",
+                 credential_gateway_registry_token="ghp_" + "x" * 30):
+        variables = svc.tf_variables(_Row())
+    assert variables["registry_username"] == "octocat"
+    assert variables["registry_password"].startswith("ghp_")
+
+
+def test_the_module_pins_the_image_and_never_exposes_the_proxy_by_default():
+    with open(_TF, encoding="utf-8") as fh:
+        tf = fh.read()
+    assert 'endswith(var.image, ":latest")' in tf
+    assert re.search(r'variable "proxy_external"\s*\{[^}]*default\s*=\s*false', tf, re.S)
+
+
+def test_the_image_ships_the_module():
+    """A missing COPY is a _materialize failure at deploy time, in the published image only."""
+    with open(os.path.join(_ROOT, "Dockerfile"), encoding="utf-8") as fh:
+        assert "COPY terraform/credential_gateway/ ./terraform/credential_gateway/" in fh.read()
+
+
+def test_a_busy_gateway_refuses_changes_before_anything_is_written():
+    with _Config():
+        for status in ("deploying", "updating", "deleting"):
+            try:
+                svc.ensure_mutable(_Row(status=status))
+            except svc.CredentialGatewayError:
+                continue
+            raise AssertionError(f"{status} must refuse a change")
+        svc.ensure_mutable(_Row(status="available"))
+        svc.ensure_mutable(_Row(status="failed"))
+
+
+# ── Curated integrations ─────────────────────────────────────────────────────
+
+def _refused(fn, **kw):
+    try:
+        fn(**kw)
+    except svc.CredentialGatewayError:
+        return
+    raise AssertionError(f"{kw} should have been refused")
+
+
+def _rendered(row):
+    provider = svc.render_provider()[0]
+    return yaml.safe_load(svc.render_config(row, "ccp", provider))
+
+
+def test_github_actions_caller_is_pinned_and_holds_no_secret():
+    with _Config() as cfg:
+        row = _Row()
+        out = svc.connect_github_actions(_Db(), row, repo="acme/infra", branch="main",
+                                         safe="Prod", obj="deploy-key", secret_path="a/b")
+        assert out["subject"] == "repo:acme/infra:ref:refs/heads/main"
+        assert not cfg.written, "a JWT caller has no token to store"
+        doc = _rendered(row)
+        assert doc["callers"] == [{"name": "github-actions", "jwt": {
+            "issuer": svc.GITHUB_OIDC_ISSUER, "audience": "ccgateway",
+            "subject": ["repo:acme/infra:ref:refs/heads/main"]}}]
+        assert doc["ccp_accounts"] == [{"safe": "Prod", "object": "deploy-key",
+                                        "provider": "gw", "ref": {"path": "a/b"},
+                                        "callers": ["github-actions"]}]
+        assert svc.render_files(row)  # no token file demanded for a JWT caller
+
+
+def test_github_actions_refuses_wildcards_and_bad_repos():
+    with _Config():
+        for kw in ({"repo": "acme"}, {"repo": "acme/infra", "branch": "release/*"},
+                   {"repo": "acme/infra", "branch": ""}):
+            _refused(svc.connect_github_actions, db=_Db(), row=_Row(), safe="Prod",
+                     obj="k", secret_path="a/b", **kw)
+
+
+def test_kubernetes_namespace_prefix_and_exact_service_account():
+    with _Config():
+        row = _Row()
+        out = svc.connect_kubernetes(_Db(), row, issuer="https://oidc.example/id/A/",
+                                     namespace="billing", safe="Prod", obj="db",
+                                     secret_path="a/b")
+        assert out["subject"] == "system:serviceaccount:billing:"
+        jwt = _rendered(row)["callers"][0]["jwt"]
+        assert jwt["issuer"] == "https://oidc.example/id/A"
+        assert jwt["subject_prefix"] == ["system:serviceaccount:billing:"]
+        row2 = _Row()
+        svc.connect_kubernetes(_Db(), row2, issuer="https://oidc.example/id/A",
+                               namespace="billing", service_account="api", safe="Prod",
+                               obj="db", secret_path="a/b")
+        assert _rendered(row2)["callers"][0]["jwt"]["subject"] == [
+            "system:serviceaccount:billing:api"]
+        _refused(svc.connect_kubernetes, db=_Db(), row=_Row(), issuer="http://insecure",
+                 namespace="x", safe="P", obj="o", secret_path="a/b")
+
+
+def test_ansible_needs_an_ingress_allow_list_before_it_is_connected():
+    with _Config():
+        _refused(svc.connect_ansible, db=_Db(), row=_Row(), app_id="ansible", safe="Prod",
+                 obj="db", secret_path="a/b")
+    with _Config(credential_gateway_allowed_cidrs="203.0.113.0/24"):
+        row = _Row()
+        svc.connect_ansible(_Db(), row, app_id="ansible", safe="Prod", obj="db",
+                            secret_path="a/b")
+        assert _rendered(row)["callers"] == [{"name": "ansible", "app_id": "ansible"}]
+
+
+def test_github_api_is_a_bearer_connector_on_api_github_com():
+    with _Config():
+        row = _Row()
+        out = svc.connect_github(_Db(), row, secret_path="a/b")
+        assert out["host"] == "api.github.com" and out["token"]
+        spec = svc.load_spec(row)
+        assert spec["connectors"][0]["inject"] == {"type": "bearer"}
+
+
+def test_an_account_blocks_removing_its_caller_and_accounts_only_render_for_ccp():
+    with _Config():
+        row = _Row()
+        svc.connect_github_actions(_Db(), row, repo="acme/infra", safe="Prod", obj="k",
+                                   secret_path="a/b")
+        _refused(svc.remove_caller, db=_Db(), row=row, name="github-actions")
+        provider = svc.render_provider()[0]
+        proxy = yaml.safe_load(svc.render_config(row, "proxy", provider))
+        assert proxy["ccp_accounts"] == []
+        svc.remove_account(_Db(), row, svc.load_spec(row)["accounts"][0]["name"])
+        svc.remove_caller(_Db(), row, "github-actions")
+
+
+def test_integration_usage_never_carries_a_token_and_is_labelled_from_docs():
+    row = _Row()
+    row.ccp_url = "https://ccgw-ccp.example.io"
+    for key in svc.INTEGRATIONS:
+        text = str(svc.integration_usage(row, key))
+        assert "status" in text and "from-docs" in text
+    _refused(svc.integration_usage, row=row, integration="nope")
+
+
+if __name__ == "__main__":
+    failed = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print("ok  ", name)
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                print("FAIL", name, "-", exc)
+    sys.exit(1 if failed else 0)

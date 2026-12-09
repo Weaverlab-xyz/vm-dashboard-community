@@ -1,0 +1,124 @@
+# Credential Gateway
+
+> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want pipelines, playbooks or scripts to use a credential held in Workload Credentials or Password Safe without ever holding it.
+
+The Credential Gateway lets automation **use** a credential without possessing it. The
+dashboard deploys it as a managed service on **Azure Container Apps** and keeps its
+configuration. It is the DevOps counterpart to a service-account password in a pipeline
+variable: the pipeline holds a short-lived caller token, and the secret itself never leaves
+the vault except into the outbound request the gateway makes on the pipeline's behalf.
+
+The gateway is its own open-source project (`Weaverlab-xyz/Credential-Gateway`), not a
+supported BeyondTrust product, and almost none of it has been exercised against a live
+tenant. The dashboard deploys a pinned release of it and does not change what it does.
+
+## What gets deployed
+
+Two Container Apps from one image, because an app has one primary ingress and the gateway
+has two front ends:
+
+| App | Port | What it is |
+|---|---|---|
+| `ccgw-ccp` | 8443, HTTP ingress | the CCP-compatible API (`/AIMWebService/api/Accounts`). TLS is terminated by the platform |
+| `ccgw-proxy` | 3128, TCP ingress | the injecting forward proxy: a caller asks for an outbound URL and the gateway adds the credential |
+
+A Log Analytics workspace receives the gateway's audit trail, which is written to standard
+output.
+
+**The dashboard renders the gateway's configuration and never edits it in place.** The
+gateway runs with its management console switched off, so there is no management surface to
+reach. Everything it reads (its config, one file per connector, the token files) is a
+Container Apps secret mounted as a file. A change in the dashboard re-renders the files and
+runs a Terraform apply, and the gateway picks the new files up without a restart.
+
+## Before you deploy
+
+1. Turn on **Credential Gateway** in Settings → integrations (the `credential_gateway_enabled`
+   flag), then open its panel.
+2. Choose where the gateway reads credentials from, and give it an identity **of its own**: a
+   Workload Credentials site and token, or a Password Safe base URL, API key and run-as
+   user. This is deliberately not the dashboard's own identity, so the gateway can be
+   least-privilege.
+3. Pin a release tag. `latest` is refused, and so is a release whose configuration schema
+   this dashboard has not been taught, because the gateway rejects unknown fields and would
+   crash-loop.
+4. While the gateway's repository is private its container package is private too, so enter
+   a registry pull user and token.
+
+Then open **Cloud services → Credential Gateway** (the `/credential-gateway` page) and choose
+**Deploy gateway**. The page
+says exactly why a deploy is blocked when it is.
+
+## Callers
+
+A caller is a pipeline or script allowed to ask the gateway for a credential. Adding one
+mints a token (256 bits) and shows it **once**; afterwards it exists only encrypted in the
+dashboard and as a file in the gateway. Shared-token callers authenticate by token only.
+Behind Container Apps ingress the gateway sees the platform's address rather than the
+client's, so a source CIDR on a CCP caller would never match. The integrations below can
+also add callers that hold no token at all (a verified GitHub or Kubernetes token, or an
+AppID).
+
+## DevOps integrations
+
+The dashboard ships a short, hand-picked list aimed at building and configuring cloud
+infrastructure. It is deliberately not a browser for the gateway's whole integration
+catalog. Each one is a card on the page with a one-click connect and usage text pointed at
+your instance. All five are written from the vendors' public documentation and none has
+been run against a live tenant.
+
+| Integration | Pattern | What it does |
+|---|---|---|
+| Terraform Cloud | proxy | API-token injection for `app.terraform.io` or your own Terraform Enterprise host |
+| GitHub API | proxy | API-token injection for `api.github.com`, for automation that opens PRs on infrastructure repositories |
+| GitHub Actions | CCP, verified token | a workflow job proves who it is with GitHub OIDC and fetches a credential; no stored secret |
+| Kubernetes pod | CCP, verified token | a pod fetches a credential with a projected service-account token; no stored secret |
+| Ansible | CCP, AppID | `cyberark.pas.cyberark_credential` fetches a credential in a playbook |
+
+**Proxy pattern.** The connector adds a caller and a bearer-injecting connector, and a
+script that calls the API through the proxy has the token added on the way out:
+
+```text
+curl -x http://<caller>:<token>@<proxy-host>:3128 http://app.terraform.io/api/v2/account/details
+```
+
+The token lives in Workload Credentials (a secret path) or Password Safe (a system and
+account); the connector only references it. This is token injection. It is not a Terraform
+provider, it does not issue dynamic credentials, and a Terraform run executing on
+HashiCorp's own runners cannot reach a proxy inside your environment.
+
+**CCP pattern.** The connector adds a caller that needs no stored secret, plus a CCP account
+(a Safe and Object) mapped to the credential that caller may fetch.
+
+- **GitHub Actions** pins the caller to one repository and one exact branch. A wildcard or a
+  blank branch is refused, because an issuer with no subject rule would let every GitHub
+  repository fetch the credential. GitHub-hosted runners come from the public internet, so
+  the CCP app needs a public ingress they are allowed through; a private gateway needs a
+  self-hosted runner.
+- **Kubernetes** matches a namespace, or one service account in it. The gateway must be able
+  to reach the cluster's OIDC issuer; a private cluster needs its key set supplied.
+- **Ansible** identifies itself by AppID only, because the module cannot send a token. An
+  AppID is a label, not a secret, and behind Container Apps ingress the gateway never sees
+  the caller's address. The network control is therefore the CCP ingress allow-list, and
+  connecting Ansible is refused until one is set.
+
+## Security notes
+
+- The proxy must never be internet-facing. By default it is reachable only from inside the
+  Container Apps environment; exposing it needs a VNet-integrated environment and a
+  deliberate setting.
+- The gateway is single-tenant: one configuration and one audit chain. The dashboard models
+  one instance and makes no stronger isolation claim.
+- Built-in approvals and role assignments are in-memory in the gateway, so replicas are kept
+  independent and no feature that depends on shared state is enabled.
+- A caller token cannot be recalled once a secret has been handed out; remove the caller to
+  stop further use.
+
+## Troubleshooting
+
+| Symptom | Cause |
+|---|---|
+| Deploy button blocked | the reason is printed on the page; usually a missing Azure setting, provider credential or an unknown image line |
+| Apply fails reading a caller | the caller's stored token is missing or under 20 characters (the gateway ignores shorter tokens): remove the caller and add it again |
+| Revision never becomes ready | check the app's log stream; the gateway names the offending config field and refuses to start |
+| Image pull fails | the package is private: set the registry pull user and token |

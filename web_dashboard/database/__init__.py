@@ -100,7 +100,7 @@ from .models.demo_cell import (  # noqa: E402,F401  (re-exported: callers import
 )
 
 from .models.infrastructure import (  # noqa: E402,F401  (re-exported: callers import these from web_dashboard.database)
-    CloudFunction, K8sCluster, Gateway,
+    CloudFunction, K8sCluster, Gateway, CredentialGateway,
 )
 
 from .models.agent_lifecycle import (  # noqa: E402,F401  (re-exported: callers import these from web_dashboard.database)

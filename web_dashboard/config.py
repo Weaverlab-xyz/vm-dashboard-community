@@ -100,6 +100,7 @@ class Settings(BaseSettings):
     directories_enabled: bool = False     # /directories
     k8s_management_enabled: bool = False  # /api/k8s router — provision/register/manage Kubernetes clusters
     cloud_functions_enabled: bool = False  # /api/functions router — Lambda / Function App / Cloud Run function lifecycle
+    credential_gateway_enabled: bool = False  # /api/credential-gateway router + /credential-gateway page — managed Credential Gateway on Azure Container Apps
     # /api/agent router + /agents page — containerised agents inside private networks
     # that poll OUT to this dashboard for work. Off by default and deliberately so:
     # it is the only router that serves callers outside the dashboard's trust domain,
@@ -847,6 +848,29 @@ class Settings(BaseSettings):
     # PRA Configuration-API OAuth account for the PRA Vault plugin (blank → reuse bt_client_*).
     pra_config_api_client_id: str = ""
     pra_config_api_client_secret: str = ""          # encrypted at rest
+
+    # ── Credential Gateway ────────────────────────────────────────────────────
+    # The managed Credential Gateway (ghcr.io/weaverlab-xyz/credential-gateway): two Azure
+    # Container Apps from one image, config rendered by the dashboard and mounted read-only.
+    # The on/off is the `credential_gateway_enabled` flag. The gateway gets its OWN
+    # Password Safe / Workload Credentials identity below -- deliberately not the
+    # dashboard's global bt_* / pscli_* singletons, so it runs least-privilege and a
+    # compromised gateway cannot reach what the dashboard itself can.
+    credential_gateway_image_version: str = "26.1.0"   # pinned tag; never :latest
+    credential_gateway_image_repo: str = "ghcr.io/weaverlab-xyz/credential-gateway"
+    credential_gateway_registry_user: str = ""         # blank = the image is public
+    credential_gateway_registry_token: str = ""        # ghcr pull token (secret)
+    credential_gateway_resource_group: str = ""        # blank -> azure_resource_group
+    credential_gateway_location: str = ""              # blank -> azure_location
+    credential_gateway_max_replicas: int = 2           # also written to fleet_size
+    credential_gateway_allowed_cidrs: str = ""         # CSV ingress allow-list for the CCP app
+    credential_gateway_proxy_external: bool = False    # expose the TCP proxy outside the environment
+    credential_gateway_provider_type: str = "workloadcreds"  # workloadcreds | passwordsafe
+    credential_gateway_wlc_site_id: str = ""
+    credential_gateway_wlc_token: str = ""             # Pathfinder PAT / JWT (secret)
+    credential_gateway_ps_base_url: str = ""
+    credential_gateway_ps_api_key: str = ""            # (secret)
+    credential_gateway_ps_runas: str = ""
 
     # ── Cloud Functions ───────────────────────────────────────────────────────
     # Lambda / Function App / Cloud Run function lifecycle. The deployable handler

@@ -129,7 +129,7 @@
 </details>
 {% endif %}
 
-{% if portainer_enabled or cloud_database_enabled or k8s_management_enabled or cloud_functions_enabled %}
+{% if portainer_enabled or cloud_database_enabled or k8s_management_enabled or cloud_functions_enabled or credential_gateway_enabled %}
 <details class="nav-group" data-nav-group="cloud_services">
 <summary class="nav-group-label flex items-center justify-between px-2 py-2 rounded-md text-xs font-semibold uppercase tracking-wider cursor-pointer select-none {{ nav_hover }}">Cloud services<svg class="nav-group-chevron h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg></summary>
 {% if portainer_enabled %}
@@ -150,6 +150,11 @@
 <a data-nav="functions" href="/functions"
    class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
    {% if request.url.path.startswith('/functions') %}{{ nav_active }}{% endif %}">Functions</a>
+{% endif %}
+{% if credential_gateway_enabled %}
+<a data-nav="credential_gateway" href="/credential-gateway"
+   class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
+   {% if request.url.path.startswith('/credential-gateway') %}{{ nav_active }}{% endif %}">Credential Gateway</a>
 {% endif %}
 </details>
 {% endif %}

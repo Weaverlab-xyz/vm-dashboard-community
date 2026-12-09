@@ -13,6 +13,7 @@ services** menu. Kubernetes, Portainer and Rancher each have a section of their 
 | [Kubernetes](cloud-services/kubernetes.md) | you are managing Kubernetes clusters and the privileged access into them |
 | [Rancher](cloud-services/rancher.md) | you have more than a couple of clusters and want one place to see them |
 | [Cloud Functions](cloud-services/functions.md) | you need a stable HTTPS endpoint external systems can call to act inside your network |
+| [Credential Gateway](cloud-services/credential-gateway.md) | you want pipelines and automation to use a vaulted credential without holding it |
 
 Related:
 - [Clouds](clouds.md): the VMs and accounts these run beside;

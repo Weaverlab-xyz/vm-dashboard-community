@@ -86,6 +86,8 @@ SECRET_KEYS: frozenset = frozenset(k for k, _ in SECRET_REGISTRY) | frozenset({
     "entitle_rest_secret", "entitle_atlas_private_key", "atlas_client_secret",
     # managed services the dashboard deploys
     "portainer_pat", "portainer_admin_password",
+    "credential_gateway_registry_token", "credential_gateway_wlc_token",
+    "credential_gateway_ps_api_key",
     "rancher_bootstrap_password", "rancher_admin_password", "rancher_api_token",
     # sign-in, POV and lab platforms
     "oidc_client_secret", "pov_accessor_rest_secret", "skytap_api_token",

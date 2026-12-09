@@ -69,6 +69,7 @@ HANDLED_TYPES = (
     "clouddb_ps_register",
     "cloudfn_deploy", "cloudfn_update", "cloudfn_decommission",
     "cloudfn_entitle_register",
+    "credential_gateway_deploy", "credential_gateway_teardown",
     "entitle_virtual_app", "entitle_persona_bundles",
     "clouddb_adapter_pair", "clouddb_dbops_deploy",
     "certca_provision", "certca_decommission", "cert_ps_register",
@@ -133,6 +134,7 @@ HEAVY_TYPES = (
     "clouddb_adapter_pair",                           # drives cloudfn_deploy's apply inline
     "portainer_adapter_pair",                         # same, for the portainer_access adapter
     "clouddb_dbops_deploy",                           # same, twice (deploy then audience)
+    "credential_gateway_deploy", "credential_gateway_teardown",  # terraform apply/destroy
     "packer_aws_build", "packer_azure_build",         # packer_service._stream_command
     "packer_gcp_build", "packer_oci_build",
     "ansible_local",                                  # ansible_local_service, `docker run`
@@ -751,6 +753,16 @@ async def _dispatch(job_id: str, job_type: str, meta: dict) -> None:
             from .services import clouddb_dbops_service
             await clouddb_dbops_service.run_deploy(
                 db, region=meta["region"], job_id=job_id)
+        elif job_type == "credential_gateway_deploy":
+            # Deploy OR re-apply the managed Credential Gateway. A caller or connector
+            # change is a re-apply of freshly rendered config, never an in-place edit.
+            from .services import credential_gateway_service
+            await credential_gateway_service.run_deploy(
+                db, gw_id=meta["gw_id"], job_id=job_id, mode=meta.get("mode", "deploy"))
+        elif job_type == "credential_gateway_teardown":
+            from .services import credential_gateway_service
+            await credential_gateway_service.run_teardown(
+                db, gw_id=meta["gw_id"], job_id=job_id)
         elif job_type == "windows_hybrid_check":
             from .services import hybrid_join_service
             await hybrid_join_service.run(db, job_id=job_id, meta=meta)
