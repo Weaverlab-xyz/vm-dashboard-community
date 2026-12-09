@@ -163,12 +163,26 @@ names both a PRA and a Password Safe tenant:
 
 1. **Check** asks PRA which Password Safe accounts it can see, and matches them to this
    POV's managed systems by name (`<pov name>-<vm name>`, the name the wire-up gives each
-   one). If PRA sees none, the panel shows the checklist for the PRA admin:
-   - configure the Password Safe integration in PRA `/login`;
-   - point it at the same Password Safe tenant this POV onboards into;
-   - make sure the POV's managed accounts are visible to the integration's API user, and
-     wait for PRA to sync them;
-   - press **Check** again.
+   one). If PRA sees none, press **Create integration**: the UI robot signs in as the shared
+   robot account and makes, in this POV's Password Safe tenant, an API Access Policy
+   registration `playwright-app` with an Application User of the same name (added to the
+   group named after the tenant, which is what authorizes it) and an API Key Policy
+   registration `playwright-key`. It then creates two PRA connections: **Password Safe**
+   (Shadow Access, for vendors using Password Safe-managed credentials) and **Password Safe
+   (Direct)** (Direct User Access, for internal users with credentials stored in Password
+   Safe). PRA calls Password Safe from more than one address, so the robot learns them from
+   Password Safe's User Audits after PRA's first attempt is refused, admits them on both
+   registrations and retries; this can take a few minutes because a rule edit is slow to take
+   effect. A connection PRA already lists enabled is left alone. If you would rather not use
+   the robot, the panel shows the checklist for the PRA admin:
+   - a PRA admin opens `/login` > **Vault** > **Connections** > **Add**. This is a one-time
+     step per PRA site. It cannot be automated: the API has no endpoint for it, and a
+     vendor account cannot open `/login`;
+   - set **Name** and **Password Safe Host** (this POV's Password Safe tenant), choose
+     **Enable Shadow Access** and **Authentication mode: Application User**;
+   - enter the **Client ID** and **Client Secret** of a Password Safe API registration that
+     can see this POV's managed accounts, leave **Disabled** unticked, and **Save**;
+   - wait for PRA to sync the accounts, then press **Check** again.
 2. **Link** does two things for each account PRA sees:
    - grants it to the POV's vendor Group Policy with the **inject** role. It never grants
      check-out, because a vendor who can check a credential out can take it away from the

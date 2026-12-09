@@ -296,7 +296,7 @@ def test_pra_ps_blocks_on_the_integration_when_pra_sees_nothing():
     by_key = _by_key(steps.describe(_row(pra_ps_matched_count=0, pra_ps_linked_count=0,
                                          pra_ps_checked=True)))
     assert by_key["pra_ps"]["state"] == steps.BLOCKED
-    assert "Password Safe integration" in by_key["pra_ps"]["detail"]
+    assert "Vault > Connections" in by_key["pra_ps"]["detail"]
 
 
 def test_pra_ps_is_done_only_on_a_linked_count():

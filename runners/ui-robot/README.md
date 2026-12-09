@@ -8,7 +8,11 @@ users, vault) stays on the APIs.
 | `installer` | Logs into Password Safe, downloads the Resource Broker installer, captures the installer key, uploads the installer through the dashboard's **active storage backend** |
 | `integration` | Logs into PRA and creates the Password Safe integration |
 
-Run `installer` first, API setup in between, `integration` last (it needs the PS API key).
+`integration` needs an account that can open PRA `/login` as an administrator, signing in as a
+local account (not SAML). With `PS_GROUP` set it makes the Password Safe credentials itself
+(API registrations `playwright-app` and `playwright-key`, and an Application User) and creates
+two PRA connections, Shadow Access and Direct User Access. Run `installer` first, API setup in
+between, `integration` last.
 
 ## Storage
 
@@ -32,7 +36,13 @@ docker run --rm -v "$PWD/work:/work" \
 ```
 
 `integration` additionally needs `PRA_URL`, `PRA_USER`, `PRA_PASSWORD`,
-`PRA_TOTP_SECRET` (optional), `PS_API_KEY`, `PS_RUNAS_USER`.
+`PRA_TOTP_SECRET` (optional) and `PS_GROUP` (the Password Safe group named after the tenant,
+which authorizes the Application User). `PRA_EGRESS_IPS` (comma list, optional) names PRA's
+addresses up front; otherwise the robot learns them from Password Safe's User Audits.
+`PRA_PS_CONNECTION_NAME` and `PRA_PS_DIRECT_CONNECTION_NAME` rename the connections.
+Without `PS_GROUP` it falls back to credentials you hold: `PS_CLIENT_ID` + `PS_CLIENT_SECRET`
+(Shadow Access, Application User) and/or `PS_DIRECT_API_KEY` (Direct User Access);
+`PS_API_KEY` + `PS_RUNAS_USER` + `PS_RUNAS_PASSWORD` select PRA's API Key mode instead.
 Dashboard auth is a **service account**, never a PAT (the dashboard refuses one at use).
 Preferred: set `DASHBOARD_SPIFFE_JWT_FILE` to a JWT-SVID file whose audience is
 `<dashboard>/api/oauth/token`, and the robot stores no secret (see
