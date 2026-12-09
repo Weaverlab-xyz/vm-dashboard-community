@@ -31,6 +31,7 @@ import ast
 import os
 import re
 import sys
+from _agent_src import agent_source  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _WEB = os.path.join(_ROOT, "web_dashboard")
@@ -497,7 +498,7 @@ def test_the_gateway_envelope_carries_the_action_the_agent_reads():
                            "GATEWAY_META_KEYS")
     assert "gateway_action" in keys, "the envelope must carry the action"
 
-    agent_src = _read(os.path.join(_ROOT, "runners", "agent", "agent.py"))
+    agent_src = agent_source()
     handler = agent_src[agent_src.index("def run_gateway("):]
     handler = handler[:handler.index("\nHANDLERS")]
     for key in keys:

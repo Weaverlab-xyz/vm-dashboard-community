@@ -16,7 +16,6 @@ stubs the Docker Engine. No network, no FastAPI.
 Runs under pytest, or standalone:
     python tests/test_pov_ui_robot.py
 """
-import importlib.util
 import json
 import os
 import pathlib
@@ -34,11 +33,9 @@ d.Base.metadata.create_all(bind=d.engine)
 from web_dashboard.services import (agent_service, agent_ui_robot_meta,  # noqa: E402
                                     bt_tenant_service, pov_broker, pov_env_service,
                                     pov_ui_robot)
+from _agent_src import load_agent, agent_source  # noqa: E402
 
-_AGENT_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
-_spec = importlib.util.spec_from_file_location("agent_ui_robot_t", _AGENT_PATH)
-agent = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(agent)
+agent = load_agent("agent_ui_robot_t")
 
 
 def _name(prefix):
@@ -259,7 +256,7 @@ def test_the_bundle_is_derived_from_the_job_row_alone():
 
 
 def test_the_seal_ref_matches_the_agent_build():
-    src = pathlib.Path(_AGENT_PATH).read_text(encoding="utf-8")
+    src = agent_source()
     assert f'UI_ROBOT_SEAL_REF = "{pov_ui_robot.SEAL_REF}"' in src
 
 

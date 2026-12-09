@@ -19,19 +19,16 @@ what stops the agent probing its own container or a cloud metadata service.
 
 Runs under pytest, or standalone:  python tests/test_agent_workstation.py
 """
-import importlib.util
 import json
 import os
 import sys
 import tempfile
+from _agent_src import load_agent, agent_source  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
 
 try:
-    _spec = importlib.util.spec_from_file_location("agent_runner_ws", _PATH)
-    agent = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(agent)
+    agent = load_agent("agent_runner_ws")
 except Exception as exc:  # noqa: BLE001
     print(f"SKIP: {exc}")
     sys.exit(0)
@@ -179,7 +176,7 @@ def test_the_guest_os_is_reported_as_the_raw_vmx_code():
 def test_the_agent_ships_no_guest_os_label_table():
     """Stated where someone would break it. Adding the mapping here would look like a
     tidy-up and would quietly move a display concern behind a release boundary."""
-    src = open(_PATH, encoding="utf-8").read()
+    src = agent_source()
     for label in ("Windows 10", "Red Hat Enterprise Linux", "SUSE Linux Enterprise"):
         assert label not in src, (
             f"the agent names the display label {label!r}: the label table belongs in "

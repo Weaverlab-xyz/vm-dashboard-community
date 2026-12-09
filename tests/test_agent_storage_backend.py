@@ -21,6 +21,7 @@ import sys
 import tempfile
 import textwrap
 import types
+from _agent_src import load_agent  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -40,7 +41,7 @@ def _load(path, name):
 
 META = _load(os.path.join(_ROOT, "web_dashboard", "services", "agent_storage_meta.py"),
              "agent_storage_meta")
-AGENT = _load(os.path.join(_ROOT, "runners", "agent", "agent.py"), "agent_under_test")
+AGENT = load_agent("agent_under_test")
 
 
 # ── agent_storage_meta: what may cross the wire ──────────────────────────────

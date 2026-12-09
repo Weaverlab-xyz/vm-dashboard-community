@@ -20,19 +20,16 @@ replaced. Needs requests/PyYAML/cryptography (the agent's own dependencies). Run
 pytest, or standalone:
     python tests/test_agent_probes.py
 """
-import importlib.util
 import os
 import re
 import sys
 import tempfile
+from _agent_src import load_agent, agent_source, agent_tree  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
 
 try:
-    _spec = importlib.util.spec_from_file_location("agent_runner", _PATH)
-    agent = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(agent)
+    agent = load_agent("agent_runner")
 except Exception as exc:  # pragma: no cover — agent deps missing
     try:
         import pytest
@@ -153,8 +150,7 @@ def test_headers_are_matched_case_insensitively():
 
 def _code_of(name: str) -> str:
     import ast
-    with open(_PATH, encoding="utf-8") as fh:
-        tree = ast.parse(fh.read())
+    tree = agent_tree()
     node = next(n for n in ast.walk(tree)
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name)
     body = node.body
@@ -353,7 +349,7 @@ def test_handlers_are_a_closed_dict_not_a_dynamic_dispatch():
     assert set(agent.HANDLERS) == {"agent_discover", "agent_hypervisor", "agent_ansible",
                                    "agent_gateway", "agent_storage", "agent_k8s",
                                    "agent_ui_robot"}
-    src = open(_PATH, encoding="utf-8").read()
+    src = agent_source()
     assert "getattr(sys.modules" not in src and "eval(" not in src and "exec(" not in src
 
 
@@ -405,7 +401,7 @@ def test_preflight_checks_the_state_dir_before_any_network_call():
     code = _code_of("_preflight")
     assert "_check_state_dir_writable" in code, \
         "_preflight must check the state directory"
-    src = open(_PATH, encoding="utf-8").read()
+    src = agent_source()
     assert src.index("def _preflight(") < src.index("def main("), \
         "preflight must be defined before main"
     main_code = _code_of("main")
@@ -416,7 +412,7 @@ def test_preflight_checks_the_state_dir_before_any_network_call():
 def test_the_agent_imports_no_execution_machinery():
     """Structurally incapable of running a playbook or shelling out. If one of these
     ever appears, the security argument in the module docstring stops being true."""
-    src = open(_PATH, encoding="utf-8").read()
+    src = agent_source()
     for banned in ("import subprocess", "import docker", "from subprocess",
                    "os.system", "os.popen", "shutil.which"):
         assert banned not in src, f"agent.py must not use {banned}"

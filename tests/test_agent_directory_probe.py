@@ -15,17 +15,14 @@ What these pin:
 
 Run: python tests/test_agent_directory_probe.py   (or under pytest)
 """
-import importlib.util
 import os
 import socket
 import sys
 import threading
+from _agent_src import load_agent  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
-_spec = importlib.util.spec_from_file_location("agent_runner_dir", _PATH)
-agent = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(agent)
+agent = load_agent("agent_runner_dir")
 
 # SearchResultEntry + SearchResultDone, encoded by ldap3's rfc4511 model.
 AD_REPLY = bytes.fromhex(

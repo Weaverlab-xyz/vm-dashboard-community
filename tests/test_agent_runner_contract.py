@@ -34,10 +34,10 @@ import stat
 import sys
 
 import yaml
+from _agent_src import load_agent, agent_source, agent_tree  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _EXAMPLES = os.path.join(_ROOT, "examples", "remote-agent")
-_AGENT = os.path.join(_ROOT, "runners", "agent", "agent.py")
 _SIGNING = os.path.join(_ROOT, "web_dashboard", "services", "agent_signing.py")
 _SEALING = os.path.join(_ROOT, "web_dashboard", "services", "agent_sealing.py")
 _SERVICE = os.path.join(_ROOT, "web_dashboard", "services", "agent_service.py")
@@ -58,7 +58,7 @@ def _load(name, path):
 
 
 try:
-    agent = _load("agent_runner", _AGENT)
+    agent = load_agent("agent_runner")
     signing = _load("agent_signing", _SIGNING)
     sealing = _load("agent_sealing", _SEALING)
 except Exception as exc:  # pragma: no cover — deps missing
@@ -141,18 +141,19 @@ def test_the_dashboard_can_seal_what_the_agent_opens():
 def test_the_agent_never_writes_a_reply_key_to_disk():
     """The whole reason the recipient key is ephemeral: a stolen identity.json must not
     yield a decryption key usable against traffic captured earlier."""
-    src = _read(_AGENT)
-    fn = _function_source_or_empty(src, "job_secret")
+    fn = _function_source_or_empty("job_secret")
     assert fn, "Dashboard.job_secret not found"
     for forbidden in ("open(", "STATE_DIR", "_IDENTITY_FILE", ".save("):
         assert forbidden not in fn, f"job_secret touches {forbidden!r}"
 
 
-def _function_source_or_empty(src, name):
-    tree = ast.parse(src)
-    for node in ast.walk(tree):
+def _function_source_or_empty(name):
+    # Unparsed from the tree of every agent file, not cut out of one file's text: a
+    # function that moved to a sibling module must still be found, or this gate
+    # passes on nothing.
+    for node in ast.walk(agent_tree()):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-            return ast.get_source_segment(src, node) or ""
+            return ast.unparse(node)
     return ""
 
 
@@ -200,7 +201,7 @@ def _declared_routes() -> set:
 
 def _agent_called_paths() -> set:
     """Every literal and f-string path the agent passes to _request()."""
-    tree = ast.parse(_read(_AGENT))
+    tree = agent_tree()
     paths = set()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call)
@@ -250,7 +251,7 @@ def test_the_handler_table_matches_the_servers_allowed_types():
 
 def test_the_agent_reports_its_policy_hash_at_enrolment():
     """The operator's only signal that the file changed under them."""
-    src = _read(_AGENT)
+    src = agent_source()
     assert '"policy_hash"' in src and "POLICY.digest" in src
 
 
@@ -591,7 +592,7 @@ _ALLOWED_THIRD_PARTY = {"requests", "yaml", "cryptography", "smbclient"}
 def test_the_agent_depends_on_almost_nothing():
     """A small dependency set is what keeps this image auditable, and it is also the
     proof that the agent cannot run a playbook: no ansible, no kubectl, no docker."""
-    tree = ast.parse(_read(_AGENT))
+    tree = agent_tree()
     imported = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
