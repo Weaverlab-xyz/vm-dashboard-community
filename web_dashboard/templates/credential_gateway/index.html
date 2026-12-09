@@ -135,10 +135,10 @@
         run against a live tenant yet.
       </p>
       <div class="flex flex-wrap gap-2 mb-3">
-        <template x-for="it in integrations" :key="it.id">
+        <template x-for="it in integrations.filter(i => available(i))" :key="it.id">
           <button @click="pick(it.id)" type="button"
                   class="text-xs px-3 py-1 rounded-full border"
-                  :class="integration === it.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'"
+                  :class="current().id === it.id ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'"
                   x-text="it.title"></button>
         </template>
       </div>
@@ -247,7 +247,10 @@ function credentialGatewayPage() {
       finally { this.loading = false; }
     },
 
-    current() { return this.integrations.find(i => i.id === this.integration); },
+    // Cloud Run has no injecting proxy and no source-IP allow-list, so those three are
+    // Azure-only (the server refuses them there too; this only avoids offering them).
+    available(i) { return !(this.gw && this.gw.cloud === 'gcp') || !['terraform-cloud', 'github', 'ansible'].includes(i.id); },
+    current() { return this.integrations.find(i => i.id === this.integration && this.available(i)) || this.integrations.find(i => this.available(i)); },
 
     pick(id) {
       this.integration = id;
@@ -301,9 +304,9 @@ function credentialGatewayPage() {
     },
 
     async connect() {
-      const path = this.integration === 'terraform-cloud'
+      const path = this.current().id === 'terraform-cloud'
         ? '/api/credential-gateway/connectors/terraform-cloud'
-        : '/api/credential-gateway/integrations/' + this.integration;
+        : '/api/credential-gateway/integrations/' + this.current().id;
       const r = await this.run(() => API.post(path, this.form), this.current().title + ' connected; applying.');
       if (r) {
         this.usage = r.usage;

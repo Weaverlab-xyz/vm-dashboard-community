@@ -32,6 +32,7 @@ from web_dashboard.services import config_service  # noqa: E402
 from web_dashboard.services import credential_gateway_service as svc  # noqa: E402
 
 _TF = os.path.join(_ROOT, "terraform", "credential_gateway", "azure_container_app", "main.tf")
+_TF_GCP = os.path.join(_ROOT, "terraform", "credential_gateway", "gcp_cloud_run", "main.tf")
 
 _WLC_TOKEN = "wlc-pat-0123456789abcdef0123456789"
 
@@ -47,6 +48,7 @@ class _Row:
         self.name = kw.get("name", svc.DEFAULT_NAME)
         self.region = kw.get("region", "centralus")
         self.status = kw.get("status", "available")
+        self.cloud = kw.get("cloud", "azure")
         self.spec = kw.get("spec", None)
         self.updated_at = None
         self.proxy_host = kw.get("proxy_host", "ccgw-proxy.internal.example")
@@ -455,6 +457,54 @@ def test_integration_usage_never_carries_a_token_and_is_labelled_from_docs():
         text = str(svc.integration_usage(row, key))
         assert "status" in text and "from-docs" in text
     _refused(svc.integration_usage, row=row, integration="nope")
+
+
+def test_cloud_run_variables_are_declared_and_carry_no_proxy():
+    with open(_TF_GCP, encoding="utf-8") as fh:
+        tf = fh.read()
+    declared = set(re.findall(r'^variable\s+"([^"]+)"', tf, re.M))
+    with _Config(credential_gateway_registry_user="octocat",
+                 credential_gateway_registry_token="ghp_" + "x" * 30,
+                 gcp_project_id="proj", gcp_region="us-central1"):
+        sent = svc.tf_variables(_Row(cloud="gcp", region="us-central1"))
+    assert set(sent) <= declared, f"module does not declare: {sorted(set(sent) - declared)}"
+    assert "proxy_config" not in sent and sent["project"] == "proj"
+    assert 'endswith(var.image, ":latest")' in tf
+
+
+def test_cloud_run_refuses_what_needs_a_proxy_or_an_ip_allow_list():
+    row = _Row(cloud="gcp")
+    with _Config(credential_gateway_allowed_cidrs="203.0.113.0/24"):
+        _refused(svc.connect_terraform_cloud, db=_Db(), row=row, secret_path="a/b")
+        _refused(svc.connect_github, db=_Db(), row=row, secret_path="a/b")
+        _refused(svc.connect_ansible, db=_Db(), row=row, app_id="ansible", safe="P",
+                 obj="o", secret_path="a/b")
+        # A secretless JWT integration is exactly what Cloud Run CAN serve.
+        svc.connect_github_actions(_Db(), row, repo="acme/infra", safe="Prod", obj="k",
+                                   secret_path="a/b")
+    assert not svc.has_proxy(row) and svc.has_proxy(_Row())
+
+
+def test_a_cloud_run_deploy_needs_a_project_and_cannot_honour_a_cidr_allow_list():
+    saved = svc.terraform_available
+    svc.terraform_available = lambda: True
+    try:
+        with _Config(credential_gateway_cloud="gcp"):
+            assert "GCP project" in svc.deploy_ineligible_reason(_Db())
+        with _Config(credential_gateway_cloud="gcp", gcp_project_id="p", gcp_region="r",
+                     credential_gateway_allowed_cidrs="203.0.113.0/24"):
+            assert "allow-list" in svc.deploy_ineligible_reason(_Db())
+    finally:
+        svc.terraform_available = saved
+
+
+def test_the_cloud_run_module_has_a_template_dir_and_unknown_clouds_fall_back_to_azure():
+    assert os.path.isfile(os.path.join(svc.template_dir("gcp"), "main.tf"))
+    assert svc.template_dir("nonsense") == svc.template_dir("azure")
+    with _Config(credential_gateway_cloud="oci"):
+        assert svc.deploy_cloud() == "azure"
+    with _Config(credential_gateway_cloud="gcp"):
+        assert svc.deploy_cloud() == "gcp"
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 > **Audience:** operator · **Profile:** `demo` · **Read this when:** you want pipelines, playbooks or scripts to use a credential held in Workload Credentials or Password Safe without ever holding it.
 
 The Credential Gateway lets automation **use** a credential without possessing it. The
-dashboard deploys it as a managed service on **Azure Container Apps** and keeps its
+dashboard deploys it as a managed service on **Azure Container Apps** (or, for the CCP API only, **Cloud Run**) and keeps its
 configuration. It is the DevOps counterpart to a service-account password in a pipeline
 variable: the pipeline holds a short-lived caller token, and the secret itself never leaves
 the vault except into the outbound request the gateway makes on the pipeline's behalf.
@@ -48,6 +48,34 @@ runs a Terraform apply, and the gateway picks the new files up without a restart
 Then open **Cloud services → Credential Gateway** (the `/credential-gateway` page) and choose
 **Deploy gateway**. The page
 says exactly why a deploy is blocked when it is.
+
+## Cloud Run
+
+Set **Deploy to** on the panel to **Google Cloud Run** to deploy there instead. It is chosen
+when a gateway is first created and a deployed gateway stays where it is.
+
+Cloud Run serves HTTP only, so only the **CCP API** is deployed: there is no injecting
+proxy and no `ccgw-proxy`. That has three consequences, and the dashboard enforces each one
+rather than configure something that cannot work:
+
+- **Terraform Cloud and GitHub API** are Azure-only, because both are proxy integrations.
+- **Ansible** is Azure-only, because it identifies itself by AppID, which is a label, and
+  its only network control is a source-IP allow-list on the CCP ingress. Cloud Run has no
+  such allow-list, so a deploy is also refused while `credential_gateway_allowed_cidrs` is set.
+- **GitHub Actions** and **Kubernetes** work, because they prove identity with a JWT and need
+  no stored secret.
+
+The service is public (`allUsers` invoker) by design: the gateway authenticates every caller
+itself, and requiring a Google identity as well would fight for the `Authorization` header.
+Remove that binding only if every caller can present a Google ID token some other way.
+
+Cloud Run cannot mount two secrets into one directory, so the config, connectors and token
+files are versions of one Secret Manager secret, each mapped to its own file. Cloud Run pulls
+only from Artifact Registry, so the module creates a remote repository that proxies
+`ghcr.io`, using the registry pull user and token when the package is private. The deploying
+identity needs permission to create those, to enable the Cloud Run, Secret Manager and
+Artifact Registry APIs, and to set an IAM binding on the service. Like the rest of this
+gateway it has not been deployed live.
 
 ## Callers
 

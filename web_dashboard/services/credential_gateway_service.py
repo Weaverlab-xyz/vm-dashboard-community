@@ -1,4 +1,4 @@
-"""Deploy and run the managed Credential Gateway on Azure Container Apps.
+"""Deploy and run the managed Credential Gateway on Azure Container Apps or Cloud Run.
 
 The Credential Gateway (github.com/Weaverlab-xyz/Credential-Gateway) is a CCP-compatible
 API plus an injecting forward proxy that lets pipelines and automation USE a credential
@@ -58,9 +58,22 @@ _HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:\d{1,5})?$")
 
 TERRAFORM_CLOUD_HOST = "app.terraform.io"
 
-_TEMPLATE_DIR = os.path.join(
+_TF_ROOT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "terraform", "credential_gateway", "azure_container_app")
+    "terraform", "credential_gateway")
+_TEMPLATE_DIRS = {
+    "azure": os.path.join(_TF_ROOT, "azure_container_app"),
+    "gcp": os.path.join(_TF_ROOT, "gcp_cloud_run"),
+}
+_TEMPLATE_DIR = _TEMPLATE_DIRS["azure"]            # the default; see template_dir()
+
+# Clouds that can only serve HTTP. Cloud Run has no raw-TCP ingress, so the gateway's
+# injecting proxy (3128) cannot be exposed there: only the CCP API is deployed, and the
+# integrations that need the proxy are refused rather than configured into nothing.
+# Cloud Run also has no per-service source-IP allow-list, so an AppID caller (whose only
+# network control IS that allow-list) is refused too.
+CCP_ONLY_CLOUDS = frozenset({"gcp"})
+CLOUDS = ("azure", "gcp")
 _DEPLOYMENTS_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "terraform", "deployments")
@@ -82,6 +95,37 @@ def _int_cfg(key: str, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return value if value >= 1 else default
+
+
+def deploy_cloud() -> str:
+    """The cloud a NEW gateway deploys to (``credential_gateway_cloud``)."""
+    value = (_cfg("credential_gateway_cloud") or "azure").lower()
+    return value if value in CLOUDS else "azure"
+
+
+def template_dir(cloud: str) -> str:
+    return _TEMPLATE_DIRS.get(cloud, _TEMPLATE_DIRS["azure"])
+
+
+def has_proxy(row: CredentialGateway) -> bool:
+    return (row.cloud or "azure") not in CCP_ONLY_CLOUDS
+
+
+def _require_proxy(row: CredentialGateway, what: str) -> None:
+    if not has_proxy(row):
+        raise CredentialGatewayError(
+            f"{what} goes through the gateway's injecting proxy, and Cloud Run cannot expose "
+            "the proxy (it serves HTTP only). Use a secretless CCP integration instead, or "
+            "deploy the gateway on Azure Container Apps")
+
+
+def _gcp_project() -> str:
+    return (_cfg("credential_gateway_gcp_project") or _cfg("gcp_project_id")
+            or _cfg("gcp_project"))
+
+
+def _gcp_region() -> str:
+    return _cfg("credential_gateway_gcp_region") or _cfg("gcp_region")
 
 
 def _deploy_dir(job_id: str) -> str:
@@ -353,6 +397,8 @@ def _csv(raw: str) -> list:
 def tf_variables(row: CredentialGateway) -> dict:
     """The FULL terraform variable set, secrets included, rebuilt from current state."""
     rendered = render_files(row)
+    if (row.cloud or "azure") == "gcp":
+        return _gcp_variables(row, rendered)
     resource_group = (_cfg("credential_gateway_resource_group")
                       or _cfg("azure_resource_group"))
     location = _cfg("credential_gateway_location") or _cfg("azure_location")
@@ -378,6 +424,26 @@ def tf_variables(row: CredentialGateway) -> dict:
     return variables
 
 
+def _gcp_variables(row: CredentialGateway, rendered: dict) -> dict:
+    """Cloud Run's variable set: the CCP app only, no proxy config."""
+    variables = {
+        "project": _gcp_project(),
+        "region": row.region or _gcp_region(),
+        "name": row.name,
+        "image": image_ref(),
+        "ccp_config": rendered["ccp_config"],
+        "common_files": rendered["common_files"],
+        "secret_env": rendered["secret_env"],
+        "max_instances": _int_cfg("credential_gateway_max_replicas", 2),
+    }
+    user = _cfg("credential_gateway_registry_user")
+    if user:
+        variables["registry_username"] = user
+        variables["registry_password"] = (
+            config_service.get_fresh("credential_gateway_registry_token") or "")
+    return variables
+
+
 # ── Eligibility + lifecycle ──────────────────────────────────────────────────
 
 def deploy_ineligible_reason(db: Session) -> Optional[str]:
@@ -386,12 +452,22 @@ def deploy_ineligible_reason(db: Session) -> Optional[str]:
     refuses."""
     if not terraform_available():
         return "terraform is not available in this image, so nothing can be deployed"
-    if not _cfg("azure_subscription_id"):
-        return "no Azure subscription configured — set it in Settings → Azure"
-    if not (_cfg("credential_gateway_resource_group") or _cfg("azure_resource_group")):
-        return "no resource group configured for the Credential Gateway"
-    if not (_cfg("credential_gateway_location") or _cfg("azure_location")):
-        return "no Azure region configured for the Credential Gateway"
+    if deploy_cloud() == "gcp":
+        if not _gcp_project():
+            return "no GCP project configured — set it in Settings → GCP or on the Credential Gateway panel"
+        if not _gcp_region():
+            return "no GCP region configured for the Credential Gateway"
+        if _csv(_cfg("credential_gateway_allowed_cidrs")):
+            return ("Cloud Run has no per-service source-IP allow-list, so "
+                    "credential_gateway_allowed_cidrs cannot be honoured there — clear it, or "
+                    "deploy on Azure Container Apps")
+    else:
+        if not _cfg("azure_subscription_id"):
+            return "no Azure subscription configured — set it in Settings → Azure"
+        if not (_cfg("credential_gateway_resource_group") or _cfg("azure_resource_group")):
+            return "no resource group configured for the Credential Gateway"
+        if not (_cfg("credential_gateway_location") or _cfg("azure_location")):
+            return "no Azure region configured for the Credential Gateway"
     existing = current(db)
     if existing is not None and existing.status != "failed":
         return (f"a Credential Gateway already exists ({existing.name}, "
@@ -407,9 +483,11 @@ def start_deploy(db: Session, *, created_by: str = "") -> dict:
         raise CredentialGatewayError(reason)
     row = current(db)            # a failed one is retried in place, state and all
     if row is None:
+        cloud = deploy_cloud()
         row = CredentialGateway(
-            name=DEFAULT_NAME, cloud="azure",
-            region=_cfg("credential_gateway_location") or _cfg("azure_location"),
+            name=DEFAULT_NAME, cloud=cloud,
+            region=(_gcp_region() if cloud == "gcp"
+                    else _cfg("credential_gateway_location") or _cfg("azure_location")),
             status="deploying", spec=json.dumps({"callers": [], "connectors": []}),
             created_by=created_by)
         db.add(row)
@@ -462,13 +540,13 @@ async def run_deploy(db: Session, *, gw_id: str, job_id: str, mode: str = "deplo
         variables = tf_variables(row)
         outputs = await terraform.apply(
             _deploy_dir(row.deploy_job_id or job_id), variables,
-            template_dir=_TEMPLATE_DIR,
-            env=terraform_provider_env.provider_env("azure"),
+            template_dir=template_dir(row.cloud),
+            env=terraform_provider_env.provider_env(row.cloud or "azure"),
             on_line=_job_stream(job_id, "Deploying the Credential Gateway…"))
         row.resource_id = str(outputs.get("resource_id") or "")
         row.ccp_url = str(outputs.get("ccp_url") or "")
         row.proxy_host = str(outputs.get("proxy_host") or "")
-        row.proxy_port = str(outputs.get("proxy_port") or "3128")
+        row.proxy_port = str(outputs.get("proxy_port") or ("3128" if has_proxy(row) else ""))
         row.image_version = _cfg("credential_gateway_image_version").lstrip("v")
         row.schema_version = schema_for_version(row.image_version)
         row.status = "available"
@@ -511,8 +589,8 @@ async def run_teardown(db: Session, *, gw_id: str, job_id: str) -> None:
             variables = tf_variables(row)
             await terraform.destroy(
                 _deploy_dir(row.deploy_job_id), variables=variables,
-                template_dir=_TEMPLATE_DIR,
-                env=terraform_provider_env.provider_env("azure"),
+                template_dir=template_dir(row.cloud),
+                env=terraform_provider_env.provider_env(row.cloud or "azure"),
                 on_line=_job_stream(job_id, "Destroying the Credential Gateway…"))
         spec = load_spec(row)
         for c in spec["callers"]:
@@ -639,6 +717,7 @@ def connect_terraform_cloud(db: Session, row: CredentialGateway, *, host: str = 
 
 def _connect_proxy(db, row, *, preset, prefix, host, ref, inject, caller_name, cidrs) -> dict:
     """A caller plus one injecting proxy connector. Shared by the proxy-pattern presets."""
+    _require_proxy(row, f"The {preset} integration")
     target = (host or "").strip().lower()
     if not _HOST_RE.match(target):
         raise CredentialGatewayError(f"{host!r} is not a valid host name")
@@ -694,10 +773,10 @@ def terraform_cloud_usage(row: CredentialGateway, *, host: str = "", caller: str
 
 INTEGRATIONS = {
     "terraform-cloud": {
-        "title": "Terraform Cloud", "pattern": "proxy", "status": "from-docs",
+        "title": "Terraform Cloud", "pattern": "proxy", "status": "from-docs", "clouds": ["azure"],
         "summary": "Inject a Terraform API token for automation that drives runs and workspaces."},
     "github": {
-        "title": "GitHub API", "pattern": "proxy", "status": "from-docs",
+        "title": "GitHub API", "pattern": "proxy", "status": "from-docs", "clouds": ["azure"],
         "summary": "Let automation open PRs and read repositories without a PAT in the pipeline."},
     "github-actions": {
         "title": "GitHub Actions (OIDC)", "pattern": "ccp", "status": "from-docs",
@@ -706,7 +785,7 @@ INTEGRATIONS = {
         "title": "Kubernetes pod", "pattern": "ccp", "status": "from-docs",
         "summary": "A pod proves who it is with a projected service-account token and fetches a credential."},
     "ansible": {
-        "title": "Ansible", "pattern": "ccp", "status": "from-docs",
+        "title": "Ansible", "pattern": "ccp", "status": "from-docs", "clouds": ["azure"],
         "summary": "Playbooks fetch a credential through cyberark.pas.cyberark_credential."},
 }
 
@@ -812,6 +891,11 @@ def connect_ansible(db: Session, row: CredentialGateway, *, app_id: str, safe: s
     is the ingress allow-list, so this refuses to run without one rather than leave the
     credential open to anything that can reach the endpoint.
     """
+    if not has_proxy(row):
+        raise CredentialGatewayError(
+            "Ansible identifies itself by AppID only, and its only network control is a "
+            "source-IP allow-list on the CCP ingress. Cloud Run has none, so it is refused "
+            "there. Deploy on Azure Container Apps, or use a JWT integration")
     if not _csv(_cfg("credential_gateway_allowed_cidrs")):
         raise CredentialGatewayError(
             "Ansible identifies itself by AppID only, which is a label, not a secret. Set a "

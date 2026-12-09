@@ -2169,6 +2169,9 @@ class CredentialGatewayFeatureConfig(BaseModel):
     credential_gateway_image_repo: str = "ghcr.io/weaverlab-xyz/credential-gateway"
     credential_gateway_registry_user: str = ""
     credential_gateway_registry_token: str = ""
+    credential_gateway_cloud: str = "azure"
+    credential_gateway_gcp_project: str = ""
+    credential_gateway_gcp_region: str = ""
     credential_gateway_resource_group: str = ""
     credential_gateway_location: str = ""
     credential_gateway_max_replicas: int = 2
