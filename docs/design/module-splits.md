@@ -364,6 +364,64 @@ then replaced by the new image on the same state volume, keeping the old `Entryp
 new image resumed from the saved identity without enrolling again and completed 6 signed
 leases.
 
+### Split map (proposed 2026-12-09)
+
+Step 3, drawn on the package as merged in #1437, with the method above: top-level names as
+nodes, hubs out first, Louvain on the rest, judged by lines, crossings, test files and the
+patch inventory. 286 top-level names. The graph splits cleanly: at every hub threshold
+tried (6 to 12) about 10% of edges cross a boundary, against 19% for `k8s_service`.
+
+**The core is decided by the tests, not by callers alone.** In the services, a patch broke
+only when a moved function called a patched function beside it. In the agent, most of the
+26 names tests set are module-level *settings and state*:
+- `POLICY`, `STATE_DIR`, `MODE`, `CONTROL_DIR`, `SLOTS`, `SHARES_FILE`, `ENROLLMENT_CODE`,
+  `SPIFFE_JWT_FILE`, `SEAL_EPHEMERAL_OK`, `_LOCAL_KEY_FILE`, `_LOCAL_KEY_CACHE`, `_MOUNTINFO`;
+- and functions such as `_run_ansible_sibling`, `_state_dir_is_ephemeral` and `_resolve_all`.
+
+Moved code that reads one of those as a bare global would stop seeing the test's value. So
+all 26 stay in the core with the 11 hubs (8 or more callers: `log`, `PolicyRefusal`,
+`AgentFatal`, `_check_endpoint`, `_secret_for`, `_hv_request`, `_engine`, …). That makes a
+core of 30 names in about 715 lines, and with it pinned no slice below has a patch at risk.
+
+| New module | Lines | Names | Test files | Crossings out | Holds |
+|---|---|---|---|---|---|
+| `probes` | ~330 | 27 | 2 | 0 | `probe_hypervisor`, `_identify`, `_https_probe`; the LDAP rootDSE probe (`probe_directory`, BER helpers). |
+| `storage` | ~300 | 16 | 4 | 0 | `run_storage`, `FileShares`, `JobSecrets`, the share path and SMB helpers. |
+| `hypervisor_sync` | ~350 | 15 | 2 | 0 | The per-platform inventory syncs (`_sync_vsphere`, `_sync_proxmox`, …) and `_vmrest`. |
+| `hypervisor_actions` | ~450 | 26 | 3 | 2 | Power, snapshot and tag verbs per platform, `_run_verb`, `_run_sibling`, `sweep_orphans`. |
+| `ansible_k8s` | ~580 | 33 | 6 | 2 | `run_ansible`, `run_k8s` and their argv/scope builders, the sibling HostConfig and CPU sizing. |
+| `local_secrets` | ~640 | 30 | 6 | 1 | `PasswordSafe`, the local sealing key, `local_unseal`, the `seal` subcommand, the enrolment-code reader. |
+| `handlers` | ~440 | 16 | 9 | 9 | The closed `HANDLERS` table, `JobSlots`, `run_gateway`, `run_ui_robot`, `run_hypervisor`, `HypervisorConnections`. |
+| `policy` | ~860 | 18 | 15 | 3 | `Policy` and its strict loader, the `parse_*` sections, `_DEFAULT_DENY`, `run_discovery`. |
+
+About 3,950 lines move. `__init__.py` keeps about 3,000: the core, the Dashboard client
+(`Dashboard`, signing, sealed-response opening, SVID reading), the supervisor (`main`,
+`execute`, `Identity`, `Reporter`, control files, the updater handshake), the vendored
+canonicalization, and the module docstring and comments, which are long. **The Dashboard
+client and the supervisor are left out on purpose.** They are the one unstable part of the
+graph: across Louvain seeds they merge into one 1,100-line group or trade members, because
+they call each other constantly. After the slices above, re-run the clustering and decide
+on them then.
+
+Order, fewest tests first: `probes` → `storage` → `hypervisor_sync` → `hypervisor_actions`
+→ `ansible_k8s` → `local_secrets` → `handlers` → `policy`. One PR each. `policy` goes last
+because 15 test files touch it.
+
+What is different from the service splits, all in the first slice:
+- **Binding `_az`.** `split_module.py` writes `from . import <source> as _az`. With the
+  source an `__init__.py`, that line would import a *second copy* of the agent as
+  `dashboard_agent.__init__`, with its own settings, and patches would miss it. New modules
+  bind `import dashboard_agent as _az` instead, and the tool needs a package mode for that
+  and for the re-export block in `__init__.py`.
+- **The dependency gate.** `test_the_agent_depends_on_almost_nothing` would report that
+  `import dashboard_agent` is a new third-party dependency. It must treat the package's own
+  name as first-party, and only that name.
+- **`test_service_split`** pins its invariants (every moved name re-exported as the same
+  object, no stray globals) for `web_dashboard/services` only. It gets a case for the agent.
+- **The image.** The Dockerfile already copies the whole package and the starter is
+  unchanged. The first slice runs the image once more against a local dashboard, to show
+  `_az` resolves in the real container, started through `runpy`.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
