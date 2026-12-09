@@ -19,7 +19,7 @@ from ..services import (bt_tenant_service, job_service, lab_platforms, pov_broke
                         pov_ot_adapter, pov_pra_ps_link, pov_ps_config,
                         pov_resource_broker, pov_ui_robot, pov_vendor_access,
                         pov_wireup)
-from .auth import get_current_user
+from .auth import get_current_user, require_admin
 from .pov import _POV_WRITE_OWN, _serialize, router
 
 
@@ -317,14 +317,9 @@ class UiRobotCredentials(BaseModel):
     A field left out is kept; a blank one clears it. These are UI accounts (an API key does
     not log a browser in), ideally service users with only what the robot needs.
     """
-    ps_user: str | None = None
-    ps_password: str | None = None
-    ps_totp_secret: str | None = None
-    pra_user: str | None = None
-    pra_password: str | None = None
-    pra_totp_secret: str | None = None
-    ps_api_key: str | None = None
-    ps_runas_user: str | None = None
+    robot_user: str | None = None
+    robot_password: str | None = None
+    robot_totp_secret: str | None = None
 
 
 class UiRobotRun(BaseModel):
@@ -341,16 +336,16 @@ def _ui_robot_env(db: Session, env_id: str):
     return env
 
 
-@router.put("/managed/{env_id}/ui-robot/credentials", dependencies=_POV_WRITE_OWN)
-def ui_robot_credentials(env_id: str, payload: UiRobotCredentials,
-                         db: Session = Depends(get_db)):
-    """Store the UI robot's logins for this POV. Returns which are set, never their values."""
-    env = _ui_robot_env(db, env_id)
+@router.put("/ui-robot/credentials", dependencies=[Depends(require_admin)])
+def ui_robot_credentials(payload: UiRobotCredentials):
+    """Store the shared UI robot account. Administrators only: it signs in as an administrator
+    of the POV tenants, and no POV owner or presenter handles it. Returns which fields are
+    set, never their values."""
     try:
-        pov_ui_robot.set_credentials(env, payload.model_dump(exclude_none=True))
+        pov_ui_robot.set_credentials(payload.model_dump(exclude_none=True))
     except pov_ui_robot.UiRobotError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"stored": pov_ui_robot.credential_state(env)}
+    return {"stored": pov_ui_robot.credential_state()}
 
 
 @router.post("/managed/{env_id}/ui-robot", status_code=202, dependencies=_POV_WRITE_OWN)

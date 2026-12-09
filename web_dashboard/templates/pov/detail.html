@@ -207,9 +207,6 @@
                      the page learns only which are stored, never their values. -->
                 <div x-show="robotTask(s)" class="mt-2">
                   <div class="flex flex-wrap items-center gap-2">
-                    <button type="button" @click="robotOpen = (robotOpen === s.key ? '' : s.key)"
-                            class="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
-                            x-text="robotOpen === s.key ? 'Hide robot logins' : 'Robot logins'"></button>
                     <button type="button" x-show="s.key === 'pra_ps' && s.state !== 'done'"
                             @click="runRobot('integration')"
                             :disabled="!!env.ui_robot_integration_block || !!env.ui_robot_job_id || !!stepBusy"
@@ -218,12 +215,20 @@
                             x-text="env.ui_robot_job_id ? 'Robot running…' : 'Create integration'"></button>
                     <span x-show="s.key === 'pra_ps' && env.ui_robot_integration_block && s.state !== 'done'"
                           class="text-[11px] text-amber-700" x-text="env.ui_robot_integration_block"></span>
+                    <!-- The shared robot account is an administrator's setting, not a
+                         presenter's: the button and the form are for admins only. The route
+                         refuses anyone else, so hiding them is display only. -->
+                    <button type="button" x-show="isAdmin"
+                            @click="robotOpen = (robotOpen === s.key ? '' : s.key)"
+                            class="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
+                            x-text="robotOpen === s.key ? 'Hide robot account' : 'Robot account (admin)'"></button>
                   </div>
-                  <div x-show="robotOpen === s.key" class="mt-2 space-y-2">
+                  <div x-show="isAdmin && robotOpen === s.key" class="mt-2 space-y-2">
                     <p class="text-[11px] text-gray-500">
-                      Write-only. A blank box leaves what is stored alone. Use a dedicated account for this POV.
+                      One Pathfinder account for every POV: an administrator of the POV tenants, signed in
+                      as a local account. Write-only. A blank box leaves what is stored alone.
                     </p>
-                    <template x-for="f in robotFields(s)" :key="'robot-' + f.key">
+                    <template x-for="f in robotFields()" :key="'robot-' + f.key">
                       <label class="block text-xs text-gray-700">
                         <span x-text="f.label"></span>
                         <span class="ml-1" :class="(env.ui_robot_stored || {})[f.key] ? 'text-green-700' : 'text-gray-400'"
@@ -233,9 +238,9 @@
                                class="mt-0.5 block w-full max-w-sm rounded-lg border border-gray-300 px-2 py-1 text-xs">
                       </label>
                     </template>
-                    <button type="button" @click="saveRobotLogins(s)" :disabled="robotSaving"
+                    <button type="button" @click="saveRobotLogins()" :disabled="robotSaving"
                             class="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40"
-                            x-text="robotSaving ? 'Saving…' : 'Save logins'"></button>
+                            x-text="robotSaving ? 'Saving…' : 'Save robot account'"></button>
                   </div>
                 </div>
                 <!-- The use-case picker. A preset picks the products; every use case of

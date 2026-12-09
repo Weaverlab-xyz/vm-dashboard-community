@@ -141,7 +141,7 @@ def test_check_that_sees_nothing_returns_the_checklist_and_records_zero():
     finally:
         pra.restore()
     assert got["matched"] == 0
-    assert got["checklist"] and "Password Safe integration" in got["checklist"][0]
+    assert got["checklist"] and "Vault > Connections" in got["checklist"][0]
     assert env.pra_ps_checked_at is not None and env.pra_ps_matched_count == 0
     assert link.describe(env)["pra_ps_checked"] is True
     db.close()
@@ -157,7 +157,7 @@ def test_link_refuses_rather_than_reporting_zero_as_done():
             asyncio.run(link.link(db, env))
             raise AssertionError("a link of nothing was accepted")
         except link.LinkError as exc:
-            assert "Password Safe integration" in str(exc)
+            assert "Vault > Connections" in str(exc)
     finally:
         pra.restore()
     assert pra.calls == []

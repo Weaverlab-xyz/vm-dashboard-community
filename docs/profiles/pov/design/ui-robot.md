@@ -12,6 +12,32 @@ every statement about a live system is listed under [Not verified](#not-verified
 references are to the tree this page was written against, so re-check a line number before
 relying on it.
 
+> **One shared robot account (2026-12-09).** The robot signs in as a single local Pathfinder
+> account that is an administrator of the POV tenants, stored once by a dashboard administrator
+> (`PUT /api/pov/ui-robot/credentials`, admin only; the POV page shows the form to admins only).
+> It replaces the per-POV logins below, and a presenter never enters one. A tenant is chosen by
+> hostname: `https://<tenant-host>/login` is that tenant's own page, so the robot needs no
+> tenant switcher. The `integration` task creates PRA's Password Safe connection (Vault >
+> Connections) and, first, the Password Safe credentials it needs, so nothing is asked of
+> anyone and no Password Safe credential travels in the job bundle (only `PS_GROUP`, the tenant
+> name). It makes two connections: **Password Safe** (Shadow Access, Application User) and
+> **Password Safe (Direct)** (Direct User Access, API key). In Password Safe it makes an API
+> Access Policy registration `playwright-app` with an Application User of that name in the
+> group named after the tenant, and an API Key Policy registration `playwright-key`. A secret
+> is only readable while it is being set, so a new user's is read off the create form and an
+> existing user's (a re-run) is recycled and read the same way. PRA calls from more than one
+> address and stops at the first Password Safe refuses, so after each failed attempt the robot
+> reads the refused address from User Audits (only rows newer than the attempt, at most four),
+> admits it on both registrations, deletes the disabled connection and tries again; a rule edit
+> can take over a minute to apply, so a refusal of an already admitted address waits 90 seconds.
+> A SAML or vendor account cannot be used; the checklist on the `pra_ps` step remains as the
+> manual fallback.
+>
+> **Recorded** against a live site: the PRA tenant login and connection forms, and the Password
+> Safe API registration, user and group pages. **Not recorded:** the Password Safe installer
+> page, the TOTP step, and the text of a fresh tenant's first run (this has run only on
+> proofofvalue-1). Anything below about per-POV logins is superseded.
+
 ## What was built, and how it differs from the plan
 
 Built: the `agent_ui_robot` job type (`agent_ui_robot_meta.py`, an envelope branch, the version
@@ -31,7 +57,7 @@ Where it differs from the sections below, which were written first:
   environment variable names), not from `Env`.
 - **The preflight does not refuse for a missing zone.** Staging the installer is useful without
   it, and `rb_ready` still refuses the install until the zone is set.
-- **Two extra login fields**, `ps_api_key` and `ps_runas_user`, for the integration form. They
+- **Two extra login fields**, `ps_client_id` and `ps_client_secret` (PRA's Application User mode), for the connection form. They
   are separate from the tenant's own secret on purpose.
 - **The ladder row is the installer only.** `rb_installer` ("Resource Broker installer
   fetched") sits before `resource_broker` and is `done` on a staged installer plus a stored key,

@@ -35,12 +35,14 @@ logger = logging.getLogger(__name__)
 # What the PRA admin does in /login, because the API has no endpoint for it. Shown when a
 # check finds nothing, and in the docs.
 CHECKLIST = (
-    "In PRA /login, configure the Password Safe integration (the customer's PRA admin does "
-    "this once per appliance).",
-    "Point it at the same Password Safe tenant this POV onboards into.",
-    "Make sure the POV's managed accounts are visible to the integration's API user, and "
-    "wait for PRA to sync them.",
-    "Press Check again.",
+    "Press Create integration. The robot makes its own Password Safe credentials and two PRA "
+    "connections (Shadow Access and Direct User Access). Or have a PRA admin open /login > "
+    "Vault > Connections > Add by hand (the API cannot do it and a vendor account cannot).",
+    "By hand: name it, and set Password Safe Host to this POV's Password Safe tenant host. "
+    "Choose Enable Shadow Access, then Authentication mode: Application User.",
+    "By hand: enter the Client ID and Client Secret of a Password Safe Application User that "
+    "can see this POV's managed accounts, and leave Disabled unticked. Save.",
+    "Wait for PRA to sync the accounts, then press Check again.",
 )
 
 
@@ -96,7 +98,7 @@ async def check(db: Session, env: PovEnvironment) -> dict:
                         for vm, a in pairs]}
     if not pairs:
         out["detail"] = ("PRA sees none of this POV's Password Safe accounts, so the "
-                         "Password Safe integration is not configured or has not synced.")
+                         "Password Safe connection is not configured in PRA or has not synced.")
         out["checklist"] = list(CHECKLIST)
     else:
         out["detail"] = f"PRA sees {len(pairs)} of {onboarded} onboarded account(s)."
@@ -115,8 +117,8 @@ async def link(db: Session, env: PovEnvironment) -> dict:
             _record(db, env, matched=0)
             raise LinkError(
                 "PRA sees none of this POV's Password Safe accounts, so there is nothing "
-                "to link. Configure the Password Safe integration in PRA /login, then "
-                "press Check.")
+                "to link. Add the Password Safe connection in PRA /login > Vault > "
+                "Connections, then press Check.")
 
         granted_already = set()
         if env.pra_vendor_policy_id:

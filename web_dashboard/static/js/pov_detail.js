@@ -738,32 +738,25 @@
         return (s.key === 'pra_ps' && this.env.pra_tenant_id) ? 'integration' : '';
       },
 
-      robotFields(s) {
-        const ps = [
-          { key: 'ps_user', label: 'Password Safe user' },
-          { key: 'ps_password', label: 'Password Safe password', secret: true },
-          { key: 'ps_totp_secret', label: 'Password Safe TOTP secret (blank if no MFA)', secret: true },
+      // One shared Pathfinder account for every POV, entered once by an administrator.
+      robotFields() {
+        return [
+          { key: 'robot_user', label: 'Robot account email' },
+          { key: 'robot_password', label: 'Robot account password', secret: true },
+          { key: 'robot_totp_secret', label: 'Robot account TOTP secret (blank if no MFA)', secret: true },
         ];
-        const pra = [
-          { key: 'pra_user', label: 'PRA user' },
-          { key: 'pra_password', label: 'PRA password', secret: true },
-          { key: 'pra_totp_secret', label: 'PRA TOTP secret (blank if no MFA)', secret: true },
-          { key: 'ps_api_key', label: 'Password Safe API key PRA will use', secret: true },
-          { key: 'ps_runas_user', label: 'Password Safe run-as user PRA will use' },
-        ];
-        return this.robotTask(s) === 'installer' ? ps : pra;
       },
 
-      async saveRobotLogins(s) {
+      async saveRobotLogins() {
         const body = {};
-        for (const f of this.robotFields(s)) {
+        for (const f of this.robotFields()) {
           const v = (this.robotDraft[f.key] || '').trim();
           if (v) body[f.key] = v;
         }
         if (!Object.keys(body).length) { this.error = 'Nothing to save: every box is blank.'; return; }
         this.robotSaving = true; this.error = ''; this.notice = '';
         try {
-          const res = await this.apiFetch('/api/pov/managed/' + this.envId + '/ui-robot/credentials', {
+          const res = await this.apiFetch('/api/pov/ui-robot/credentials', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
@@ -771,7 +764,7 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.detail || ('Request failed (' + res.status + ').'));
           this.robotDraft = {};
-          this.notice = 'Robot logins saved. They are not shown again.';
+          this.notice = 'Robot account saved. It is shared by every POV and is not shown again.';
         } catch (e) {
           this.error = e.message;
         } finally {

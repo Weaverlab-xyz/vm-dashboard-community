@@ -75,8 +75,8 @@ def _ready(db):
     row = _agent(db)
     ps, pra = _tenant(db, "password_safe"), _tenant(db, "pra")
     env = _env(db, broker_agent_id=row.id, ps_tenant_id=ps["id"], pra_tenant_id=pra["id"])
-    pov_ui_robot.set_credentials(env, {"ps_user": "svc-ps", "ps_password": "ps-pw-123456",
-                                       "ps_totp_secret": "TOTPSECRET234567"})
+    pov_ui_robot.set_credentials({"robot_user": "svc-robot", "robot_password": "ps-pw-123456",
+                                  "robot_totp_secret": "AAAABBBBCCCCDDDD"})
     return env, row
 
 
@@ -123,7 +123,7 @@ def test_a_ready_pov_queues_a_job_with_no_credential_in_it():
     job = pov_ui_robot.queue(db, env, task="installer", created_by="tester")
     assert job.job_type == "agent_ui_robot"
     blob = repr(job.metadata_dict)
-    for secret in ("ps-pw-123456", "TOTPSECRET234567", "svc-ps"):
+    for secret in ("ps-pw-123456", "AAAABBBBCCCCDDDD", "svc-robot"):
         assert secret not in blob
     assert job.metadata_dict["environment_id"] == env.id
     assert job.metadata_dict["task"] == "installer"
@@ -161,19 +161,21 @@ def test_a_pov_with_no_control_node_is_refused():
 def test_missing_logins_are_named_and_never_echoed():
     db = d.SessionLocal()
     env, _row = _ready(db)
-    pov_ui_robot.set_credentials(env, {"ps_password": ""})
+    pov_ui_robot.set_credentials({"robot_password": ""})
     text = _refusal(lambda: pov_ui_robot.preflight(db, env, "installer"))
-    assert "ps_password" in text and "Nothing was queued." in text
+    assert "robot_password" in text and "Nothing was queued." in text
     assert "ps-pw-123456" not in text
     db.close()
 
 
-def test_the_integration_needs_pra_and_the_ps_api_key():
+def test_the_integration_needs_no_password_safe_credential_from_anyone():
+    """The robot makes its own Password Safe credentials, so a tenant with no API client id and
+    secret is not a reason to refuse, and nothing is asked of the presenter."""
     db = d.SessionLocal()
     env, _row = _ready(db)
-    text = _refusal(lambda: pov_ui_robot.preflight(db, env, "integration"))
-    for field in ("pra_user", "pra_password", "ps_api_key", "ps_runas_user"):
-        assert field in text
+    ps = bt_tenant_service.resolve(db, "password_safe", env.ps_tenant_id)
+    bt_tenant_service.update(db, ps.id, client_id="", updated_by="t")
+    assert pov_ui_robot.preflight(db, env, "integration")
     db.close()
 
 
@@ -190,8 +192,8 @@ def test_an_unknown_task_is_refused():
 def test_stored_logins_are_reported_as_flags_never_values():
     db = d.SessionLocal()
     env, _row = _ready(db)
-    state = pov_ui_robot.credential_state(env)
-    assert state["ps_user"] is True and state["pra_user"] is False
+    state = pov_ui_robot.credential_state()
+    assert state["robot_user"] is True and state["robot_totp_secret"] is True
     assert all(isinstance(v, bool) for v in state.values())
     db.close()
 
@@ -199,16 +201,17 @@ def test_stored_logins_are_reported_as_flags_never_values():
 def test_an_unknown_credential_field_is_refused_not_dropped():
     db = d.SessionLocal()
     env, _row = _ready(db)
-    assert "bogus" in _refusal(lambda: pov_ui_robot.set_credentials(env, {"bogus": "x"}))
+    assert "bogus" in _refusal(lambda: pov_ui_robot.set_credentials({"bogus": "x"}))
     db.close()
 
 
-def test_teardown_clears_the_logins():
+def test_teardown_leaves_the_shared_account_alone():
+    """The robot account belongs to every POV, so one POV's teardown must not delete it."""
     from web_dashboard.services import pov_resource_broker
     db = d.SessionLocal()
     env, _row = _ready(db)
     pov_resource_broker.teardown(db, env)
-    assert not any(pov_ui_robot.credential_state(env).values())
+    assert pov_ui_robot.credential_state()["robot_password"] is True
     db.close()
 
 
@@ -225,20 +228,22 @@ def test_the_installer_bundle_holds_ps_logins_only():
     assert urlsplit(bundle["PS_URL"]).scheme == "https"
     assert "/BeyondTrust" not in bundle["PS_URL"]
     assert not any(k.startswith("PRA_") for k in bundle)
-    assert "ps-pw-123456" in scrub and "TOTPSECRET234567" in scrub
+    assert "ps-pw-123456" in scrub and "AAAABBBBCCCCDDDD" in scrub
     db.close()
 
 
-def test_the_integration_bundle_adds_pra_and_the_api_key():
+def test_the_integration_bundle_uses_the_shared_account_and_names_the_group():
     db = d.SessionLocal()
     env, _row = _ready(db)
-    pov_ui_robot.set_credentials(env, {"pra_user": "svc-pra", "pra_password": "pra-pw-123456",
-                                       "ps_api_key": "apikey-123456", "ps_runas_user": "runas"})
     job = pov_ui_robot.queue(db, env, task="integration", created_by="t")
     bundle, scrub = pov_ui_robot.bundle_for_job(db, job, "https://dash.example.com")
-    assert bundle["PRA_PASSWORD"] == "pra-pw-123456"
-    assert bundle["PS_API_KEY"] == "apikey-123456" and bundle["PS_RUNAS_USER"] == "runas"
-    assert "apikey-123456" in scrub and "pra-pw-123456" in scrub
+    assert bundle["PRA_USER"] == "svc-robot" and bundle["PRA_PASSWORD"] == "ps-pw-123456"
+    # No Password Safe credential rides along: the robot makes its own. It is told which group
+    # authorizes the Application User, which is named after the tenant.
+    assert "PS_CLIENT_ID" not in bundle and "PS_CLIENT_SECRET" not in bundle
+    ps = bt_tenant_service.resolve(db, "password_safe", env.ps_tenant_id)
+    assert bundle["PS_GROUP"] == ps.name
+    assert "sekrit" not in scrub and "ps-pw-123456" in scrub
     db.close()
 
 
@@ -442,11 +447,10 @@ def test_describe_reports_flags_and_the_preflights_own_refusal():
     out = pov_ui_robot.describe(db, env)
     assert out["ui_robot_wanted"] is True and out["ui_robot_job_id"] == ""
     assert out["ui_robot_installer_block"] == ""
-    # The integration needs logins the installer does not; the page must say which.
-    assert "pra_user" in out["ui_robot_integration_block"]
+    assert out["ui_robot_integration_block"] == ""
     assert "Nothing was queued" not in out["ui_robot_integration_block"]
     assert all(isinstance(v, bool) for v in out["ui_robot_stored"].values())
-    for secret in ("ps-pw-123456", "TOTPSECRET234567", "svc-ps"):
+    for secret in ("ps-pw-123456", "AAAABBBBCCCCDDDD", "svc-ps"):
         assert secret not in repr(out)
     db.close()
 
@@ -458,8 +462,8 @@ def test_describe_agrees_with_what_queue_would_do():
     pov_ui_robot.queue(db, env, task="installer", created_by="t")
     out = pov_ui_robot.describe(db, env)
     assert out["ui_robot_job_id"]
-    pov_ui_robot.clear_credentials(env)
-    assert "ps_user" in pov_ui_robot.describe(db, env)["ui_robot_installer_block"]
+    pov_ui_robot.clear_credentials()
+    assert "robot_user" in pov_ui_robot.describe(db, env)["ui_robot_installer_block"]
     db.close()
 
 

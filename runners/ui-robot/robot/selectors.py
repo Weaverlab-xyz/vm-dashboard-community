@@ -15,20 +15,84 @@ PS = {
     "nav_resource_broker": TODO,
     "installer_download": TODO,  # the control that starts the download
     "installer_key":     TODO,   # element whose text is the installer key
+    # Password Safe web console, recorded 2026-12-09 on a live tenant. Angular app: deep links to
+    # /password-safe/webconsole/app/... work once the session has been in Password Safe.
+    # Configuration > API Registrations
+    "reg_create":        'button:has-text("Create API Registration")',
+    "reg_menu_key":      'li[role="menuitem"][aria-label="API Key Policy"]',
+    "reg_menu_access":   'li[role="menuitem"][aria-label="API Access Policy"]',
+    "reg_item":          'li[role="option"]',          # list entry; also the policy picker's options
+    "reg_name":          'input[name="apiName"]',
+    "reg_add_rule":      'button:has-text("Add Authentication Rule")',
+    "rule_ip":           'input[name="ipAddress.ipAddress"]',
+    "rule_create":       'button:has-text("Create Rule")',
+    "reg_submit":        'button:has-text("Create Registration")',
+    "reg_update":        'button:has-text("Update Registration")',
+    "reg_show_key":      'button[aria-label="Show Key"]',
+    "reg_key_text":      'textarea[name="apiKeyField"]',
+    # Configuration > User Management > Users > Create New User > Add an Application User
+    "user_new":          'button:has-text("Create New User")',
+    "user_menu_app":     'li[role="menuitem"][aria-label="Add an Application User..."]',
+    "user_name":         'input[name="usernameTextbox"]',
+    "user_policy":       'input[name="accessPolicyPicker"]',
+    "user_client_id":    'input[name="OAuthClientId"]',
+    "user_reveal":       'button[aria-label="Reveal"]',
+    "user_secret":       'input[name="oauthClientSecretTextBox"]',
+    "user_submit":       'button:has-text("Create User")',
+    # An existing Application User: row menu > Edit User Details, Recycle (a confirm dialog
+    # whose button also says Recycle), then the same Reveal as on the create form.
+    "user_menu_edit":    'li[role="menuitem"][aria-label="Edit User Details..."]',
+    "user_menu_view":    'li[role="menuitem"][aria-label="View User Details..."]',
+    "user_recycle":      'button[aria-label="Recycle"]',
+    "user_recycle_confirm": 'button:has-text("Recycle")',
+    "user_update":       'button:has-text("Update User")',
+    # The user's Groups tab. Default view is assigned groups only; a member's row menu offers
+    # "Remove Group", a non-member's (under All Groups) offers "Assign Group".
+    "group_show":        'input[name="ShowAssignedGroupsOnly"]',
+    "grid_row":          '[role="row"]',
+    # The cell, not the "Row action menu" button inside it: that button is covered by its
+    # cell, which takes the click.
+    "row_menu":          'td[data-column-id="RowContextMenu"]',
+    "row_assign_group":  'li[role="menuitem"][aria-label="Assign Group"]',
 }
 
+# PRA admin UI (/login), read from a live 26.x site on 2026-12-08: Vault > Connections > Add.
+# Login, recorded 2026-12-09. A tenant is chosen by its HOSTNAME: https://<host>/login is that
+# tenant's own page ("Authenticate Using": Pathfinder / Vendor FIDO2), and Log In hands off to
+# login.beyondtrust.io (Pathfinder Platform), which returns to the same host. The platform
+# page's input ids are generated per load (k-<uuid>), so they are matched by type. An account
+# whose email domain is federated shows a provider picker after Next; "Continue with a local
+# account" goes to a password field. Only the local path is driveable -- a SAML account is not.
+# The step after the password (TOTP, if the account has MFA) was NOT reached: login_totp is TODO.
+# The robot goes to the connections page by URL (the side menu is collapsed at the default window
+# size), with the app base read from the live URL so a site's "/pra" prefix is not guessed.
 PRA = {
-    "login_user":        TODO,
-    "login_password":    TODO,
-    "login_submit":      TODO,
+    "tenant_auth_mech":  "#auth_mech",      # <select>; value "oidc" is Pathfinder
+    "tenant_log_in":     "#login",
+    "login_user":        'input[type="text"]',
+    "login_next":        'button[type="submit"]',
+    "login_local_account": 'button:has-text("Continue with a local account")',
+    "login_password":    'input[type="password"]',
+    "login_submit":      'button[type="submit"]',
     "login_totp":        TODO,
-    "nav_integrations":  TODO,
-    "add_ps_integration": TODO,
-    "field_ps_url":      TODO,
-    "field_api_key":     TODO,
-    "field_runas_user":  TODO,
-    "save":              TODO,
-    "saved_toast":       TODO,   # something that only appears on success
+    "add_connection":    "#addConnectionButton",
+    "field_name":        "#connection-name",
+    "field_ps_host":     "#connection-hostname",
+    # Access Type. Shadow is the one that lets PRA list accounts. Direct User Access (#access-type-direct,
+    # one API key field, #connection-client-key) is not driven.
+    "access_shadow":     "#access-type-shadow",
+    "access_direct":     "#access-type-direct",
+    # Shadow + Application User (OAuth client from a Password Safe API registration)
+    "auth_app_user":     "#auth-mode-application-user",
+    "field_client_id":   "#connection-requestor-username",
+    "field_client_secret": "#connection-requestor-password",
+    # Shadow + API Key (impersonating a Password Safe user)
+    "auth_api_key":      "#auth-mode-api-key",
+    "field_api_key_shadow": "#connection-client-key-shadow",
+    "field_api_key_direct": "#connection-client-key",
+    "field_impersonate_user": "#connection-requestor-username",
+    "field_impersonate_password": "#connection-requestor-password",
+    "save":              "#crud-save-button",
 }
 
 

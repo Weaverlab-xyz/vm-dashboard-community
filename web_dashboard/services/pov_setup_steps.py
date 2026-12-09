@@ -386,8 +386,9 @@ def _pra_ps(p: dict):
                        f"them to their jump items", "pra_ps")
     if p.get("pra_ps_checked"):
         return (BLOCKED, ("PRA sees none of this POV's Password Safe accounts. Configure "
-                          "the Password Safe integration in PRA /login, then Check "
-                          "again"), "pra_ps")
+                          "a Password Safe connection in PRA /login > Vault > "
+                          "Connections (a one-time admin step), then Check again"),
+                "pra_ps")
     return READY, "Check whether PRA sees this POV's Password Safe accounts", "pra_ps"
 
 
