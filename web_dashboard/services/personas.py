@@ -114,6 +114,7 @@ _FLAG_LABELS = {
     "cloud_database_enabled": "Cloud databases",
     "directories_enabled": "Directories",
     "cloud_functions_enabled": "Cloud functions",
+    "credential_gateway_enabled": "Credential Gateway",
     "cert_lab_enabled": "Certificate Lab",
     "spire_lab_enabled": "SPIRE Lab",
     "mcp_server_enabled": "MCP Server",
@@ -422,6 +423,18 @@ _DEVOPS = Persona(
             # reading this one wants next — it is the path that fixes the axis this one
             # cannot (anyone who can mint is the workload).
             requires_flags=("workload_credentials_enabled", "spire_lab_enabled"),
+        ),
+        UseCase(
+            id="devops-credential-gateway",
+            title="A pipeline that calls Terraform Cloud and GitHub without holding their tokens",
+            summary="Put a Credential Gateway in front of the pipeline: it fetches the "
+                    "provider token itself and injects it into the call, so the build "
+                    "never sees a secret — and a caller outside its allowed repo or "
+                    "namespace is refused.",
+            target="/credential-gateway",
+            minutes=15,
+            docs="cloud-services/credential-gateway",
+            requires_flags=("credential_gateway_enabled",),
         ),
         UseCase(
             id="devops-function-secret",

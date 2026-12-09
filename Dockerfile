@@ -130,6 +130,9 @@ RUN if [ "$BUILD_SKIP_DEBIAN_UPDATES" = "1" ]; then \
 # base ships 3.5.7-1~deb13u3. An image without one of them (openssl is not in every
 # runner) is unaffected: --only-upgrade never installs a package that is absent.
 #
+# libc6 and libc-bin join it for CVE-2026-136270 (HIGH): fixed in trixie-security as
+# 2.41-12+deb13u6; the pinned base ships 2.41-12+deb13u5.
+#
 # Scoped to the one package instead of a blanket `apt-get upgrade`: the whole point of a
 # digest-pinned base is that a rebuild changes only what we asked it to change.
 #
@@ -137,7 +140,7 @@ RUN if [ "$BUILD_SKIP_DEBIAN_UPDATES" = "1" ]; then \
 # the step above, so this degrades to a no-op rather than failing — the same trade-off
 # that flag already documents.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd libssl3t64 openssl openssl-provider-legacy \
+    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
     && rm -rf /var/lib/apt/lists/*
 
 # Point Python TLS clients (pip, requests, etc.) at the system trust store

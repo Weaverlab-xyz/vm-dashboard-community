@@ -132,6 +132,21 @@ matter more rather than less.
 
 **Guide:** [Short-lived cloud credentials](../../../preview/workload-lab/cloud.md)
 
+### A pipeline that calls Terraform Cloud and GitHub without holding their tokens
+
+Every story above removes a credential from one kind of workload. This one removes it from
+the *calls* a pipeline makes to the services that build infrastructure: the Terraform Cloud
+API token and the GitHub token that normally sit in a CI variable.
+
+Deploy a Credential Gateway, connect Terraform Cloud and GitHub, and point the pipeline at
+the gateway instead. It fetches the token from the vault and injects it into the request, so
+the build never holds it. Then show the refusals: a GitHub Actions caller is pinned to one
+repository and branch, and a Kubernetes caller to one namespace, so the same call from
+anywhere else is turned down. These connectors are labelled from-docs until run live — say
+so rather than implying more.
+
+**Guide:** [Credential Gateway](../../../cloud-services/credential-gateway.md)
+
 ### A serverless function that fetches its secret at cold start
 
 Deploy a cloud function with no environment secret and show it pull what it needs on first
