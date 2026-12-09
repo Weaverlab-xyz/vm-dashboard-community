@@ -6,7 +6,7 @@ Three separate surfaces meet here and each has its own failure mode:
     agent. Its job is to make a path unsayable rather than merely refused.
   * ``storage_service`` — the dispatch table, which now holds coroutine ops beside the
     synchronous ones, plus the listing cache whose key must be scoped per share.
-  * ``runners/agent/agent.py`` — the policy grant and the second, independent path check.
+  * ``runners/agent/dashboard_agent/__init__.py`` — the policy grant and the second, independent path check.
     The agent must not trust the dashboard's validation; both are tested.
 
 Pure Python: config_service, cloud_executor, cache_service and the agent bridge are

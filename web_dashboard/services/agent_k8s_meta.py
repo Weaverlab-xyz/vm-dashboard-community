@@ -12,7 +12,7 @@ Three places, three allowlists, for the reason ``agent_ansible_meta`` gives:
   * **The sealed bundle** (k8s_agent_runner.build_bundle) carries the kubeconfig, minted at
     lease time, and the steps.
 
-The step kinds are the agent's closed set (runners/agent/agent.py ``K8S_STEP_KINDS``): the
+The step kinds are the agent's closed set (runners/agent/dashboard_agent/__init__.py ``K8S_STEP_KINDS``): the
 dashboard can describe a step, never a command.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 STEP_KINDS = ("apply", "delete", "helm_upgrade", "helm_uninstall")
 MAX_STEPS = 16
-# The agent's cap on one manifest or values file (runners/agent/agent.py K8S_MAX_DOC_BYTES).
+# The agent's cap on one manifest or values file (runners/agent/dashboard_agent/__init__.py K8S_MAX_DOC_BYTES).
 MAX_DOC_BYTES = 256 * 1024
 ENVELOPE_KEYS = ("cluster_host", "cluster_port", "step_kinds")
 

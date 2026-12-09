@@ -146,7 +146,7 @@ def _entitle_agent_install_oneshot_command(helm_args: list, *, secret_manifest_f
     return "{ " + " && ".join(steps) + "; }"
 
 
-#: What the agent prints for a best-effort step that failed (runners/agent/agent.py
+#: What the agent prints for a best-effort step that failed (runners/agent/dashboard_agent/__init__.py
 #: K8S_BEST_EFFORT_MARKER).
 _AGENT_BEST_EFFORT_FAILED = "K8S_STEP_BEST_EFFORT_FAILED"
 

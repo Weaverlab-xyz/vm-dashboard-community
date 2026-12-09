@@ -153,7 +153,7 @@ def seal_aad(*, agent_id: str, audience: str, epk: str, job_id: str, ref: str) -
 def seal_host_key(host: str) -> str:
     """One address, one binding, however it was typed.
 
-    Byte-identical to ``runners/agent/agent.py::seal_host_key``, and re-stated here rather
+    Byte-identical to ``runners/agent/dashboard_agent/__init__.py::seal_host_key``, and re-stated here rather
     than shared for the same reason :func:`serialize` is — the agent is a standalone file
     that cannot import from this package. A parity test pins the two.
 
@@ -190,7 +190,7 @@ def bundle_ref(*, run_kind: str, transport: str, host: str, port) -> str:
 def k8s_ref(*, host: str, port) -> str:
     """The AAD ``ref`` for an ``agent_k8s`` bundle — a cluster-admin kubeconfig — bound to
     the cluster's API endpoint, as :func:`bundle_ref` binds a run bundle to its target.
-    Mirrored in runners/agent/agent.py::k8s_ref; a parity test pins the two."""
+    Mirrored in runners/agent/dashboard_agent/__init__.py::k8s_ref; a parity test pins the two."""
     try:
         port = int(port)
     except (TypeError, ValueError):

@@ -38,7 +38,7 @@ class UiRobotError(Exception):
 
 
 # Binds a sealed bundle to this purpose (agent_sealing AAD): a bundle sealed for the robot
-# cannot be opened as a Gateway key, or the reverse. Must match runners/agent/agent.py.
+# cannot be opened as a Gateway key, or the reverse. Must match runners/agent/dashboard_agent/__init__.py.
 SEAL_REF = "pov-ui-robot-bundle"
 
 _KEY_FMT = "pov/{env_id}/ui_robot/{field}"

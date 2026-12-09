@@ -328,6 +328,42 @@ now unparses `job_secret` from the merged tree instead of cutting it out of one 
 Prose in docstrings and assertion messages still names `runners/agent/agent.py`; step 2
 renames the path and updates them with it.
 
+**Step 2 (2026-12-09):** the agent is the `dashboard_agent` package. `agent.py` moved to
+`runners/agent/dashboard_agent/__init__.py` with `git mv`, so its history follows, and only its
+`if __name__ == "__main__"` block left, for a two-line `__main__.py`. One change from the plan:
+the entrypoint did **not** change. A three-line `runners/agent/agent.py` stays beside the
+package and starts it with `runpy`, and the image still runs `python /app/agent.py`. The plan
+assumed the updater always gives a new container the new image's entrypoint. It does when it
+can inspect the old image (`successor_body` drops settings the old image supplied), but when
+that inspect fails it keeps the old container's `Entrypoint` as it was. Old entrypoints, that
+fallback and any entrypoint an operator pinned by hand all keep working, and the starter
+imports only `runpy`, which the dependency allowlist already accepts.
+
+- **Build and release:** the Dockerfile copies the package beside the starter, a
+  `.dockerignore` keeps local bytecode out, and the release workflow reads `AGENT_VERSION`
+  from `__init__.py`.
+- **Test loader:** `load_agent` drops every `dashboard_agent*` module from `sys.modules` and
+  imports the package by name. `agent_files` lists the package directory, so a new module is
+  covered when it is created. A planted module importing `subprocess` and `docker` failed
+  the same three gates as in step 1.
+- **Old path:** 24 references in code comments, test prose and two docs now name the
+  package. Seven `agent.py:LINE` references in two docs were already stale, `HANDLERS` by
+  173 lines, and now point at the current lines; one bare `agent.py` names the package too.
+
+Checked by building the image locally. The sandbox's network policy blocks Debian's mirror,
+so that one OS-package upgrade layer was left out; every other layer was as committed. The
+image:
+- holds `/app/agent.py` and `/app/dashboard_agent/` only, with the version label and the
+  unchanged entrypoint;
+- starts as uid 10001 on a read-only root, both as `python /app/agent.py` and as
+  `python -m dashboard_agent`;
+- against a local dashboard, enrolled and completed 9 signed leases.
+
+An image built from the old single-file layout enrolled a second agent. That container was
+then replaced by the new image on the same state volume, keeping the old `Entrypoint`. The
+new image resumed from the saved identity without enrolling again and completed 6 signed
+leases.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.

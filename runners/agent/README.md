@@ -190,7 +190,11 @@ images — see `.github/workflows/publish-images.yml`.
 python tests/test_agent_probes.py
 ```
 
-`tests/test_agent_runner_contract.py` is the one that matters most: `agent.py` vendors
+The agent is the `dashboard_agent` package; `agent.py` beside it only starts it, and stays so
+the image's entrypoint (`python /app/agent.py`) never changes. Tests load the agent through
+`tests/_agent_src.py`, never by a path of their own, so their checks cover every module of it.
+
+`tests/test_agent_runner_contract.py` is the one that matters most: the agent vendors
 its own copy of the request canonicalization (this image versions independently of the
 dashboard, like `runners/promote`), and that test pins the copy against
 `web_dashboard/services/agent_signing.py` byte for byte. Drift there would produce

@@ -3,7 +3,7 @@
 docs/design/agent-and-human-identity.md, "Agent → dashboard". An agent bound to a SPIFFE
 ID presents a JWT-SVID (audience = <pinned audience>/api/agent/attest) and a key it just
 made in memory, signed over the SVID. Pinned here, against a real SQLite database and
-the real agent code (runners/agent/agent.py) talking to the real routes:
+the real agent code (runners/agent/dashboard_agent/__init__.py) talking to the real routes:
 
   * the agent's own attest() binds its in-memory key, and that key then signs an
     ordinary lease — the rest of the protocol is untouched;

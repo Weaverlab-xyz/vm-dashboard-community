@@ -1,0 +1,3 @@
+# Bytecode from a local test run is not part of the image.
+**/__pycache__
+**/*.pyc

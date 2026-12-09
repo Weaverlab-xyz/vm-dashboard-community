@@ -51,7 +51,7 @@ RINGS = ("canary", "default")
 
 _ACTIVE = ("queued", "running")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-# The agent's own rule for `upgrades.repository` (runners/agent/agent.py _REPO_RE): an
+# The agent's own rule for `upgrades.repository` (runners/agent/dashboard_agent/__init__.py _REPO_RE): an
 # image name, optionally behind a registry host; no tag, no digest.
 _REPO_RE = re.compile(
     r"^(?:[a-z0-9.-]+(?::\d{1,5})?/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$")

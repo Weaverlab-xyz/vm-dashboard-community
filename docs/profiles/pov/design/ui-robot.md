@@ -66,7 +66,7 @@ runs and how it reaches the dashboard.
 and it calls the dashboard as a service account that authenticates with a SPIFFE JWT-SVID.**
 The control node already runs the agent, the Gateway and the Resource Broker, and the agent
 already starts sibling containers over the Docker socket (`_run_ansible_sibling`,
-`agent.py:4601`). The agent starts and supervises the robot and hands it its logins; the
+`dashboard_agent/__init__.py:4665`). The agent starts and supervises the robot and hands it its logins; the
 robot talks to the dashboard's *existing* storage and POV routes for the rest.
 
 ```
@@ -103,13 +103,13 @@ several of them:
 |---|---|
 | `agent_service.py:68` `AGENT_JOB_TYPES` | the dashboard-side grant; must stay disjoint from `jobs_worker.HANDLED_TYPES` |
 | `api/agent.py:420` `_envelope_payload` | one branch per type, **no default** — an unlisted type raises |
-| `agent.py:5946` `HANDLERS`, `Policy.load` (`agent.py:1437`) | the handler, and a `ui_robot:` policy block naming the image |
-| `agent.py` `AGENT_VERSION` and a `MIN_*_VERSION` gate | enqueue-time refusal for an agent too old to have the handler |
+| `dashboard_agent/__init__.py:6119` `HANDLERS`, `Policy.load` (`dashboard_agent/__init__.py:1459`) | the handler, and a `ui_robot:` policy block naming the image |
+| `dashboard_agent/__init__.py` `AGENT_VERSION` and a `MIN_*_VERSION` gate | enqueue-time refusal for an agent too old to have the handler |
 | `pov_broker.py:149` `BROKER_JOB_TYPES`, `render_policy` (`:505`) | the control node's own grant and `policy.yaml` |
 | `pov_broker.py` bootstrap `pulls` (`:921`) and `images` (`:1282`) | the image has to be on the host, see below |
 
 **The agent never pulls an image.** A missing image is a policy refusal, "not present on
-this host" (`agent.py:4243`). The bootstrap pulls images itself, so the robot image goes in
+this host" (`dashboard_agent/__init__.py:4278`). The bootstrap pulls images itself, so the robot image goes in
 that list or the job fails the first time it runs.
 
 **A control node enrolled before the grant has no policy for it** (`pov_broker.py:145-148`).
@@ -127,7 +127,7 @@ tenant URLs, credentials, and for `integration` a wired-up environment.
 ### 3. A browser needs its own container settings
 
 The sibling HostConfig is a constant sized for Ansible (`_ANSIBLE_HOSTCONFIG`,
-`agent.py:4343`): 1 GB of memory, a 128 MB `/tmp`, a read-only root filesystem, no shared
+`dashboard_agent/__init__.py:4376`): 1 GB of memory, a 128 MB `/tmp`, a read-only root filesystem, no shared
 memory setting. Chromium will not run in that. The robot gets **its own constant** — a
 `ShmSize`, more memory and `/tmp`, a writable work volume — and, like the others, no field of
 it may come from the job. The existing test that asserts this
@@ -153,7 +153,7 @@ key and the dashboard seals a bundle bound to `agent_id + job_id`
 The agent writes the bundle into the container with the archive PUT it already uses
 (`_archive_put`), as a file in the work volume. **Not in `Env`**: an environment variable is
 visible to `docker inspect` for the container's life, and a file is not. Each value goes
-through `hold_secret` (`agent.py:1752`), which scrubs exact-string matches from every
+through `hold_secret` (`dashboard_agent/__init__.py:1775`), which scrubs exact-string matches from every
 outbound body.
 
 **Redaction is exact-match only, and ignores values under four characters.** A secret that
