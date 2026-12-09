@@ -34,7 +34,7 @@ import stat
 import sys
 
 import yaml
-from _agent_src import load_agent, agent_source, agent_tree  # noqa: E402
+from _agent_src import PACKAGE, load_agent, agent_source, agent_tree  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _EXAMPLES = os.path.join(_ROOT, "examples", "remote-agent")
@@ -599,7 +599,11 @@ def test_the_agent_depends_on_almost_nothing():
             imported |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             imported.add(node.module.split(".")[0])
-    third_party = imported - set(sys.stdlib_module_names)
+    # The package's own modules reach it as `import dashboard_agent as _az` (a moved module
+    # binds the package itself; see tests/test_service_split.py). That is the agent importing
+    # itself, not a dependency, and it is the ONE first-party name: anything else that is not
+    # stdlib is still a new dependency, however local it looks.
+    third_party = imported - set(sys.stdlib_module_names) - {PACKAGE}
     assert third_party <= _ALLOWED_THIRD_PARTY, (
         f"new third-party dependency in the agent: "
         f"{sorted(third_party - _ALLOWED_THIRD_PARTY)}")

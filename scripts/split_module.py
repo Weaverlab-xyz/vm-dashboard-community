@@ -3,7 +3,9 @@
 
     python scripts/split_module.py SRC NEW RANGES HEADER [--stdlib=re,time,...] [--direct=Name,...] [--apply]
 
-      SRC     the module to take code out of, e.g. web_dashboard/services/azure_service.py
+      SRC     the module to take code out of, e.g. web_dashboard/services/azure_service.py, or a
+              package's __init__.py (runners/agent/dashboard_agent/__init__.py), in which case
+              the new module binds the package itself as `_az`
       NEW     the module to create, e.g. web_dashboard/services/azure_run_command.py
       RANGES  START-END[,START-END...]: 1-based inclusive source lines (a whole banner section
               through the end of its last definition; the tool will not guess boundaries)
@@ -302,21 +304,36 @@ def main():
 
     src_stem = os.path.splitext(os.path.basename(src_path))[0]
     new_stem = os.path.splitext(os.path.basename(new_path))[0]
+    # A package's own __init__.py as the source (the remote agent, runners/agent/
+    # dashboard_agent): `from . import __init__` would import the file AGAIN as a separate
+    # module, `dashboard_agent.__init__`, with its own globals, and every patch on the
+    # package would miss it. Bind the package itself; it is already in sys.modules, half
+    # built, when __init__.py reaches the re-export below.
+    if src_stem == "__init__":
+        src_stem = os.path.basename(os.path.dirname(os.path.abspath(src_path)))
+        bind = f"import {src_stem} as _az  # noqa: E402\n"
+    else:
+        bind = f"from . import {src_stem} as _az  # noqa: E402\n"
     from_lines = "".join(
         f"from {std_from[u][0]} import {std_from[u][1]}" + (f" as {std_from[u][2]}" if std_from[u][2] else "") + "\n"
         for u in reimport)
+    # A block that reads nothing from the source needs no `_az` at all: binding it anyway
+    # is an unused import (ruff F401) and a back-edge to the source for no reason.
+    tail = ("\n\n# Bound LAST on purpose. `_az` is only used at call time, and binding it here, after\n"
+            "# every name above exists, is what lets either module be imported first without a\n"
+            "# half-built partner (see the module docstring).\n"
+            + bind) if shared else ""
     new_src = ('"""' + header.strip() + '"""\n'
                + "".join(f"import {m}\n" for m in sorted(std & used)) + from_lines + "\n\n" + body
-               + "\n\n# Bound LAST on purpose. `_az` is only used at call time, and binding it here, after\n"
-               "# every name above exists, is what lets either module be imported first without a\n"
-               "# half-built partner (see the module docstring).\n"
-               f"from . import {src_stem} as _az  # noqa: E402\n")
+               + tail)
     names_txt = "".join(f"    {n},\n" for n in sorted(local_defs))
     pointer = (f"# ── Moved to {new_stem}.py ──\n"
-               f"# Re-exported so every `{src_stem}.NAME` (private ones included) still resolves. The\n"
-               f"# code there reaches the shared helpers THROUGH this module at call time, so a test\n"
-               f"# that patches one here still reaches it.\n"
-               f"from .{new_stem} import (  # noqa: E402,F401\n{names_txt})\n")
+               f"# Re-exported so every `{src_stem}.NAME` (private ones included) still resolves."
+               + (" The\n"
+                  "# code there reaches the shared helpers THROUGH this module at call time, so a test\n"
+                  "# that patches one here still reaches it.\n" if shared else
+                  " The\n# code there reads nothing from this module.\n")
+               + f"from .{new_stem} import (  # noqa: E402,F401\n{names_txt})\n")
 
     if not apply:
         print("(dry run: pass --apply to write)")
@@ -344,7 +361,8 @@ def main():
     print("      _SPLITS in tests/test_service_split.py; refresh the silent-except baseline if")
     print("      the block held any (python tests/test_silent_except_ratchet.py --update, total unchanged).")
     print("      Tests that PATCH a moved name must patch it in the new module; tests that SCAN the")
-    print("      source (grep -rn \"<source>.py\" tests) should read tests/_service_src.service_source().")
+    print("      source (grep -rn \"<source>.py\" tests) should read tests/_service_src.service_source()")
+    print("      (the agent package: tests/_agent_src.agent_source()).")
 
 
 if __name__ == "__main__":

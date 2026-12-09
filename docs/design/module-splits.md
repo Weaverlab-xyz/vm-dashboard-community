@@ -422,6 +422,32 @@ What is different from the service splits, all in the first slice:
   unchanged. The first slice runs the image once more against a local dashboard, to show
   `_az` resolves in the real container, started through `runpy`.
 
+**Progress (2026-12-09): `probes` moved.**
+- **The slice.** 380 lines and 27 names moved to `dashboard_agent/probes.py`. `__init__.py`
+  went from 6,936 to 6,586 lines; the 30 lines that stay are the re-export block.
+- **No `_az` in this one.** The probes read nothing from the core: the tool found no shared
+  names, so `probes.py` imports only `re`, `socket`, `ssl` and `typing`, and nothing from the
+  package. The tool used to write the `_az` line anyway, which ruff reports as an unused
+  import. It now writes `_az` only when it rewrote something, and the re-export comment says
+  the module reads nothing back. So `_az` in the real container is still to be shown; the
+  next slice, `storage`, is the first that needs it.
+- **The tool.** `split_module.py` takes a package's `__init__.py` as the source and binds
+  `import <package> as _az`.
+- **The dependency gate.** It allows `dashboard_agent` as first-party, and only that name:
+  checked with `import dashboard_agent_x` and `import ansible`, both still refused.
+- **`test_service_split`.** It has an agent section with three checks: every moved name is
+  the package's own object, nothing is defined in both places, and no stray globals. The
+  first runs in fresh processes, importing the package first and then the submodule first.
+  The section also refuses `from . import __init__`, and it caught each of five planted faults.
+- **Tests.** The 36 agent test files pass 470 of 470, the same as before the move.
+- **The image,** built locally without the apt layer (its host is blocked here):
+  - enrolled against a local dashboard, as uid 10001 on a read-only root;
+  - kept its identity across a restart;
+  - ran an `agent_discover` job against a stand-in Proxmox endpoint, which reported
+    `proxmox` (confirmed) with the certificate's CN read by the moved `_cert_cn`.
+  - Loopback stayed refused, as `_DEFAULT_DENY` says, so the stand-in endpoint listened on
+    the host's own address.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
