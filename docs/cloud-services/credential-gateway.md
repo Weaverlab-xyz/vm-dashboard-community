@@ -49,6 +49,31 @@ Then open **Cloud services → Credential Gateway** (the `/credential-gateway` p
 **Deploy gateway**. The page
 says exactly why a deploy is blocked when it is.
 
+## ECS Fargate
+
+Set **Deploy to** to **AWS ECS Fargate** to deploy there. Unlike Cloud Run it carries both
+front ends, so every integration is available, including the proxy ones and Ansible.
+
+| Service | Fronted by | What it is |
+|---|---|---|
+| `ccgw-ccp` | an Application Load Balancer, HTTPS 443 | the CCP API; TLS ends at the load balancer |
+| `ccgw-proxy` | a Network Load Balancer, TCP 3128 | the injecting proxy, **internal** unless you set the proxy-external option, which you should not |
+
+- **A certificate is required.** The panel takes an ACM certificate ARN and refuses a deploy
+  without one, so caller tokens never cross the network in clear. The page shows the load
+  balancer's DNS name; point a name your certificate covers at it, or callers will fail TLS
+  verification.
+- **The allow-list works here**: it becomes the load balancer's security-group rule, which is
+  what lets an AppID caller (Ansible) be restricted to a network.
+- **Config as files.** ECS cannot mount a secret as a file, so each file is a key of a
+  Secrets Manager secret that a short-lived init container writes into a volume the gateway
+  then reads. The values never appear in the task definition.
+- **Network.** Leave the VPC and subnets blank for the region's default VPC, or set both.
+  Tasks get a public address by default because they must reach `ghcr.io` and Secrets
+  Manager; behind a NAT the module variable `assign_public_ip` turns that off.
+
+Like the others, it has not been deployed live.
+
 ## Cloud Run
 
 Set **Deploy to** on the panel to **Google Cloud Run** to deploy there instead. It is chosen
