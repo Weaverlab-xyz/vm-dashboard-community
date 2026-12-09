@@ -581,6 +581,18 @@ async def run_env_power(job_id: str, meta: dict) -> None:
 
         env.runstate = settled.get("runstate") or ""
         db.commit()
+        # The guests' own rows, off the platform: an environment-level suspend/start
+        # moves every VM, and the Runstate column must not keep the old answer.
+        settled_state = env.runstate
+        try:
+            await refresh_vms(db, env)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("POV %s: env power done but the VM refresh failed: %s",
+                           env.id, exc)
+        # The state this job waited for outranks a read that may lag behind it.
+        if settled_state and env.runstate != settled_state:
+            env.runstate = settled_state
+            db.commit()
         job_service.set_completed(db, job_id,
                                   {"environment_id": env.id, "runstate": env.runstate})
         # The SETTLED runstate, not the requested one: Password Safe follows what the
