@@ -223,7 +223,7 @@ class AnsibleRequest(_Ref):
 @router.get("/integrations")
 def list_integrations(user: User = Depends(require_permission("cloud_function", "read"))):
     _require_enabled()
-    return [{"id": k, **v} for k, v in svc.INTEGRATIONS.items()]
+    return [{"id": k, "clouds": list(svc.CLOUDS), **v} for k, v in svc.INTEGRATIONS.items()]
 
 
 def _connect(db, user, fn, usage_name, **kwargs):
