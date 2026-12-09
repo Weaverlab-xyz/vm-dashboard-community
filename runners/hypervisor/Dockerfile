@@ -31,7 +31,7 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 # scripts/ci/trivy_image.sh. Bumping the digest does not help — the tag's current image
 # is built from the same Debian snapshot; see the root Dockerfile for the full note.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd libssl3t64 openssl openssl-provider-legacy \
+    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
     && rm -rf /var/lib/apt/lists/*
 
 # pywinrm[kerberos] is deliberately NOT installed: Kerberos needs a system krb5 stack
