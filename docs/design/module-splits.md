@@ -474,6 +474,25 @@ What is different from the service splits, all in the first slice:
     `FileShares.get` message. The core's executor caught it as its own `PolicyRefusal`, so
     `_az` resolves to the live package in the real container.
 
+**Progress (2026-12-10): `hypervisor_sync` moved.**
+- **The slice.** 419 lines and 15 names moved to `dashboard_agent/hypervisor_sync.py`. It is
+  one contiguous run: the Inventory section (the per-platform `_sync_*` and their helpers)
+  and the Workstation section (`_vmrest`, `_power_workstation`), through the `_SYNC` table.
+  This is the map's group exactly. `__init__.py` is down to 5,930 lines.
+- **`_power_workstation` moved with vmrest, not with the power verbs.** The core's power
+  table (`_POWER_FN`) still lists it. That table is built at import time but after the
+  re-export, so it holds the same object.
+- **Through `_az`:** `_hv_request`, `_secret_for`, `_conn_endpoint`, `_check_endpoint`,
+  `PolicyRefusal`, and the `_urlrequest` / `_urlerror` aliases. The aliases stay on the
+  package because the tool imports only plain `import X` modules directly. Nothing is lost:
+  the test that fakes `urlopen` patches the `urllib.request` module object itself.
+- **No new behaviour test was needed.** `test_hypervisor_tag_sync` already patches
+  `_hv_request` on the package and calls the moved syncs. With `_hv_request` bound at
+  import in the moved code instead, two of its tests fail, and so does the static check.
+- **Tests.** The 36 agent test files pass 470 of 470; the full suite passes 7,019 of 7,019.
+  No image run for this slice: `_az` in the container was shown with `storage`, and nothing
+  about that path changes here.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
