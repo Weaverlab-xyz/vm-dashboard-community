@@ -36,6 +36,9 @@ function settingsIntegrations() {
         desc: 'Mint short-lived AWS and Azure credentials on demand instead of storing static keys, and use Workload Credentials as a secrets backend. Requires a US-region Pathfinder site with the feature enabled.' },
       { key: 'skytap',       label: 'Skytap',                  group: 'pov', hasConfig: true,  enabled: false,
         desc: 'Lab platform for customer POV environments — create one from a Skytap template. Available on a POV instance only.' },
+      // Config-only: no toggle. The one login the POV UI robot uses for every POV.
+      { key: 'pov_ui_robot', label: 'POV UI robot account',    group: 'pov', hasConfig: true,  enabled: true, configOnly: true,
+        desc: 'The single local Pathfinder account the browser robot signs in with to build the PRA and Password Safe integration on every POV. Set once, as a value or a secret reference. Available on a POV instance only.' },
       { key: 'pov_cloud',    label: 'POV cloud provider',      group: 'pov', hasConfig: true,  enabled: false,
         desc: 'Run POVs on one public cloud alongside Skytap — templates, scheduled suspend and the same auto-delete timer. Available on a POV instance only.' },
       { key: 'proxmox',      label: 'Proxmox VE',              group: 'hypervisors', hasConfig: true,  enabled: false,

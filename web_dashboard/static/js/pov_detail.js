@@ -65,9 +65,6 @@
         { key: 'entitle', label: 'Entitle', tenant: 'entitle_tenant_id' },
       ],
       scopeOpen: false,
-      robotOpen: '',
-      robotSaving: false,
-      robotDraft: {},
       scopeSaving: false,
       scopeGroups: [],
       scopeDraft: { products: [], excluded: [] },
@@ -736,41 +733,6 @@
         if (!this.env.ui_robot_wanted) return '';
         if (s.key === 'rb_installer') return 'installer';
         return (s.key === 'pra_ps' && this.env.pra_tenant_id) ? 'integration' : '';
-      },
-
-      // One shared Pathfinder account for every POV, entered once by an administrator.
-      robotFields() {
-        return [
-          { key: 'robot_user', label: 'Robot account email' },
-          { key: 'robot_password', label: 'Robot account password', secret: true },
-          { key: 'robot_totp_secret', label: 'Robot account TOTP secret (blank if no MFA)', secret: true },
-        ];
-      },
-
-      async saveRobotLogins() {
-        const body = {};
-        for (const f of this.robotFields()) {
-          const v = (this.robotDraft[f.key] || '').trim();
-          if (v) body[f.key] = v;
-        }
-        if (!Object.keys(body).length) { this.error = 'Nothing to save: every box is blank.'; return; }
-        this.robotSaving = true; this.error = ''; this.notice = '';
-        try {
-          const res = await this.apiFetch('/api/pov/ui-robot/credentials', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.detail || ('Request failed (' + res.status + ').'));
-          this.robotDraft = {};
-          this.notice = 'Robot account saved. It is shared by every POV and is not shown again.';
-        } catch (e) {
-          this.error = e.message;
-        } finally {
-          this.robotSaving = false;
-          await this.loadEnv();
-        }
       },
 
       async runRobot(task) {

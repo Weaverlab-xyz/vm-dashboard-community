@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     # adapter; see services/lab_platforms.py for the registry and the capability
     # table. These are POV-profile-only and inert on a demo instance.
     skytap_enabled: bool = False        # Skytap lab platform (pov profile only)
+    # The ONE browser-robot login for every POV (services/pov_ui_robot.py): a local Pathfinder
+    # account that administers the POV tenants. Each may be a typed value or a secret reference
+    # (aws_sm:// | azure_kv:// | gcp_sm:// | bt_safe://). Encrypted at rest when typed.
+    pov_ui_robot_user: str = ""
+    pov_ui_robot_password: str = ""
+    pov_ui_robot_totp_secret: str = ""  # blank when the account has no MFA
     # Skytap authenticates with HTTP Basic: username + an API SECURITY TOKEN from the
     # account page. NOT the account password — that is the single most common setup
     # mistake, so the Settings panel and the 401 message both say so.

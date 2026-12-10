@@ -8,13 +8,13 @@ a TODO stops with the name of the locator, instead of clicking at random.
 TODO = "TODO"
 
 PS = {
-    "login_user":        TODO,
-    "login_password":    TODO,
-    "login_submit":      TODO,
-    "login_totp":        TODO,   # leave TODO if the account has no MFA
-    "nav_resource_broker": TODO,
-    "installer_download": TODO,  # the control that starts the download
-    "installer_key":     TODO,   # element whose text is the installer key
+    # Configuration > Privileged Access Management Agents > Resource Zones, recorded 2026-12-10.
+    # No sign-in keys: the robot signs in once through Pathfinder (the PRA flow) and the session
+    # carries into Password Safe. Control ids on this page are GUIDs, so match by text.
+    "installer_download": 'button:has-text("Download Installer")',   # starts the download
+    "installer_show_key": 'button:has-text("Show Install Key")',     # opens the Install Key dialog
+    "installer_key":     'sh-modal input[title="Install Key"]',      # read-only input; value is the key
+    "installer_key_close": 'sh-modal button:has-text("Close")',
     # Password Safe web console, recorded 2026-12-09 on a live tenant. Angular app: deep links to
     # /password-safe/webconsole/app/... work once the session has been in Password Safe.
     # Configuration > API Registrations

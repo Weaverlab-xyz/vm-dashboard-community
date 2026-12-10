@@ -215,32 +215,9 @@
                             x-text="env.ui_robot_job_id ? 'Robot running…' : 'Create integration'"></button>
                     <span x-show="s.key === 'pra_ps' && env.ui_robot_integration_block && s.state !== 'done'"
                           class="text-[11px] text-amber-700" x-text="env.ui_robot_integration_block"></span>
-                    <!-- The shared robot account is an administrator's setting, not a
-                         presenter's: the button and the form are for admins only. The route
-                         refuses anyone else, so hiding them is display only. -->
-                    <button type="button" x-show="isAdmin"
-                            @click="robotOpen = (robotOpen === s.key ? '' : s.key)"
-                            class="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
-                            x-text="robotOpen === s.key ? 'Hide robot account' : 'Robot account (admin)'"></button>
-                  </div>
-                  <div x-show="isAdmin && robotOpen === s.key" class="mt-2 space-y-2">
-                    <p class="text-[11px] text-gray-500">
-                      One Pathfinder account for every POV: an administrator of the POV tenants, signed in
-                      as a local account. Write-only. A blank box leaves what is stored alone.
-                    </p>
-                    <template x-for="f in robotFields()" :key="'robot-' + f.key">
-                      <label class="block text-xs text-gray-700">
-                        <span x-text="f.label"></span>
-                        <span class="ml-1" :class="(env.ui_robot_stored || {})[f.key] ? 'text-green-700' : 'text-gray-400'"
-                              x-text="(env.ui_robot_stored || {})[f.key] ? '(stored)' : '(not set)'"></span>
-                        <input :type="f.secret ? 'password' : 'text'" autocomplete="off" spellcheck="false"
-                               x-model="robotDraft[f.key]"
-                               class="mt-0.5 block w-full max-w-sm rounded-lg border border-gray-300 px-2 py-1 text-xs">
-                      </label>
-                    </template>
-                    <button type="button" @click="saveRobotLogins()" :disabled="robotSaving"
-                            class="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40"
-                            x-text="robotSaving ? 'Saving…' : 'Save robot account'"></button>
+                    <!-- The robot's login is one setting for every POV, in Settings. -->
+                    <a x-show="isAdmin" href="/settings"
+                       class="text-[11px] text-gray-500 underline hover:text-gray-700">Robot account: Settings → POV UI robot account</a>
                   </div>
                 </div>
                 <!-- The use-case picker. A preset picks the products; every use case of

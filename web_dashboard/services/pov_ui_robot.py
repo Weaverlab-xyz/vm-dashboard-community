@@ -41,7 +41,8 @@ class UiRobotError(Exception):
 # cannot be opened as a Gateway key, or the reverse. Must match runners/agent/dashboard_agent/__init__.py.
 SEAL_REF = "pov-ui-robot-bundle"
 
-_KEY_FMT = "pov/ui_robot/{field}"
+_KEY_FMT = "pov/ui_robot/{field}"          # where the POV page first stored it; still read
+_SETTINGS_FMT = "pov_ui_robot_{field}"    # the Settings panel's keys (see PovUiRobotFeatureConfig)
 
 # The robot signs in as ONE Pathfinder account, stored once by an administrator and shared by
 # every POV: it is an administrator of the POV tenants, and the same login opens both
@@ -57,7 +58,19 @@ _REQUIRED = {
 
 
 def _key(field: str) -> str:
+    """Where a field lives now: ``pov_ui_robot_user`` etc., the Settings panel's config keys."""
+    return _SETTINGS_FMT.format(field=field.removeprefix("robot_"))
+
+
+def _legacy_key(field: str) -> str:
     return _KEY_FMT.format(field=field)
+
+
+def _get(field: str) -> str:
+    """The stored value, or what a secret reference resolves to. Falls back to the key the
+    robot account was first stored under (written by the POV page before the Settings panel
+    existed), so an account already stored keeps working."""
+    return config_service.get(_key(field)) or config_service.get(_legacy_key(field)) or ""
 
 
 def set_credentials(values: dict) -> list[str]:
@@ -70,13 +83,14 @@ def set_credentials(values: dict) -> list[str]:
     written = []
     for field, value in values.items():
         config_service.set(_key(field), str(value or "").strip())
+        config_service.delete(_legacy_key(field))   # one home, so a stale copy cannot outlive an edit
         written.append(field)
     return written
 
 
 def credential_state() -> dict:
     """Which fields are stored, never their values."""
-    return {f: bool(config_service.get(_key(f))) for f in CREDENTIAL_FIELDS}
+    return {f: bool(_get(f)) for f in CREDENTIAL_FIELDS}
 
 
 def clear_credentials() -> None:
@@ -206,7 +220,7 @@ def preflight(db: Session, env: PovEnvironment, task: str) -> RemoteAgent:
     ps = _tenant(db, env, "password_safe")
     if not _ui_url(ps.base_url):
         raise UiRobotError(f"Password Safe tenant {ps.name!r} has no URL. Nothing was queued.")
-    if task == "integration":
+    if task in ("installer", "integration"):  # both sign in through the PRA tenant
         pra = _tenant(db, env, "pra")
         if not _ui_url(pra.base_url):
             raise UiRobotError(f"PRA tenant {pra.name!r} has no URL. Nothing was queued.")
@@ -216,8 +230,8 @@ def preflight(db: Session, env: PovEnvironment, task: str) -> RemoteAgent:
     if missing:
         raise UiRobotError(
             f"the shared robot account has no stored value for: {', '.join(missing)}. An "
-            f"administrator adds it once (PUT /api/pov/ui-robot/credentials); it is "
-            f"write-only. Nothing was queued.")
+            f"administrator sets it once in Settings > POV UI robot account (a value or a "
+            f"secret reference); it is write-only. Nothing was queued.")
     return agent
 
 
@@ -299,7 +313,7 @@ def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, lis
         raise UiRobotError("the POV environment this job belongs to is gone")
     task = agent_ui_robot_meta.normalize(meta)["task"]
 
-    stored = {f: config_service.get(_key(f)) or "" for f in CREDENTIAL_FIELDS}
+    stored = {f: _get(f) for f in CREDENTIAL_FIELDS}
     missing = [f for f in _REQUIRED[task] if not stored[f]]
     if missing:
         raise UiRobotError(
@@ -312,14 +326,16 @@ def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, lis
         "POV_ENV_ID": env.id,
         "PS_URL": _ui_url(ps.base_url),
     }
+    pra = _tenant(db, env, "pra")
     if task == "installer":
+        # Pathfinder signs in once; the session carries into Password Safe.
         bundle.update({
-            "PS_USER": stored["robot_user"],
-            "PS_PASSWORD": stored["robot_password"],
-            "PS_TOTP_SECRET": stored["robot_totp_secret"],
+            "PRA_URL": _ui_url(pra.base_url),
+            "PRA_USER": stored["robot_user"],
+            "PRA_PASSWORD": stored["robot_password"],
+            "PRA_TOTP_SECRET": stored["robot_totp_secret"],
         })
     if task == "integration":
-        pra = _tenant(db, env, "pra")
         bundle.update({
             "PRA_URL": _ui_url(pra.base_url),
             "PRA_USER": stored["robot_user"],

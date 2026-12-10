@@ -13,8 +13,12 @@ references are to the tree this page was written against, so re-check a line num
 relying on it.
 
 > **One shared robot account (2026-12-09).** The robot signs in as a single local Pathfinder
-> account that is an administrator of the POV tenants, stored once by a dashboard administrator
-> (`PUT /api/pov/ui-robot/credentials`, admin only; the POV page shows the form to admins only).
+> account that is an administrator of the POV tenants, set once by a dashboard administrator in
+> **Settings > POV UI robot account** (admin only; config keys `pov_ui_robot_user`,
+> `pov_ui_robot_password`, `pov_ui_robot_totp_secret`). Each box takes a typed value or a secret
+> reference (`aws_sm://` `azure_kv://` `gcp_sm://` `bt_safe://`), resolved when a job starts, and the
+> Secrets page can move them into a vault. `PUT /api/pov/ui-robot/credentials` still writes the same
+> keys. An account stored under the POV page's earlier key (`pov/ui_robot/<field>`) is still read.
 > It replaces the per-POV logins below, and a presenter never enters one. A tenant is chosen by
 > hostname: `https://<tenant-host>/login` is that tenant's own page, so the robot needs no
 > tenant switcher. The `integration` task creates PRA's Password Safe connection (Vault >
