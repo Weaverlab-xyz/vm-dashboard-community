@@ -541,6 +541,39 @@ What is different from the service splits, all in the first slice:
   the moved code, seven tests fail, in `test_agent_k8s_run` and others: the fake sibling they
   set on the package no longer reaches `run_k8s` or `run_ansible`.
 
+**Progress (2026-12-10): `local_secrets` moved.**
+- **The slice.** 619 lines and 28 names moved to `dashboard_agent/local_secrets.py`, from
+  eleven ranges:
+  - the local seal: `local_seal`, `local_unseal`, the AAD and ref helpers, `LocalSealError`
+    and their constants;
+  - `PasswordSafe`;
+  - the secret-file readers and `enrollment_code()`;
+  - `_refuse_sealed_in_the_wrong_place`;
+  - the `seal` subcommand.
+
+  `__init__.py` is down to 4,275 lines.
+- **Two names stayed, against the map.**
+  - `local_key` is the only writer of `_LOCAL_KEY_CACHE` (`global`), which tests set on the
+    package, so it stays with the key's state, as `_host_ncpu` did.
+  - `ENROLLMENT_CODE_FILE` is an environment setting and stays in the Configuration section;
+    the moved `enrollment_code()` reads it through `_az`.
+- **The section comment stays in the core.** The design comment on the local seal stays above
+  the key it describes, with a line saying the sealing and opening moved.
+- **Imports.** `getpass` left the core, which no longer uses it. The `cryptography` primitives
+  are imported directly (`--direct`).
+- **Through `_az`:** `local_key`, `_LOCAL_KEY_FILE`, `SEAL_EPHEMERAL_OK`, `STATE_DIR`,
+  `ENROLLMENT_CODE`, `ENROLLMENT_CODE_FILE`, `_state_dir_is_ephemeral`, `serialize`,
+  `AgentFatal`, `PolicyRefusal` and `log`.
+- **Tests.** The 36 agent test files pass 474 of 474; the full suite passes 7,023 of 7,023.
+- **A planted fault is caught, by one test.** With `_LOCAL_KEY_FILE` copied into the moved
+  code at import instead of read through `_az`, `test_the_ephemeral_refusal_has_a_lab_override`
+  fails: the key went to the wrong file.
+- **The image.** Built locally as before, it ran `seal --host` through its normal entrypoint
+  on a read-only root. The moved `_seal_command` reached the core's `local_key`, which
+  created the key in the state volume.
+  - A second container on that volume opened the token.
+  - The same token presented for another host was refused with `LocalSealError`.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
