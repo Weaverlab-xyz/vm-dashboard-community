@@ -448,6 +448,32 @@ What is different from the service splits, all in the first slice:
   - Loopback stayed refused, as `_DEFAULT_DENY` says, so the stand-in endpoint listened on
     the host's own address.
 
+**Progress (2026-12-10): `storage` moved.**
+- **The slice.** 277 lines and 14 names moved to `dashboard_agent/storage.py`: `FileShares`
+  and the Storage section (`run_storage`, the `_share_*` helpers, the two constants).
+  `__init__.py` is down to 6,328 lines.
+- **Two names stayed, against the map.** The map put `JobSecrets` and `_held` in this group
+  because clustering takes the hubs out first, and the hub that uses them most, `_secret_for`,
+  was out. They are the core's credential context: `_secret_for` calls `_held` on every path,
+  and `run_ansible` builds a `JobSecrets` too. Moving them would make the core depend on a
+  slice for its own secret handling, so they stay, and `storage` reaches them through `_az`.
+  `SHARES_FILE` stays too, because tests set it.
+- **`_az`, shown.** Six core names are read as `_az.NAME`: `log`, `AgentFatal`,
+  `PolicyRefusal`, `SHARES_FILE`, `JobSecrets` and `_held`. A new check in
+  `test_service_split` sets `dashboard_agent.SHARES_FILE` in a fresh process and shows the
+  moved `FileShares.load` reads it, and that its errors are the package's own classes. It
+  fails if `load` stops reading the package's value.
+- **The tool.** It now rewrites a string annotation naming a source global
+  (`secrets: "JobSecrets"`) to `"_az.JobSecrets"`. It used to leave the bare name, which
+  ruff reports as undefined in the new file.
+- **Tests.** The 36 agent test files pass 470 of 470; the full suite passes 7,019 of 7,019.
+- **The image.** Built locally as before (without the apt layer), it enrolled against a local
+  dashboard and ran `agent_storage` jobs on a mounted share:
+  - list, upload, fetch and delete all did what they said;
+  - a share the policy grants but `shares.yaml` lacks was refused with the moved
+    `FileShares.get` message. The core's executor caught it as its own `PolicyRefusal`, so
+    `_az` resolves to the live package in the real container.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.

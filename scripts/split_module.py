@@ -289,9 +289,31 @@ def main():
             for k, n in sorted(held.items()):
                 print(f"        {n}x {k.split('|', 2)[2][:100]}")
 
+    # A string annotation that names a source global (`secrets: "JobSecrets"`, written that way
+    # because the class is defined further down the source) is not a Name load, so nothing above
+    # sees it, and in the new file it would name something that does not exist there. Python never
+    # evaluates it, but a type checker and ruff (F821) do: write it as `"_az.JobSecrets"`.
+    ann_nodes = []
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            a = fn.args
+            ann_nodes += [x.annotation for x in a.posonlyargs + a.args + a.kwonlyargs
+                          + [a.vararg, a.kwarg] if x is not None and x.annotation is not None]
+            if fn.returns is not None:
+                ann_nodes.append(fn.returns)
+        elif isinstance(fn, ast.AnnAssign):
+            ann_nodes.append(fn.annotation)
+    str_ann = sorted({(c.lineno, c.col_offset + 1, c.value) for c in ann_nodes
+                      if isinstance(c, ast.Constant) and isinstance(c.value, str)
+                      and c.value.isidentifier() and c.value in src_names
+                      and c.value not in local_defs and c.value not in std_from})
+    if str_ann:
+        print("string annotations (rewritten to \"_az.NAME\"):", sorted({v for _, _, v in str_ann}))
+
     # rewrite shared Name loads bottom-to-top so earlier offsets stay valid
     mlines = moved.split("\n")
-    edits = sorted(((n.lineno, n.col_offset, n.id) for n in loads if n.id in shared), reverse=True)
+    edits = sorted([(n.lineno, n.col_offset, n.id) for n in loads if n.id in shared] + str_ann,
+                   reverse=True)
     for lineno, col, name in edits:
         line = mlines[lineno - 1]
         # ast gives col_offset in UTF-8 BYTES; a non-ASCII character earlier on the line
@@ -322,7 +344,7 @@ def main():
     tail = ("\n\n# Bound LAST on purpose. `_az` is only used at call time, and binding it here, after\n"
             "# every name above exists, is what lets either module be imported first without a\n"
             "# half-built partner (see the module docstring).\n"
-            + bind) if shared else ""
+            + bind) if shared or str_ann else ""
     new_src = ('"""' + header.strip() + '"""\n'
                + "".join(f"import {m}\n" for m in sorted(std & used)) + from_lines + "\n\n" + body
                + tail)
@@ -331,7 +353,7 @@ def main():
                f"# Re-exported so every `{src_stem}.NAME` (private ones included) still resolves."
                + (" The\n"
                   "# code there reaches the shared helpers THROUGH this module at call time, so a test\n"
-                  "# that patches one here still reaches it.\n" if shared else
+                  "# that patches one here still reaches it.\n" if shared or str_ann else
                   " The\n# code there reads nothing from this module.\n")
                + f"from .{new_stem} import (  # noqa: E402,F401\n{names_txt})\n")
 
