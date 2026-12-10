@@ -84,8 +84,8 @@ def run_installer():
         browser, page = _page(p)
         try:
             path, key = flows.fetch_resource_broker_installer(
-                page, env("PS_URL"), env("PS_USER"), env("PS_PASSWORD"),
-                env("PS_TOTP_SECRET", required=False), env("ROBOT_DOWNLOAD_DIR"))
+                page, env("PRA_URL"), env("PS_URL"), env("PRA_USER"), env("PRA_PASSWORD"),
+                env("PRA_TOTP_SECRET", required=False), env("ROBOT_DOWNLOAD_DIR"))
         finally:
             browser.close()
     name = storage.upload(path)

@@ -30,12 +30,13 @@ by `INSTALLER_KEY_FILE`.
 docker build -t ui-robot runners/ui-robot
 docker run --rm -v "$PWD/work:/work" \
   -e DASHBOARD_URL -e DASHBOARD_SPIFFE_JWT_FILE \
-  -e PS_URL -e PS_USER -e PS_PASSWORD -e PS_TOTP_SECRET \
+  -e PS_URL -e PRA_URL -e PRA_USER -e PRA_PASSWORD -e PRA_TOTP_SECRET \
   -e POV_ENV_ID \
   ui-robot installer
 ```
 
-`integration` additionally needs `PRA_URL`, `PRA_USER`, `PRA_PASSWORD`,
+`integration` needs the same `PRA_*` values (the account signs in once through Pathfinder, and the
+session carries into Password Safe), plus
 `PRA_TOTP_SECRET` (optional) and `PS_GROUP` (the Password Safe group named after the tenant,
 which authorizes the Application User). `PRA_EGRESS_IPS` (comma list, optional) names PRA's
 addresses up front; otherwise the robot learns them from Password Safe's User Audits.

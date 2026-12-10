@@ -11,17 +11,6 @@ import pyotp
 from .selectors import PRA, PS, need
 
 
-def _login(page, url: str, table: dict, user: str, password: str, totp_secret: str = ""):
-    page.goto(url)
-    page.fill(need(table, "login_user"), user)
-    page.fill(need(table, "login_password"), password)
-    page.click(need(table, "login_submit"))
-    if totp_secret:
-        page.fill(need(table, "login_totp"), pyotp.TOTP(totp_secret).now())
-        page.keyboard.press("Enter")
-    page.wait_for_load_state("networkidle")
-
-
 def _pra_login(page, url, user, password, totp_secret=""):
     """Sign in to ONE PRA tenant, chosen by its hostname, as the shared Pathfinder account.
 
@@ -87,21 +76,27 @@ def _confirm_tenant(page, host: str) -> str:
     return app
 
 
-def fetch_resource_broker_installer(page, url, user, password, totp_secret, download_dir):
-    """Log into Password Safe, download the RB installer, read the installer key.
+def fetch_resource_broker_installer(page, url, ps_url, user, password, totp_secret, download_dir):
+    """Download the Resource Broker installer and read its install key from Password Safe.
 
-    Returns (installer_path, installer_key).
+    Both live on Configuration > Resource Zones. The robot signs in once through Pathfinder (the
+    PRA tenant `url`; the session carries into Password Safe) and goes straight to that page.
+    Returns (installer_path, installer_key). The key is returned, never logged.
     """
-    _login(page, url, PS, user, password, totp_secret)
-    page.click(need(PS, "nav_resource_broker"))
+    app = _pra_login(page, url, user, password, totp_secret)
+    _ps_goto(page, app, "/trident/configuration/resource-zones", need(PS, "installer_download"))
     with page.expect_download(timeout=10 * 60 * 1000) as dl:
         page.click(need(PS, "installer_download"))
     download = dl.value
     path = os.path.join(download_dir, download.suggested_filename)
     download.save_as(path)
-    key = page.inner_text(need(PS, "installer_key")).strip()
+    page.click(need(PS, "installer_show_key"))
+    key_box = page.locator(need(PS, "installer_key"))
+    key_box.wait_for(timeout=15_000)
+    key = key_box.input_value().strip()
+    page.click(need(PS, "installer_key_close"))
     if not key:
-        raise RuntimeError("Installer key element was empty.")
+        raise RuntimeError("The Install Key dialog showed no key.")
     return path, key
 
 

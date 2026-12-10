@@ -1335,6 +1335,21 @@ class EPMLFeatureConfig(BaseModel):
     epml_auth_mode: str = "pat"
     epml_workload_service_name: str = ""
 
+class PovUiRobotFeatureConfig(BaseModel):
+    """The one shared login the POV UI robot (a Playwright browser on the control node) signs
+    in with, for every POV: a local Pathfinder account that administers the POV tenants.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the robot is used per POV, on demand, so the
+    panel has no enable toggle. All three are in ``SECRET_KEYS``, so the panel never returns
+    them and an untouched box leaves them alone. Each may be a typed value or a secret
+    reference (``aws_sm://`` ``azure_kv://`` ``gcp_sm://`` ``bt_safe://``), which
+    ``config_service.get`` resolves when the job bundle is built.
+    """
+    enabled: bool = True
+    pov_ui_robot_user: str = ""
+    pov_ui_robot_password: str = ""
+    pov_ui_robot_totp_secret: str = ""
+
 class PortainerFeatureConfig(BaseModel):
     """Portainer CE — both the connection to a server and the knobs for deploying a
     MANAGED one. ``portainer_url`` / ``portainer_pat`` are either typed in (bring your
@@ -2509,6 +2524,7 @@ _FEATURE_MODELS = {
     "spire_lab": SpireLabFeatureConfig,
     "workload_credentials": WorkloadCredentialsFeatureConfig,
     "bt_platform_identity": BtPlatformIdentityFeatureConfig,
+    "pov_ui_robot":   PovUiRobotFeatureConfig,
     "worker":         WorkerFeatureConfig,
     "change_windows": ChangeWindowsFeatureConfig,
 }
@@ -2525,7 +2541,7 @@ _FEATURE_MODELS = {
 _CONFIG_ONLY_FEATURES = {"vdesktops", "multi_region", "oidc", "worker",
                          "cert_lab", "spire_lab", "directories",
                          "bt_platform_identity", "spiffe",
-                         "change_windows"}
+                         "change_windows", "pov_ui_robot"}
 
 # Never returned by a feature panel's GET. The app-wide list -- see
 # secret_hygiene.SECRET_KEYS.

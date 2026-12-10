@@ -205,6 +205,77 @@ def test_an_unknown_credential_field_is_refused_not_dropped():
     db.close()
 
 
+def test_the_shared_account_lives_in_the_settings_keys_and_a_reference_resolves():
+    """One account for every POV, kept under the Settings panel's keys. A secret reference in
+    any of them is resolved when the bundle is built (config_service.get does that), so the
+    bundle holds the real value and the panel never has to."""
+    from web_dashboard.services import config_service
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    pov_ui_robot.set_credentials({"robot_user": "svc-robot"})
+    assert config_service.get("pov_ui_robot_user") == "svc-robot"
+    assert config_service.get("pov/ui_robot/robot_user") == ""
+    config_service.set("pov_ui_robot_password", "aws_sm://dashboard/robot_password")
+    real = config_service._resolve_external
+    try:
+        config_service._resolve_external = lambda raw, workgroup=None: "from-the-vault"
+        assert pov_ui_robot._get("robot_password") == "from-the-vault"
+    finally:
+        config_service._resolve_external = real
+    pov_ui_robot.set_credentials({"robot_password": "ps-pw-123456"})
+    db.close()
+
+
+def test_an_account_stored_by_the_pov_page_is_still_read():
+    """Before the Settings panel the POV page wrote pov/ui_robot/<field>. An install that
+    stored its account then must keep working until it is saved again in Settings."""
+    from web_dashboard.services import config_service
+    config_service.delete("pov_ui_robot_totp_secret")
+    config_service.set("pov/ui_robot/robot_totp_secret", "LEGACYTOTP234567")
+    try:
+        assert pov_ui_robot._get("robot_totp_secret") == "LEGACYTOTP234567"
+        assert pov_ui_robot.credential_state()["robot_totp_secret"] is True
+        pov_ui_robot.set_credentials({"robot_totp_secret": "NEWTOTP234567"})
+        assert config_service.get("pov/ui_robot/robot_totp_secret") == ""
+        assert pov_ui_robot._get("robot_totp_secret") == "NEWTOTP234567"
+    finally:
+        pov_ui_robot.set_credentials({"robot_totp_secret": ""})
+        config_service.delete("pov/ui_robot/robot_totp_secret")
+
+
+def test_the_settings_panel_is_wired_everywhere_it_has_to_be():
+    """The panel needs the model, the registry entry, the config-only entry (no toggle), the
+    secret list (so GET never returns a value and the Secrets page can move them to a vault),
+    config fields, the integrations row and the include. Missing any one fails silently."""
+    from web_dashboard.api import setup as setup_api
+    from web_dashboard.config import Settings
+    from web_dashboard.services import secret_hygiene
+    fields = ("pov_ui_robot_user", "pov_ui_robot_password", "pov_ui_robot_totp_secret")
+    assert setup_api._FEATURE_MODELS["pov_ui_robot"] is setup_api.PovUiRobotFeatureConfig
+    assert "pov_ui_robot" in setup_api._CONFIG_ONLY_FEATURES
+    for f in fields:
+        assert f in Settings.model_fields, f
+        assert f in secret_hygiene.SECRET_KEYS, f
+        assert f in setup_api.PovUiRobotFeatureConfig.model_fields, f
+    root = pathlib.Path(_ROOT) / "web_dashboard" / "templates"
+    assert (root / "settings" / "panels" / "pov_ui_robot.html").is_file()
+    assert 'settings/panels/pov_ui_robot.html' in (root / "settings.html").read_text(encoding="utf-8")
+    assert "key: 'pov_ui_robot'" in (root / "settings" / "script" / "integrations.js").read_text(encoding="utf-8")
+    panel = (root / "settings" / "panels" / "pov_ui_robot.html").read_text(encoding="utf-8")
+    for f in fields:
+        assert f"panelCfg.{f}" in panel, f
+
+
+def test_the_pov_page_has_no_robot_form():
+    """The account is one setting for every POV, so the POV page only points at Settings."""
+    root = pathlib.Path(_ROOT) / "web_dashboard"
+    page = (root / "templates" / "pov" / "detail.html").read_text(encoding="utf-8")
+    script = (root / "static" / "js" / "pov_detail.js").read_text(encoding="utf-8")
+    for gone in ("robotDraft", "saveRobotLogins", "robotFields", "robotOpen"):
+        assert gone not in page and gone not in script, gone
+    assert 'href="/settings"' in page
+
+
 def test_teardown_leaves_the_shared_account_alone():
     """The robot account belongs to every POV, so one POV's teardown must not delete it."""
     from web_dashboard.services import pov_resource_broker
@@ -215,19 +286,19 @@ def test_teardown_leaves_the_shared_account_alone():
     db.close()
 
 
-def test_the_installer_bundle_holds_ps_logins_only():
+def test_the_installer_bundle_signs_in_through_pathfinder_and_carries_no_ps_login():
     db = d.SessionLocal()
     env, _row = _ready(db)
     job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
     bundle, scrub = pov_ui_robot.bundle_for_job(db, job, "https://dash.example.com/")
-    assert bundle["PS_PASSWORD"] == "ps-pw-123456"
+    assert bundle["PRA_PASSWORD"] == "ps-pw-123456"
+    assert not any(k.startswith("PS_") and k not in ("PS_URL", "PS_GROUP") for k in bundle)
     assert bundle["DASHBOARD_URL"] == "https://dash.example.com"
     assert bundle["POV_ENV_ID"] == env.id
     from urllib.parse import urlsplit
     assert urlsplit(bundle["PS_URL"]).hostname == "pas.example.com"
     assert urlsplit(bundle["PS_URL"]).scheme == "https"
     assert "/BeyondTrust" not in bundle["PS_URL"]
-    assert not any(k.startswith("PRA_") for k in bundle)
     assert "ps-pw-123456" in scrub and "AAAABBBBCCCCDDDD" in scrub
     db.close()
 
