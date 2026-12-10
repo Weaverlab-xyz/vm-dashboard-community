@@ -170,35 +170,47 @@ def test_each_moved_module_can_be_imported_first():
 
 # -- 3. the moved code never binds a shared name at import time ---------------------------
 
+def _static_problems(mod_name, source, stem, *, need_az=True):
+    """What is wrong with one moved module, read without importing it. `stem` is what its
+    imports of the original end with (`azure_service`, or the agent package's name)."""
+    problems = []
+    tree = ast.parse(source)
+    for n in tree.body:
+        if isinstance(n, ast.ImportFrom) and (n.module or "").endswith(stem) \
+                and any(a.name != stem for a in n.names):
+            problems.append(f"{mod_name}: binds {[a.name for a in n.names]} from {stem} "
+                            f"at import time; use _az.NAME at call time")
+        if isinstance(n, ast.ImportFrom) and n.level and any(a.name == "__init__" for a in n.names):
+            # Loads the package's __init__.py a SECOND time, as its own module with its own
+            # globals: patches on the package would never reach what this module calls.
+            problems.append(f"{mod_name}: `from . import __init__` loads a second copy of the "
+                            f"package; bind the package itself as _az")
+    for n in tree.body:
+        # `_get_compute = _az._get_compute` at module level binds the REAL helper at import
+        # time, exactly like `from .azure_service import _get_compute`, and the use sites
+        # would look innocent (a global this module "defines").
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and any(
+                isinstance(x, ast.Name) and x.id == "_az" for x in ast.walk(n.value)):
+            problems.append(f"{mod_name}: line {n.lineno} aliases something from _az at "
+                            f"import time; look it up as _az.NAME where it is used")
+    # `__conditional_annotations__` is an implicit global Python 3.14's symbol table reports for a
+    # module that has annotated module-level assignments; it is the interpreter's, not a shared name.
+    # The module attributes (`__file__` …) are the new module's own, not shared names either.
+    allowed = _defined_here(tree) | set(dir(builtins)) | {"__conditional_annotations__", "__file__", "__name__",
+                                                       "__doc__", "__package__", "__spec__", "__loader__"}
+    stray = sorted(_global_refs(symtable.symtable(source, mod_name, "exec")) - allowed)
+    if stray:
+        problems.append(f"{mod_name}: uses globals it neither defines nor imports: {stray} "
+                        f"(a shared name must be written _az.NAME)")
+    if need_az and "_az" not in _defined_here(tree):
+        problems.append(f"{mod_name}: never binds _az")
+    return problems
+
+
 def test_moved_code_reaches_shared_names_only_through__az():
     problems = []
     for stem, mod_name in _pairs():
-        source = _read(_path(mod_name))
-        tree = ast.parse(source)
-        for n in tree.body:
-            if isinstance(n, ast.ImportFrom) and n.module and n.module.endswith(stem) \
-                    and any(a.name != stem for a in n.names):
-                problems.append(f"{mod_name}: binds {[a.name for a in n.names]} from {stem} "
-                                f"at import time; use _az.NAME at call time")
-        for n in tree.body:
-            # `_get_compute = _az._get_compute` at module level binds the REAL helper at import
-            # time, exactly like `from .azure_service import _get_compute`, and the use sites
-            # would look innocent (a global this module "defines").
-            if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and any(
-                    isinstance(x, ast.Name) and x.id == "_az" for x in ast.walk(n.value)):
-                problems.append(f"{mod_name}: line {n.lineno} aliases something from _az at "
-                                f"import time; look it up as _az.NAME where it is used")
-        # `__conditional_annotations__` is an implicit global Python 3.14's symbol table reports for a
-        # module that has annotated module-level assignments; it is the interpreter's, not a shared name.
-        # The module attributes (`__file__` …) are the new module's own, not shared names either.
-        allowed = _defined_here(tree) | set(dir(builtins)) | {"__conditional_annotations__", "__file__", "__name__",
-                                                           "__doc__", "__package__", "__spec__", "__loader__"}
-        stray = sorted(_global_refs(symtable.symtable(source, mod_name, "exec")) - allowed)
-        if stray:
-            problems.append(f"{mod_name}: uses globals it neither defines nor imports: {stray} "
-                            f"(a shared name must be written _az.NAME)")
-        if "_az" not in _defined_here(tree):
-            problems.append(f"{mod_name}: never binds _az")
+        problems += _static_problems(mod_name, _read(_path(mod_name)), stem)
     assert not problems, "\n  ".join([""] + problems)
 
 
@@ -579,6 +591,76 @@ def test_a_patch_on_gcp_service_reaches_the_moved_cloud_run_runner_code():
         gp._to_thread = saved
     assert seen == [cr._run_cloud_run_k8s_sync], \
         f"the patched _to_thread was not the one the moved code called: {seen}"
+
+
+# -- the remote agent: a package, split the same way ----------------------------------------
+#
+# The agent (runners/agent/dashboard_agent) is split out of its own __init__.py, so the
+# "original" is the package itself and a moved module binds it as `import dashboard_agent as
+# _az`, never `from . import __init__` (a second copy, with its own globals, that no patch
+# reaches). Importing a submodule always runs the package first, so "either first" here means
+# the package must not need the submodule finished, and the submodule must see the package
+# whole by the time anything calls it. A moved module that reads nothing from the package
+# does not bind `_az` at all. The agent runs in its own image with nothing but the stdlib, so
+# these checks run it in fresh processes with only runners/agent on the path.
+
+_AGENT_DIR = os.path.join(_ROOT, "runners", "agent")
+_AGENT_PKG = "dashboard_agent"
+_AGENT_SPLITS = ("probes",)
+
+
+def _agent_path(name):
+    return os.path.join(_AGENT_DIR, _AGENT_PKG, name + ".py")
+
+
+def _run_agent(code, tmp):
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": tmp, "AGENT_STATE_DIR": tmp,
+           "PYTHONPATH": _AGENT_DIR}
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                       env=env, cwd=tmp, timeout=300)
+    return r.returncode == 0 and "AGENT-OK" in r.stdout, (r.stdout + r.stderr)[-800:]
+
+
+def test_agent_moved_names_are_the_packages_own_objects():
+    import tempfile
+    names = {m: _top_level_names(ast.parse(_read(_agent_path(m)))) for m in _AGENT_SPLITS}
+    assert all(names.values()), f"an agent split module defines nothing: {names}"
+    for first in (_AGENT_PKG,) + tuple(f"{_AGENT_PKG}.{m}" for m in _AGENT_SPLITS):
+        code = ("import importlib\n"
+                f"importlib.import_module({first!r})\n"
+                f"import {_AGENT_PKG} as a\n"
+                f"names = {names!r}\n"
+                "bad = []\n"
+                "for m, ns in names.items():\n"
+                f"    mod = importlib.import_module({_AGENT_PKG!r} + '.' + m)\n"
+                "    if hasattr(mod, '_az') and mod._az is not a:\n"
+                "        bad.append(m + ': _az is not the package')\n"
+                "    bad += [f'{m}.{n}' for n in ns if getattr(a, n, None) is not getattr(mod, n)]\n"
+                "assert not bad, bad\n"
+                "print('AGENT-OK')\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, out = _run_agent(code, tmp)
+        assert ok, f"importing {first} first: {out}"
+
+
+def test_agent_split_took_code_out_of_the_package():
+    in_pkg = set(_top_level_names(ast.parse(_read(_agent_path("__init__")))))
+    dup = [f"{m}.{n}" for m in _AGENT_SPLITS
+           for n in _top_level_names(ast.parse(_read(_agent_path(m)))) if n in in_pkg]
+    assert not dup, f"defined in dashboard_agent/__init__.py AND in the module it moved to: {dup}"
+
+
+def test_agent_moved_code_reaches_package_names_only_through__az():
+    problems = []
+    for m in _AGENT_SPLITS:
+        source = _read(_agent_path(m))
+        tree = ast.parse(source)
+        binds = [n for n in tree.body if isinstance(n, ast.Import)
+                 and any((a.asname or a.name) == "_az" for a in n.names)]
+        if binds and not all(a.name == _AGENT_PKG for n in binds for a in n.names):
+            problems.append(f"{m}: _az must be `import {_AGENT_PKG} as _az`")
+        problems += _static_problems(m, source, _AGENT_PKG, need_az=False)
+    assert not problems, "\n  ".join([""] + problems)
 
 
 if __name__ == "__main__":
