@@ -493,6 +493,31 @@ What is different from the service splits, all in the first slice:
   No image run for this slice: `_az` in the container was shown with `storage`, and nothing
   about that path changes here.
 
+**Progress (2026-12-10): `hypervisor_actions` moved.**
+- **The slice.** 513 lines and 26 names moved to `dashboard_agent/hypervisor_actions.py`,
+  the map's group exactly. They come from five ranges:
+  - the power, snapshot and tag verbs with their tables, through `_SIBLING_KINDS`;
+  - `SIBLING_LABEL`;
+  - the sibling runner (`_demux*`, `sweep_orphans`, `_run_sibling`);
+  - `_sibling_env` and `_via_sibling`;
+  - `_run_verb`.
+
+  `__init__.py` is down to 5,441 lines.
+- **The Docker client stays in the core.** `DOCKER_SOCKET`, `_UnixHTTP` and `_engine` sit in
+  the same section but stay: the Ansible sibling uses them too, and tests patch `_UnixHTTP`.
+  `run_hypervisor` and `_kind_matches` stay for the `handlers` slice.
+- **One import at load time.** `_POWER_IMPL` lists `_power_workstation`, which lives in
+  `hypervisor_sync`, and the dict is built at import, so the new module imports it directly
+  (`--direct`). Nothing changes for patching: the dict always captured the function when it
+  was built.
+- **The tool.** Removing a range that is not the first left four blank lines where the file
+  has two. The tool now drops the extras, and the one the `storage` split left before
+  `HANDLERS` is gone.
+- **Tests.** The 36 agent test files pass 474 of 474, the same as main at the branch point
+  (main gained four since `hypervisor_sync`); the full suite passes 7,023 of 7,023.
+- **A planted fault is caught.** With the real `_engine` captured at import in the moved
+  code, the sibling-runner tests fail: their fake engine no longer reaches `_run_sibling`.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.

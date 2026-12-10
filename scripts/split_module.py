@@ -363,13 +363,20 @@ def main():
     skip = set()
     for a, b in spans:
         skip.update(range(a, b + 1))
-    out, inserted = [], False
+    out, inserted, after_gap = [], False, False
     for i, line in enumerate(lines, start=1):
         if i in skip:
             if not inserted:
                 out.extend(pointer.rstrip("\n").split("\n"))
                 inserted = True
+            after_gap = True
             continue
+        # A later range leaves the blank lines that stood before it AND those after it, four
+        # in a row where the file has two between top-level blocks. Drop the extras.
+        if after_gap and not line.strip() and len(out) >= 2 and not out[-1].strip() \
+                and not out[-2].strip():
+            continue
+        after_gap = after_gap and not line.strip()
         out.append(line)
     text, new_text = "\n".join(out), new_src
     if crlf:
