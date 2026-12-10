@@ -518,6 +518,29 @@ What is different from the service splits, all in the first slice:
 - **A planted fault is caught.** With the real `_engine` captured at import in the moved
   code, the sibling-runner tests fail: their fake engine no longer reaches `_run_sibling`.
 
+**Progress (2026-12-10): `ansible_k8s` moved.**
+- **The slice.** 599 lines and 29 names moved to `dashboard_agent/ansible_k8s.py`, from four
+  ranges:
+  - the Config Management section: `run_ansible`, `_ansible_argv`, `_vm_inventory`, the
+    pin and scope checks, `_k8s_env`;
+  - the Kubernetes constants and validators;
+  - `_k8s_step_argv`, `k8s_command` and `run_k8s`;
+  - `_shell_quote`.
+
+  `__init__.py` is down to 4,871 lines.
+- **CPU sizing stayed, against the map.** The map's 33 names included `_ANSIBLE_CPUS`,
+  `_ANSIBLE_CPUS_FALLBACK`, `_host_ncpu` and `_ansible_nano_cpus`. `_host_ncpu` is the only
+  writer of `_host_ncpu_cached` (`global`), which tests set on the package. Moving it would
+  leave it writing a variable of its own that no test sees, so the four stay together in the
+  core, beside `_run_ansible_sibling`, which tests also patch.
+- **Through `_az`:** `_run_ansible_sibling`, `_resolve_all`, `MODE`, `_JOB_DIR`,
+  `PolicyRefusal` and `RunFailure`.
+- **Tests.** The 36 agent test files pass 474 of 474, the same as main; the full suite passes
+  7,023 of 7,023.
+- **A planted fault is caught.** With the real `_run_ansible_sibling` captured at import in
+  the moved code, seven tests fail, in `test_agent_k8s_run` and others: the fake sibling they
+  set on the package no longer reaches `run_k8s` or `run_ansible`.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
