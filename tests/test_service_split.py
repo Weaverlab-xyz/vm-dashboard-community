@@ -606,7 +606,7 @@ def test_a_patch_on_gcp_service_reaches_the_moved_cloud_run_runner_code():
 
 _AGENT_DIR = os.path.join(_ROOT, "runners", "agent")
 _AGENT_PKG = "dashboard_agent"
-_AGENT_SPLITS = ("probes",)
+_AGENT_SPLITS = ("probes", "storage")
 
 
 def _agent_path(name):
@@ -661,6 +661,42 @@ def test_agent_moved_code_reaches_package_names_only_through__az():
             problems.append(f"{m}: _az must be `import {_AGENT_PKG} as _az`")
         problems += _static_problems(m, source, _AGENT_PKG, need_az=False)
     assert not problems, "\n  ".join([""] + problems)
+
+
+def test_a_patch_on_the_agent_package_reaches_the_moved_storage_code():
+    """The `_az` proof for the agent, in a fresh process. `SHARES_FILE` stays in the package
+    (tests set it), and the moved `FileShares.load` reads it as `_az.SHARES_FILE` at call
+    time, so setting it on the package changes what the moved code reads. Its errors are the
+    package's own `AgentFatal` and `PolicyRefusal`, so `except dashboard_agent.AgentFatal`
+    in the supervisor still catches them."""
+    import tempfile
+    code = ("import os\n"
+            f"import {_AGENT_PKG} as a, {_AGENT_PKG}.storage as st\n"
+            "assert st._az is a\n"
+            "good = os.path.join(os.getcwd(), 'shares.yaml')\n"
+            "open(good, 'w').write('shares:\\n  - name: lab\\n    path: /srv/lab\\n')\n"
+            "a.SHARES_FILE = good\n"
+            "shares = a.FileShares.load()\n"
+            "assert shares.names() == ['lab'], shares.names()\n"
+            "try:\n"
+            "    shares.get('other')\n"
+            "except a.PolicyRefusal as exc:\n"
+            "    assert 'unknown share' in str(exc), exc\n"
+            "else:\n"
+            "    raise AssertionError('an unknown share was not refused')\n"
+            "bad = os.path.join(os.getcwd(), 'bad.yaml')\n"
+            "open(bad, 'w').write('- just\\n- a list\\n')\n"
+            "a.SHARES_FILE = bad\n"
+            "try:\n"
+            "    a.FileShares.load()\n"
+            "except a.AgentFatal as exc:\n"
+            "    assert 'mapping' in str(exc), exc\n"
+            "else:\n"
+            "    raise AssertionError('the patched SHARES_FILE was not the one read')\n"
+            "print('AGENT-OK')\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        ok, out = _run_agent(code, tmp)
+    assert ok, out
 
 
 if __name__ == "__main__":

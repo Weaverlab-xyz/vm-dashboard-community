@@ -22,6 +22,9 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 export CHECKPOINT_DISABLE=1 TF_IN_AUTOMATION=1 TF_INPUT=0
 if [ -n "${TF_PLUGIN_CACHE_DIR:-}" ]; then mkdir -p "$TF_PLUGIN_CACHE_DIR"; fi
+# What a transient init failure looks like (see the retry below), and the base delay.
+_TRANSIENT="could not query provider registry|Client\.Timeout|i/o timeout|TLS handshake timeout|connection reset by peer|unexpected EOF|50[234] "
+TF_INIT_RETRY_S=${TF_INIT_RETRY_S:-15}
 
 terraform version
 
@@ -47,7 +50,25 @@ for d in "${dirs[@]}"; do
   checked=$((checked + 1))
   # -lockfile=readonly is not used: the modules commit no lock files, so init resolves the
   # newest provider that satisfies each constraint -- the same thing a user's init does.
-  if ! out=$(terraform -chdir="$d" init -backend=false -no-color 2>&1); then
+  #
+  # init is the one step that talks to the network, and registry.terraform.io sometimes
+  # does not answer in time ("Client.Timeout exceeded while awaiting headers"), which
+  # failed this check on a PR that touched no Terraform. Terraform's own retry is two
+  # quick attempts. So an init whose output names a registry or network failure is tried
+  # again, three times in all, 15s and then 30s apart. Anything else (a bad constraint, a
+  # missing provider, a syntax error) fails at once: retrying it would only be slower.
+  attempt=1
+  while :; do
+    out=$(terraform -chdir="$d" init -backend=false -no-color 2>&1)
+    rc=$?
+    [ "$rc" -eq 0 ] && break
+    [ "$attempt" -ge 3 ] && break
+    grep -qE "$_TRANSIENT" <<<"$out" || break
+    echo "init in $d hit a registry/network error (attempt $attempt of 3); retrying in $((attempt * TF_INIT_RETRY_S))s"
+    sleep $((attempt * TF_INIT_RETRY_S))
+    attempt=$((attempt + 1))
+  done
+  if [ "$rc" -ne 0 ]; then
     echo "$out"
     echo "::endgroup::"
     echo "::error file=$d::terraform init failed in $d"
