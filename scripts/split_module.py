@@ -128,7 +128,7 @@ def _uncovered_loads(tree):
     return uncovered
 
 
-def _import_time_names(tree):
+def _import_time_names(tree, lazy_annotations=False):
     """Names read when the module is IMPORTED, not when a function runs.
 
     That is every module-level statement plus, for each def, the parts Python evaluates as it is
@@ -150,11 +150,14 @@ def _import_time_names(tree):
                 a = st.args
                 for d in a.defaults + [x for x in a.kw_defaults if x is not None]:
                     loads(d)
-                for arg in a.posonlyargs + a.args + a.kwonlyargs + [x for x in (a.vararg, a.kwarg) if x]:
-                    if arg.annotation is not None:
-                        loads(arg.annotation)
-                if st.returns is not None:
-                    loads(st.returns)
+                # Under `from __future__ import annotations` (which the new file then repeats)
+                # an annotation is a string nobody evaluates, so it reads nothing at import.
+                if not lazy_annotations:
+                    for arg in a.posonlyargs + a.args + a.kwonlyargs + [x for x in (a.vararg, a.kwarg) if x]:
+                        if arg.annotation is not None:
+                            loads(arg.annotation)
+                    if st.returns is not None:
+                        loads(st.returns)
             elif isinstance(st, ast.ClassDef):
                 for d in st.decorator_list + st.bases + [k.value for k in st.keywords]:
                     loads(d)
@@ -248,7 +251,11 @@ def main():
                     std_from[al.asname or al.name] = ("." * st.level + st.module, al.name, al.asname)
     reimport = sorted(u for u in shared if u in std_from)
     shared = [u for u in shared if u not in std_from]
-    at_import = sorted(set(shared) & _import_time_names(tree))
+    # The source's own `from __future__ import annotations` (the remote agent has one): the moved
+    # code was written for annotations that are never evaluated, so the new file gets the same line.
+    lazy = any(isinstance(st, ast.ImportFrom) and st.module == "__future__"
+               and any(a.name == "annotations" for a in st.names) for st in src_tree.body)
+    at_import = sorted(set(shared) & _import_time_names(tree, lazy))
 
     print(f"moved: {sum(b - a + 1 for a, b in spans)} lines | defines {len(local_defs)} names")
     print("shared names (rewritten to _az.NAME):", shared)
@@ -346,6 +353,7 @@ def main():
             "# half-built partner (see the module docstring).\n"
             + bind) if shared or str_ann else ""
     new_src = ('"""' + header.strip() + '"""\n'
+               + ("from __future__ import annotations\n\n" if lazy else "")
                + "".join(f"import {m}\n" for m in sorted(std & used)) + from_lines + "\n\n" + body
                + tail)
     names_txt = "".join(f"    {n},\n" for n in sorted(local_defs))

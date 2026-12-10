@@ -31,7 +31,7 @@ import ast
 import os
 import re
 import sys
-from _agent_src import agent_source  # noqa: E402
+from _agent_src import agent_files  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _WEB = os.path.join(_ROOT, "web_dashboard")
@@ -486,6 +486,20 @@ def test_the_envelope_dispatch_has_no_fall_through_default():
                 "an `else: return ...` is a fall-through default wearing a different hat")
 
 
+def _agent_function_source(name):
+    """One top-level function's source, from whichever agent file defines it. Found with
+    ast rather than by slicing up to the next definition, so it does not depend on what
+    sits after the function or on which module of the package holds it."""
+    found = []
+    for path in agent_files():
+        text = _read(path)
+        for node in ast.parse(text).body:
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                found.append(ast.get_source_segment(text, node))
+    assert len(found) == 1, f"expected one {name} in the agent, found {len(found)}"
+    return found[0]
+
+
 def test_the_gateway_envelope_carries_the_action_the_agent_reads():
     """The two sides of one wire, pinned together.
 
@@ -498,9 +512,7 @@ def test_the_gateway_envelope_carries_the_action_the_agent_reads():
                            "GATEWAY_META_KEYS")
     assert "gateway_action" in keys, "the envelope must carry the action"
 
-    agent_src = agent_source()
-    handler = agent_src[agent_src.index("def run_gateway("):]
-    handler = handler[:handler.index("\nHANDLERS")]
+    handler = _agent_function_source("run_gateway")
     for key in keys:
         assert f'payload.get("{key}")' in handler, (
             f"agent_gateway_meta sends {key!r} but run_gateway never reads it")

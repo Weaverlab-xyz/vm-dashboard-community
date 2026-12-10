@@ -606,7 +606,8 @@ def test_a_patch_on_gcp_service_reaches_the_moved_cloud_run_runner_code():
 
 _AGENT_DIR = os.path.join(_ROOT, "runners", "agent")
 _AGENT_PKG = "dashboard_agent"
-_AGENT_SPLITS = ("probes", "storage", "hypervisor_sync", "hypervisor_actions", "ansible_k8s", "local_secrets")
+_AGENT_SPLITS = ("probes", "storage", "hypervisor_sync", "hypervisor_actions", "ansible_k8s", "local_secrets",
+                 "handlers")
 
 
 def _agent_path(name):

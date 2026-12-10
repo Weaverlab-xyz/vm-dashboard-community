@@ -574,6 +574,46 @@ What is different from the service splits, all in the first slice:
   - A second container on that volume opened the token.
   - The same token presented for another host was refused with `LocalSealError`.
 
+**Progress (2026-12-10): `handlers` moved.**
+- **The slice.** 434 lines and 10 names moved to `dashboard_agent/handlers.py`:
+  - `HypervisorConnections` with `CONNECTIONS_FILE`;
+  - `run_hypervisor` with `_kind_matches`;
+  - `run_ui_robot`;
+  - the Gateway: `GATEWAY_CONTAINER`, `_gateway_container_id`, `_remove_gateway`,
+    `run_gateway`;
+  - `JobSlots`.
+
+  `__init__.py` is down to 3,850 lines.
+- **Scoped from the map's row, not from a re-run of the clustering.** The map script reads
+  only `__init__.py`, so calls from the modules already split out are invisible to it. Its
+  idea of a hub has drifted (`_JOB_DIR` no longer counts as one), and its current grouping
+  pulls in names that belong elsewhere. Several things the clustering now groups here stay:
+  - `HANDLERS` is built at import from every module's handlers, the not-yet-moved
+    `run_discovery` among them. The supervisor dispatches through it.
+  - `_JOB_DIR` and the sibling HostConfigs and memory limits belong to the core's
+    `_run_ansible_sibling`.
+  - `GATEWAY_SEAL_REF` and `UI_ROBOT_SEAL_REF` are read by `Dashboard`.
+  - The job-type constants (`CONCURRENT_JOB_TYPE`, `ROBOT_JOB_TYPE`, `CONTROL_JOB_TYPES`)
+    stay in their sections.
+  - `JobSecrets`, `_held` and `_checkin_all` stay as the credential context, as in `storage`.
+- **The tool.** The agent has `from __future__ import annotations`, so its annotations are
+  never evaluated. The tool now repeats that line in the new module and no longer counts an
+  annotation as an import-time read in that case. Without that, `policy: Policy` on
+  `run_hypervisor` stopped the split.
+- **A test that read source by position.** `test_the_gateway_envelope_carries_the_action_the_agent_reads`
+  sliced the text from `def run_gateway(` to `\nHANDLERS`, so it depended on the two being
+  adjacent in one file. It now finds `run_gateway` with `ast` in whichever agent file defines
+  it, and still fails when the agent reads a renamed key.
+- **Tests.** The 36 agent test files pass 476 of 476, the same as main at the branch point;
+  the full suite passes 7,025 of 7,025.
+- **A planted fault is caught.** With `POLICY` copied into the moved code at import, five
+  tests in `test_agent_concurrent_runs` and `test_agent_control_jobs` fail. Capturing
+  `_engine` the same way is not caught, and need not be: no test replaces `_engine`, because
+  they patch the pinned `_UnixHTTP` under it.
+- **The image.** It enrolled against a local dashboard and leased through the moved `JobSlots`.
+  It ran an `agent_discover` job against a stand-in Proxmox endpoint, and the dashboard
+  stored the finding.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
