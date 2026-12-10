@@ -593,20 +593,6 @@ def test_a_held_queue_claim_refuses_a_second_request_and_a_stale_one_is_taken():
     db.close()
 
 
-if __name__ == "__main__":
-    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    failures = 0
-    for fn in fns:
-        try:
-            fn()
-            print(f"ok   {fn.__name__}")
-        except Exception as e:  # noqa: BLE001
-            failures += 1
-            print(f"FAIL {fn.__name__}: {e!r}")
-    print(f"\n{len(fns) - failures}/{len(fns)} passed")
-    sys.exit(1 if failures else 0)
-
-
 def test_the_installer_calls_the_configured_dashboard_url_not_the_agent_host():
     db = d.SessionLocal()
     env, _row = _ready(db)
@@ -628,3 +614,17 @@ def test_the_installer_is_refused_without_a_dashboard_url_and_integration_is_not
     finally:
         config_service.set("pov_ui_robot_dashboard_url", "https://pov.example.com/")
         db.close()
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failures = 0
+    for fn in fns:
+        try:
+            fn()
+            print(f"ok   {fn.__name__}")
+        except Exception as e:  # noqa: BLE001
+            failures += 1
+            print(f"FAIL {fn.__name__}: {e!r}")
+    print(f"\n{len(fns) - failures}/{len(fns)} passed")
+    sys.exit(1 if failures else 0)
