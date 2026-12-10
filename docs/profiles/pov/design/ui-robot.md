@@ -19,6 +19,10 @@ relying on it.
 > reference (`aws_sm://` `azure_kv://` `gcp_sm://` `bt_safe://`), resolved when a job starts, and the
 > Secrets page can move them into a vault. `PUT /api/pov/ui-robot/credentials` still writes the same
 > keys. An account stored under the POV page's earlier key (`pov/ui_robot/<field>`) is still read.
+> The same panel holds **Dashboard URL for the robot** (`pov_ui_robot_dashboard_url`): the address the
+> `installer` task calls to upload the installer and stage its key. It must be the UI/API host, not the
+> agent host, which serves only `/api/agent/*` and answers anything else with a bare 404. The installer
+> is refused, with that field named, while it is blank.
 > It replaces the per-POV logins below, and a presenter never enters one. A tenant is chosen by
 > hostname: `https://<tenant-host>/login` is that tenant's own page, so the robot needs no
 > tenant switcher. The `integration` task creates PRA's Password Safe connection (Vault >

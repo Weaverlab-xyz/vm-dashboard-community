@@ -51,6 +51,14 @@ _SETTINGS_FMT = "pov_ui_robot_{field}"    # the Settings panel's keys (see PovUi
 CREDENTIAL_FIELDS = ("robot_user", "robot_password", "robot_totp_secret")
 
 # What each task cannot run without. The TOTP secret is optional: an account without MFA has none.
+_DASHBOARD_URL_KEY = "pov_ui_robot_dashboard_url"
+
+
+def robot_dashboard_url() -> str:
+    """Where the robot calls the dashboard's API (installer upload, key staging); blank if unset."""
+    return (config_service.get(_DASHBOARD_URL_KEY) or "").strip().rstrip("/")
+
+
 _REQUIRED = {
     "installer": ("robot_user", "robot_password"),
     "integration": ("robot_user", "robot_password"),
@@ -232,6 +240,11 @@ def preflight(db: Session, env: PovEnvironment, task: str) -> RemoteAgent:
             f"the shared robot account has no stored value for: {', '.join(missing)}. An "
             f"administrator sets it once in Settings > POV UI robot account (a value or a "
             f"secret reference); it is write-only. Nothing was queued.")
+    if task == "installer" and not robot_dashboard_url().lower().startswith(("http://", "https://")):
+        raise UiRobotError(
+            "the robot has no dashboard URL to upload the installer through. Set Settings > "
+            "POV UI robot account > Dashboard URL for the robot to the address you open this "
+            "dashboard at (not the agent host). Nothing was queued.")
     return agent
 
 
@@ -322,7 +335,10 @@ def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, lis
     ps = _tenant(db, env, "password_safe")
     bundle = {
         "ROBOT_TASK": task,
-        "DASHBOARD_URL": dashboard_url.rstrip("/"),
+        # The installer task calls the dashboard's own API, which the agent host does not serve,
+        # so it gets the configured UI/API address; the audience is only the fallback.
+        "DASHBOARD_URL": (robot_dashboard_url() if task == "installer" else "")
+                         or dashboard_url.rstrip("/"),
         "POV_ENV_ID": env.id,
         "PS_URL": _ui_url(ps.base_url),
     }

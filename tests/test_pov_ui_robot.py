@@ -77,6 +77,8 @@ def _ready(db):
     env = _env(db, broker_agent_id=row.id, ps_tenant_id=ps["id"], pra_tenant_id=pra["id"])
     pov_ui_robot.set_credentials({"robot_user": "svc-robot", "robot_password": "ps-pw-123456",
                                   "robot_totp_secret": "AAAABBBBCCCCDDDD"})
+    from web_dashboard.services import config_service
+    config_service.set("pov_ui_robot_dashboard_url", "https://pov.example.com/")
     return env, row
 
 
@@ -293,7 +295,7 @@ def test_the_installer_bundle_signs_in_through_pathfinder_and_carries_no_ps_logi
     bundle, scrub = pov_ui_robot.bundle_for_job(db, job, "https://dash.example.com/")
     assert bundle["PRA_PASSWORD"] == "ps-pw-123456"
     assert not any(k.startswith("PS_") and k not in ("PS_URL", "PS_GROUP") for k in bundle)
-    assert bundle["DASHBOARD_URL"] == "https://dash.example.com"
+    assert bundle["DASHBOARD_URL"] == "https://pov.example.com"  # the Settings value
     assert bundle["POV_ENV_ID"] == env.id
     from urllib.parse import urlsplit
     assert urlsplit(bundle["PS_URL"]).hostname == "pas.example.com"
@@ -603,3 +605,26 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {e!r}")
     print(f"\n{len(fns) - failures}/{len(fns)} passed")
     sys.exit(1 if failures else 0)
+
+
+def test_the_installer_calls_the_configured_dashboard_url_not_the_agent_host():
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
+    bundle, _scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    assert bundle["DASHBOARD_URL"] == "https://pov.example.com"
+    db.close()
+
+
+def test_the_installer_is_refused_without_a_dashboard_url_and_integration_is_not():
+    from web_dashboard.services import config_service
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    config_service.set("pov_ui_robot_dashboard_url", "")
+    try:
+        msg = _refusal(lambda: pov_ui_robot.queue(db, env, task="installer", created_by="t"))
+        assert "Dashboard URL for the robot" in msg and msg.endswith("Nothing was queued.")
+        pov_ui_robot.queue(db, env, task="integration", created_by="t")  # never calls the dashboard
+    finally:
+        config_service.set("pov_ui_robot_dashboard_url", "https://pov.example.com/")
+        db.close()

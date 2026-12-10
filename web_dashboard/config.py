@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     pov_ui_robot_user: str = ""
     pov_ui_robot_password: str = ""
     pov_ui_robot_totp_secret: str = ""  # blank when the account has no MFA
+    # The address the robot calls to upload the installer and stage its key: the dashboard's
+    # UI/API host. NOT the agent host, which forwards /api/agent/* only (a bare 404 elsewhere).
+    pov_ui_robot_dashboard_url: str = ""
     # Skytap authenticates with HTTP Basic: username + an API SECURITY TOKEN from the
     # account page. NOT the account password — that is the single most common setup
     # mistake, so the Settings panel and the 401 message both say so.
