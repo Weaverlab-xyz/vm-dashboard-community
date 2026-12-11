@@ -279,6 +279,48 @@ def test_apply_directory_and_functional_account_outcomes():
     assert bad["results"][0]["status"] == "failed"
 
 
+def test_apply_creates_the_ad_functional_account_from_a_typed_login():
+    db = d.SessionLocal()
+    env = _env(db)
+    orig = (ps_api_service.get_platform_id,
+            ps_api_service.create_functional_account_on_platform,
+            ps_api_service.ensure_directory)
+    seen = {}
+
+    async def _pid(name, tenant=None):
+        seen["platform"] = name
+        return 12
+
+    async def _fa(**kw):
+        seen["fa"] = kw
+        return 77
+
+    async def _dir(**kw):
+        seen["dir"] = kw
+        return {"id": 1, "domain": kw["domain"], "created": True}
+
+    ps_api_service.get_platform_id = _pid
+    ps_api_service.create_functional_account_on_platform = _fa
+    ps_api_service.ensure_directory = _dir
+    opts = {"domain": "a.test", "workgroup": "POV",
+            "ad_username": "svc@a.test", "ad_password": "s3cret"}
+    try:
+        out = _run(b.apply(db, env, ["directories"], opts))
+        partial = _run(b.apply(db, env, ["directories"], {**opts, "ad_password": ""}))
+    finally:
+        (ps_api_service.get_platform_id,
+         ps_api_service.create_functional_account_on_platform,
+         ps_api_service.ensure_directory) = orig
+    got = {r["key"]: r["status"] for r in out["results"]}
+    assert got == {"functional_accounts:ad": "created", "directories": "created"}
+    assert seen["platform"] == b.AD_PLATFORM
+    assert seen["fa"]["account_name"] == "svc@a.test"
+    assert seen["dir"]["functional_account_id"] == 77
+    # The password reaches Password Safe and nothing the operator sees.
+    assert "s3cret" not in repr(out)
+    assert partial["results"][0]["status"] == "skipped"
+
+
 def test_plan_refuses_an_unreachable_tenant():
     db = d.SessionLocal()
     env = _env(db)

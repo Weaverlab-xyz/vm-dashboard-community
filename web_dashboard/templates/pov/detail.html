@@ -755,8 +755,12 @@
                        class="border border-gray-200 rounded px-2 py-1 text-xs">
                 <input type="text" x-model="psOpts.workgroup" placeholder="Workstream (Password Safe workgroup)"
                        class="border border-gray-200 rounded px-2 py-1 text-xs">
-                <input type="text" x-model="psOpts.functional_account_id" placeholder="AD functional account id"
-                       class="border border-gray-200 rounded px-2 py-1 text-xs">
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input type="text" x-model="psOpts.ad_username" placeholder="AD username or UPN (functional account)"
+                       autocomplete="off" class="border border-gray-200 rounded px-2 py-1 text-xs">
+                <input type="password" x-model="psOpts.ad_password" placeholder="AD password"
+                       autocomplete="new-password" class="border border-gray-200 rounded px-2 py-1 text-xs">
               </div>
               <p class="text-[11px] text-gray-400">Console only, no API to create them:
                 <span x-text="psPlan ? psPlan.manual.map(m => m.step).join(', ') : ''"></span></p>
