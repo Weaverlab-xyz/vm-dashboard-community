@@ -125,6 +125,13 @@ interval old. It also fed the staleness test that gates the power buttons, so a 
 failure the next property exists to prevent, reintroduced by the thing meant to make the
 page cheaper.
 
+**Guest rows follow the environment.** A whole-environment Start or Suspend re-reads each guest
+row when it finishes, and the sweep does the same for a POV already suspended whose guests still
+read `running`. The environment's settled state stays authoritative; the guest read is best
+effort. A single guest can also be started or suspended from the **Power** column on the **VMs**
+tab. It rides the same `pov_env_power` job, so the one-job-per-POV rule applies, and it leaves
+Password Safe power attributes alone because they follow the whole environment.
+
 **Both power buttons show while a reading is stale.** Gating Start on a remembered runstate
 is what hid it from every POV the platform had suspended: the cost feature working exactly
 as designed removed the control needed to undo it.
