@@ -651,6 +651,40 @@ What is different from the service splits, all in the first slice:
 - **Next.** The Dashboard client and the supervisor were left out of the map on purpose.
   The clustering is re-run on what remains, now that the slices are out of the graph.
 
+**The clustering, re-run (2026-12-11).** 80 runs on what `__init__.py` still holds: Louvain
+seeds 0 to 19 at hub thresholds 6, 8, 10 and 12. Calls from the split-out modules now count
+toward a name's callers; the first map read only `__init__.py` and could not see them. The
+groups that would not settle in the first map now do:
+
+| Group | Together in | Holds |
+|---|---|---|
+| Dashboard client | 99–100% of runs | `Dashboard`, keypairs and SPIRE/JWT-SVID reading; request signing and sealed-response opening beside it |
+| Run loop | 100% | `execute` and `Reporter` with `HANDLERS`; separately `main`, `Identity`, `maybe_reattest` and `_preflight` |
+| Lifecycle control | 81% (`run_control` with `finish_pending_control`) | the control jobs, their checks and the control files |
+
+The client never shares a group with the supervisor. Decided: two more slices, `control` and
+then `client`. The run loop stays in `__init__.py`: it is the package's entry point, it reads
+28 core names, and the pinned `POLICY` is declared in the middle of it.
+
+**Progress (2026-12-11): `control` moved.**
+- **The slice.** 184 lines and 15 names moved to `dashboard_agent/control.py`: the job types
+  (`CONTROL_JOB_TYPES`), `HandedOff`, `check_control_request` and its patterns,
+  `k8s_signature_state`, the control-file helpers, `updater_present`, `run_control` and
+  `finish_pending_control`. `__init__.py` is down to 2,816 lines.
+- **What stays.** The pinned `SLOTS` declaration sat inside the section; it stays in the
+  core, after the re-export. The moved code reads only five core names through `_az`:
+  `AGENT_VERSION`, `CONTROL_DIR`, `SLOTS`, `PolicyRefusal` and `RunFailure`. `re` left the
+  core's imports with the code that used it.
+- **Tests.** The 36 agent test files pass 476 of 476, the same as main at the branch point,
+  and the split checks pass 24 of 24. The full suite passes 7,026 of 7,026.
+- **Planted faults are caught.** With `CONTROL_DIR` read from the environment at import in
+  the moved code, nine tests in `test_agent_control_jobs` and `test_k8s_image_signature`
+  fail. With a module-level `SLOTS` instead of the package's,
+  `test_a_docker_stop_hands_the_job_off_without_completing_it` fails.
+- **The image.** It enrolled against a local dashboard and leased seven times, each lease
+  reporting `updater_present` and `k8s_signature_state` from the moved code, and ran an
+  `agent_discover` job.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
