@@ -149,11 +149,12 @@ is the operator-facing flow. Update both when adding a target.
 
 ### Splitting a large service module
 
-`services/azure_service.py`, `gcp_service.py`, `aws_service.py`, `k8s_service.py` and
-`cloud_database_service.py` are 5,000–6,000 lines each and are being split into sibling
-modules one section at a time (`_SPLITS` in `tests/test_service_split.py` lists the ones
-done so far). Callers and tests keep using `azure_service.NAME`: the original re-exports every
-moved name, as the same object.
+Large modules are split into sibling modules one section at a time. `services/azure_service.py`,
+`gcp_service.py`, `aws_service.py`, `k8s_service.py` and `cloud_database_service.py` have
+all had sections moved out, and so has the remote agent (below). `_SPLITS` and
+`_AGENT_SPLITS` in `tests/test_service_split.py` list every module split out so far. Callers
+and tests keep using `azure_service.NAME`: the original re-exports every moved name, as the
+same object.
 
 The rule that makes a move safe is that the moved code looks shared helpers up as
 `_az.NAME` **at call time** (`_az` is the original module, bound at the bottom of the new
@@ -180,8 +181,21 @@ Three small things the tool cannot decide for you. A moved annotation like `Opti
 rewritten to `_az.Optional`: Python 3.12 evaluates annotations when the `def` runs, before `_az`
 exists, so the new file imports `Optional` itself and starts with `from __future__ import
 annotations`. A local variable named `_az` in the moved code is refused (it would shadow the alias).
-And the maps for the modules still to split are in
+How the maps were found, and how each split went, is in
 [docs/design/module-splits.md](docs/design/module-splits.md).
+
+The remote agent (`runners/agent/dashboard_agent/`) is a package, and the tool has a mode for
+it: give it the package's `__init__.py` as the source. Three things differ from a service:
+- **`_az` is the package.** The new module binds `import dashboard_agent as _az`.
+  `from . import __init__` would load a second copy of the agent, with its own settings,
+  and every patch on the package would miss it.
+- **Settings stay in the core.** Most names agent tests set are module-level settings and
+  state (`POLICY`, `STATE_DIR`, `MODE`, `SLOTS`, ...). They stay in `__init__.py`, and so
+  does any function that rebinds one with `global`.
+- **Tests read source through `tests/_agent_src.py`.** A test that scans the agent's source
+  uses `agent_source()` or `agent_files()`, which cover the whole package. A test that cuts
+  the text between two definitions breaks once they sit in different files; find the
+  function with `ast` instead.
 
 One more gate is keyed by file: `scripts/ci/pyright_baseline.json`. The pyright ratchet records
 known findings per file, so a baselined finding that sits in the moved block shows up as a *new*

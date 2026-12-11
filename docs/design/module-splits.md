@@ -1,15 +1,17 @@
 # Splitting the next large modules
 
-> **Audience:** contributor · **Profile:** `both` · **Read this when:** you want to know how `cloud_database_service.py` and `k8s_service.py` were split, or why `runners/agent/agent.py` is not split yet.
+> **Audience:** contributor · **Profile:** `both` · **Read this when:** you want to know how `cloud_database_service.py`, `k8s_service.py` and the remote agent were split, or are about to split another large module.
 
 Azure, AWS and GCP service modules have each been split with `scripts/split_module.py` (see
 CONTRIBUTING.md, "Splitting a large service module"). This note began as the analysis for
 the three that remained: a proposed map for each, the risks the call graph and the tests
 exposed, and the order to do them in. It now also records how each slice went.
 
-**Status (2026-12-07):** `cloud_database_service.py` (5,404 → 1,216 lines, two rounds) and
-`k8s_service.py` (4,904 → 1,569) are done; each section ends with its progress notes.
-`runners/agent/agent.py` is still deferred until the prerequisites in its section are met.
+**Status (2026-12-11):** all three are done; each section ends with its progress notes.
+- `cloud_database_service.py`: 5,404 → 1,216 lines, in two rounds.
+- `k8s_service.py`: 4,904 → 1,569.
+- The remote agent: `runners/agent/agent.py`, 6,936 lines, became the `dashboard_agent`
+  package once its prerequisites were met. Ten slices took `__init__.py` to 2,111 lines.
 
 ## How the maps were found
 
@@ -243,7 +245,7 @@ the core this map predicted (errors, config readers, `resolve_kubeconfig`, `_to_
 integration registration, the Password Safe rotator, the dashboard's SPIFFE identity and Entra
 federation, with the re-export blocks.
 
-## `runners/agent/agent.py` — not yet (6,936 lines)
+## `runners/agent/agent.py` — split (6,936 lines)
 
 The call graph would split it. Three things stood in the way. Re-checked on 2026-12-07,
 before planning the prerequisites, two turned out smaller than first written.
