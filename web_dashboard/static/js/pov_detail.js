@@ -28,7 +28,7 @@
       // what the last apply reported. Nothing is written until applyPsBootstrap().
       psPlan: null,
       psPick: {},
-      psOpts: { domain: '', workgroup: '', functional_account_id: '', groups: '' },
+      psOpts: { domain: '', workgroup: '', ad_username: '', ad_password: '', groups: '' },
       psBootResult: null,
       psRules: [],
       psRule: '',
@@ -855,8 +855,7 @@
           const o = this.psOpts;
           const options = {
             domain: o.domain, workgroup: o.workgroup,
-            functional_account_id: o.functional_account_id
-              ? Number(o.functional_account_id) : null,
+            ad_username: o.ad_username, ad_password: o.ad_password,
             groups: o.groups ? o.groups.split(',').map(s => s.trim()).filter(Boolean) : [],
           };
           const res = await this.apiFetch(
@@ -870,6 +869,7 @@
           }
           this.psBootResult = data.results || [];
           this.psPlan = null;
+          this.psOpts.ad_password = '';   // never kept in the page once sent
         } catch (e) {
           this.error = 'Could not set up this POV\'s Password Safe tenant.';
         } finally {

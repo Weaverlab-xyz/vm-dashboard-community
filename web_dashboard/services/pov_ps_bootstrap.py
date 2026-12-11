@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 # Runbook step 11 names no fixed groups, so these are defaults the operator can edit.
 DEFAULT_GROUPS = ("POV Requestors", "POV Approvers")
 
+# The built-in platform an AD functional account is created on.
+AD_PLATFORM = "Active Directory"
+
 MANUAL = (
     ("Resource zone / broker", "no write endpoint; Configure Zones in the console"),
     ("Access policies", "read-only in the API; create in the console"),
@@ -57,7 +60,7 @@ async def plan(db: Session, env: PovEnvironment) -> dict:
              "defaults": {"groups": list(DEFAULT_GROUPS)}},
             {"key": "directories", "label": "AD directory managed system",
              "needed": gap("directories"),
-             "inputs": ["domain", "workgroup", "functional_account_id"]},
+             "inputs": ["domain", "workgroup", "ad_username", "ad_password"]},
         ],
         "manual": [{"step": s, "detail": d} for s, d in MANUAL],
     }
@@ -109,13 +112,28 @@ async def apply(db: Session, env: PovEnvironment, keys, options: dict = None) ->
 
     if "directories" in wanted:
         domain = str(opts.get("domain") or "").strip()
-        fa_id = opts.get("functional_account_id")
         workgroup = str(opts.get("workgroup") or "").strip()
-        if not (domain and fa_id and workgroup):
+        fa_id = opts.get("functional_account_id")
+        username = str(opts.get("ad_username") or "").strip()
+        password = str(opts.get("ad_password") or "")
+        if not (domain and workgroup and (fa_id or (username and password))):
             add("directories", "skipped",
-                "name the domain, its workgroup and the AD functional account")
+                "name the domain, its workgroup and either an AD username and password "
+                "or an existing functional account id")
         else:
             try:
+                if not fa_id:
+                    # Create (or reuse) the AD functional account from the typed login.
+                    # Same unique tuple as every other functional account, so a retry
+                    # resolves to the one already there instead of minting a second.
+                    pid = await ps_api_service.get_platform_id(AD_PLATFORM, api)
+                    fa_id = await ps_api_service.create_functional_account_on_platform(
+                        platform_id=int(pid), account_name=username,
+                        display_name=f"pov-{env.name}-ad", password=password,
+                        description=(f"Created by the VM dashboard for POV {env.name} "
+                                     f"to manage its Active Directory."),
+                        tenant=api)
+                    add("functional_accounts:ad", "created", username)
                 out = await ps_api_service.ensure_directory(
                     workgroup=workgroup, domain=domain, functional_account_id=int(fa_id),
                     port=int(opts.get("port") or 389),

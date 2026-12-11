@@ -218,7 +218,7 @@ read is a read, and Process re-runs their rule.
 On a fresh tenant most rows read `none`. **Set up missing items**, under the readiness
 rows, previews and then creates what the public API allows: user groups (step 11),
 functional accounts per guest OS (step 7) and the AD directory managed system (step 8,
-which needs the domain, its workgroup and the AD functional account's id typed in). It is
+which needs the domain, its workgroup and the AD login (username or UPN and password) typed in; the AD functional account is created from that login, or reused if it already exists). It is
 find-before-create, so pressing it again reports `exists` and mints nothing, and it is
 never run automatically. The directory body is documented but not yet verified live; if
 Password Safe rejects it, the message is shown and step 8 stays a console task.
