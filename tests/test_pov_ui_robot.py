@@ -650,18 +650,18 @@ def test_the_robot_account_is_re_pinned_and_expired_clients_are_revoked():
     db = d.SessionLocal()
     env, _row = _ready(db)
     job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
-    first, _s = pov_ui_robot.mint_job_client(db, job)
-    user = db.query(User).filter(User.username == pov_ui_robot.ROBOT_SERVICE_ACCOUNT).first()
+    first, _s = pov_ui_robot.mint_job_client(db, job, env)
+    user = db.query(User).filter(User.username == pov_ui_robot.robot_account_name(env)).first()
     user.permissions_dict = {"vms": ["read", "write"]}          # a hand edit that widens it
     row = db.query(OAuthClient).filter(OAuthClient.client_id == first).first()
     row.secret_expires_at = utcnow() - timedelta(minutes=1)    # that job's secret has lapsed
     db.commit()
-    second, _s = pov_ui_robot.mint_job_client(db, job)
+    second, _s = pov_ui_robot.mint_job_client(db, job, env)
     db.expire_all()
     assert first != second
     assert db.query(OAuthClient).filter(OAuthClient.client_id == first).first().is_active is False
     assert db.query(OAuthClient).filter(OAuthClient.client_id == second).first().is_active is True
-    user = db.query(User).filter(User.username == pov_ui_robot.ROBOT_SERVICE_ACCOUNT).first()
+    user = db.query(User).filter(User.username == pov_ui_robot.robot_account_name(env)).first()
     assert user.permissions_dict == pov_ui_robot.ROBOT_PERMISSIONS
     db.close()
 
@@ -672,6 +672,53 @@ def test_the_robot_prefers_the_client_secret_over_the_agents_svid():
     fn = src[src.index("def _dashboard"):src.index("def run_installer")]
     assert fn.index("DASHBOARD_CLIENT_SECRET") < fn.index("from_spiffe_svid"), (
         "the agent always sets DASHBOARD_SPIFFE_JWT_FILE, so the secret must be checked first")
+
+
+def test_the_robot_account_reaches_only_its_own_pov():
+    from web_dashboard.api import pov_gates
+    from web_dashboard.api.auth import pov_env_scope
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    other = _env(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
+    cid, _secret = pov_ui_robot.mint_job_client(db, job, env)
+    user = db.query(User).filter(User.username == pov_ui_robot.robot_account_name(env)).first()
+    assert pov_gates.may_on_env(user, db, env.id, "write") is True
+    assert pov_gates.may_on_env(user, db, other.id, "write") is False
+    assert pov_gates.may_on_env(user, db, env.id, "delete") is False
+    assert pov_env_scope(user, db) == {env.id}        # every other POV is a 404
+    db.close()
+
+
+def test_the_minted_secret_stages_the_key_on_its_own_pov_over_http_and_not_on_another():
+    """End to end through the real token endpoint and route gates: the POV is owned by a human
+    (or nobody), never by the service account, so access has to come from its picker."""
+    import base64
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from web_dashboard.api import oauth as oauth_api, pov as pov_api
+    oauth_api._client_ip = lambda request: "10.9.9.9"
+    app = FastAPI()
+    app.include_router(oauth_api.router)
+    app.include_router(pov_api.router)
+    c = TestClient(app)
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    other = _env(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="a-human")
+    b, _scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    basic = base64.b64encode(
+        f"{b['DASHBOARD_CLIENT_ID']}:{b['DASHBOARD_CLIENT_SECRET']}".encode()).decode()
+    tok = c.post("/api/oauth/token", data={"grant_type": "client_credentials"},
+                 headers={"Authorization": "Basic " + basic})
+    assert tok.status_code == 200, tok.text
+    hdr = {"Authorization": "Bearer " + tok.json()["access_token"]}
+    body = {"asset": "x.exe", "installer_key": "k", "install": False}
+    assert c.post(f"/api/pov/managed/{env.id}/resource-broker", json=body,
+                  headers=hdr).status_code == 202
+    assert c.post(f"/api/pov/managed/{other.id}/resource-broker", json=body,
+                  headers=hdr).status_code in (403, 404)
+    db.close()
 
 
 if __name__ == "__main__":

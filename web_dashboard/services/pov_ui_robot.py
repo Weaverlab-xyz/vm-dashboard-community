@@ -313,25 +313,35 @@ def _release(db: Session, key: str) -> None:
 # The robot calls the dashboard's API (installer upload, key staging) as this service account.
 # Its SPIFFE identity is the control node's own, which the dashboard refuses to bind a client to
 # (an agent's ID is reserved), so each job gets a client of its own with a short-lived secret.
-ROBOT_SERVICE_ACCOUNT = "pov-ui-robot"
-# Only what the two calls need. Re-pinned on every job, so a hand edit cannot widen it.
-ROBOT_PERMISSIONS = {"storage": ["read", "write"], "pov": ["read", "write"]}
+ROBOT_SERVICE_ACCOUNT = "pov-ui-robot"   # prefix: one account per POV, "pov-ui-robot-<POV id prefix>"
+# Only what the two calls need. `pov_own` (explicit form), not `pov`: it reaches only POVs the
+# account owns, and ownership is the account's POV picker, which holds this one POV. Re-pinned on
+# every job, so a hand edit cannot widen it. `storage` is not POV-scoped anywhere in the dashboard.
+ROBOT_PERMISSIONS = {"storage": ["read", "write"], "pov_own": ["read", "write"]}
 ROBOT_SECRET_LIFETIME = timedelta(hours=2)
 _ROBOT_CLIENT_PREFIX = "POV UI robot job "
 
 
-def mint_job_client(db: Session, job: Job) -> tuple[str, str]:
+def robot_account_name(env: PovEnvironment) -> str:
+    return f"{ROBOT_SERVICE_ACCOUNT}-{env.id[:8]}"
+
+
+def mint_job_client(db: Session, job: Job, env: PovEnvironment) -> tuple[str, str]:
     """A fresh OAuth client for this job: ``(client_id, secret)``.
+
+    The service account behind it belongs to this one POV: it holds ``pov_own`` and its POV
+    picker names only ``env``, so every other POV answers it 404.
 
     The secret is shown once, here, and expires after ``ROBOT_SECRET_LIFETIME``. Clients whose
     secret has already expired are revoked first, so they do not pile up.
     """
     from ..database import OAuthClient, User
 
-    user = db.query(User).filter(User.username == ROBOT_SERVICE_ACCOUNT).first()
+    name = robot_account_name(env)
+    user = db.query(User).filter(User.username == name).first()
     if user is None:
         user = service_accounts.create_service_account(
-            db, username=ROBOT_SERVICE_ACCOUNT, full_name="POV UI robot",
+            db, username=name, full_name=f"POV UI robot ({env.name})",
             permissions=dict(ROBOT_PERMISSIONS))
     else:
         problem = service_accounts.service_account_problem(user)
@@ -339,6 +349,7 @@ def mint_job_client(db: Session, job: Job) -> tuple[str, str]:
             raise UiRobotError(f"the robot's service account cannot be used: {problem} "
                                f"Nothing was queued.")
         user.permissions_dict = dict(ROBOT_PERMISSIONS)
+    user.pov_env_ids_list = [env.id]
     now = utcnow()
     for old in (db.query(OAuthClient)
                 .filter(OAuthClient.user_id == user.id, OAuthClient.is_active == True)  # noqa: E712
@@ -390,7 +401,7 @@ def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, lis
     }
     pra = _tenant(db, env, "pra")
     if task == "installer":
-        client_id, client_secret = mint_job_client(db, job)
+        client_id, client_secret = mint_job_client(db, job, env)
         bundle.update({
             "DASHBOARD_CLIENT_ID": client_id,
             "DASHBOARD_CLIENT_SECRET": client_secret,

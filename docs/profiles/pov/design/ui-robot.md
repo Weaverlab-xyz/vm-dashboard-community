@@ -27,10 +27,13 @@ relying on it.
 > **How the robot authenticates to the dashboard.** Not with an SVID. The control node's SVID is the
 > agent's own identity, and the dashboard refuses to bind an OAuth client to an agent's SPIFFE ID (it
 > would let the agent sign in as a service account), so no client could ever match it. Instead each
-> `installer` job gets its own client under the service account `pov-ui-robot`, minted when the
-> sealed bundle is built: `DASHBOARD_CLIENT_ID` / `DASHBOARD_CLIENT_SECRET`, secret valid two hours,
-> scrubbed from Live Output. The account holds only `storage:read,write` and `pov:read,write`
-> (re-pinned on every job); `pov:write` is not limited to one POV. Clients whose secret has lapsed
+> `installer` job gets its own client under a service account for that one POV
+> (`pov-ui-robot-<POV id prefix>`), minted when the sealed bundle is built: `DASHBOARD_CLIENT_ID` /
+> `DASHBOARD_CLIENT_SECRET`, secret valid two hours, scrubbed from Live Output. The account holds
+> `storage:read,write` and `pov_own:read,write` (re-pinned on every job), and its POV picker names only
+> that POV, so the same gate that limits a POV Presenter to their own POVs limits the robot to this
+> one: any other POV answers it 404. `storage` is not POV-scoped anywhere in the dashboard, so an
+> upload to the active backend is the one thing it can do beyond its POV. Clients whose secret has lapsed
 > are revoked on the next job. The robot checks the client secret before the SVID file, because the
 > agent always sets `DASHBOARD_SPIFFE_JWT_FILE`.
 > It replaces the per-POV logins below, and a presenter never enters one. A tenant is chosen by
