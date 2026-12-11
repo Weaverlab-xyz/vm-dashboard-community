@@ -27,8 +27,10 @@ UI_ROBOT_META_KEYS = (
 
 # ``installer``: fetch the Resource Broker installer and key from Password Safe, upload the
 # installer, stage the key on the POV. ``integration``: create the PRA to Password Safe
-# integration. An enum, and a closed one: adding a task is an edit here and in the pinning test.
-VALID_TASKS = ("installer", "integration")
+# integration. ``brokers``: read which Resource Brokers are checking in from the Resource Zones
+# page and print them (read-only; nothing is changed or uploaded). An enum, and a closed one:
+# adding a task is an edit here and in the pinning test.
+VALID_TASKS = ("installer", "integration", "brokers")
 
 _DEFAULTS = {"task": "installer", "timeout_s": 900}
 

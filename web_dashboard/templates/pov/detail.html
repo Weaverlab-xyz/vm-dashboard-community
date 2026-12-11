@@ -213,6 +213,13 @@
                             :title="env.ui_robot_integration_block || ''"
                             class="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
                             x-text="env.ui_robot_job_id ? 'Robot running…' : 'Create integration'"></button>
+                    <!-- Read-only: lists the Resource Brokers Password Safe shows, in the job's output. -->
+                    <button type="button" x-show="s.key === 'rb_installer'"
+                            @click="runRobot('brokers')"
+                            :disabled="!!env.ui_robot_brokers_block || !!env.ui_robot_job_id || !!stepBusy"
+                            :title="env.ui_robot_brokers_block || 'List the Resource Brokers Password Safe shows, with their health'"
+                            class="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            x-text="env.ui_robot_job_id ? 'Robot running…' : 'Check brokers'"></button>
                     <span x-show="s.key === 'pra_ps' && env.ui_robot_integration_block && s.state !== 'done'"
                           class="text-[11px] text-amber-700" x-text="env.ui_robot_integration_block"></span>
                     <!-- The robot's login is one setting for every POV, in Settings. -->

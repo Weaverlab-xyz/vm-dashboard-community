@@ -721,6 +721,33 @@ def test_the_minted_secret_stages_the_key_on_its_own_pov_over_http_and_not_on_an
     db.close()
 
 
+def test_the_brokers_task_is_known_and_reads_only():
+    assert "brokers" in agent_ui_robot_meta.VALID_TASKS
+    assert agent_ui_robot_meta.check({"task": "brokers"}) == ""
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="brokers", created_by="t")
+    assert job.metadata_dict["task"] == "brokers"
+    bundle, scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    assert bundle["ROBOT_TASK"] == "brokers"
+    assert bundle["PRA_USER"] == "svc-robot" and bundle["PRA_PASSWORD"] == "ps-pw-123456"
+    # Read-only: no dashboard client to upload with, and no group to grant anything to.
+    assert "DASHBOARD_CLIENT_ID" not in bundle and "DASHBOARD_CLIENT_SECRET" not in bundle
+    assert "PS_GROUP" not in bundle
+    assert "ps-pw-123456" in scrub
+    db.close()
+
+
+def test_the_agent_runs_the_brokers_task_and_still_refuses_an_unknown_one():
+    engine, result, _fetched = _run_robot(task="brokers", bundle={"ROBOT_TASK": "brokers"})
+    assert result == {"task": "brokers", "ok": True}
+    try:
+        _run_robot(task="wipe", bundle={"ROBOT_TASK": "wipe"})
+    except agent.PolicyRefusal:
+        return
+    raise AssertionError("an unknown task must be refused")
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0

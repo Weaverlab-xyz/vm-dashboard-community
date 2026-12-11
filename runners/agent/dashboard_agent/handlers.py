@@ -161,7 +161,7 @@ def run_ui_robot(payload: dict, policy: "_az.Policy", emit, cancelled, job_id: s
     echoes a credential.
     """
     task = str(payload.get("task") or "")
-    if task not in ("installer", "integration"):
+    if task not in ("installer", "integration", "brokers"):
         raise _az.PolicyRefusal(f"{task!r} is not a UI robot task this agent runs.")
     try:
         timeout_s = float(payload.get("timeout_s") or 0)

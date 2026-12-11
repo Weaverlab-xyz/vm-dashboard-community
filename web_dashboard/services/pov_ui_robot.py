@@ -62,6 +62,7 @@ def robot_dashboard_url() -> str:
 _REQUIRED = {
     "installer": ("robot_user", "robot_password"),
     "integration": ("robot_user", "robot_password"),
+    "brokers": ("robot_user", "robot_password"),
 }
 
 
@@ -228,7 +229,7 @@ def preflight(db: Session, env: PovEnvironment, task: str) -> RemoteAgent:
     ps = _tenant(db, env, "password_safe")
     if not _ui_url(ps.base_url):
         raise UiRobotError(f"Password Safe tenant {ps.name!r} has no URL. Nothing was queued.")
-    if task in ("installer", "integration"):  # both sign in through the PRA tenant
+    if task in ("installer", "integration", "brokers"):  # all sign in through the PRA tenant
         pra = _tenant(db, env, "pra")
         if not _ui_url(pra.base_url):
             raise UiRobotError(f"PRA tenant {pra.name!r} has no URL. Nothing was queued.")
@@ -407,6 +408,15 @@ def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, lis
             "DASHBOARD_CLIENT_SECRET": client_secret,
         })
         # Pathfinder signs in once; the session carries into Password Safe.
+        bundle.update({
+            "PRA_URL": _ui_url(pra.base_url),
+            "PRA_USER": stored["robot_user"],
+            "PRA_PASSWORD": stored["robot_password"],
+            "PRA_TOTP_SECRET": stored["robot_totp_secret"],
+        })
+    if task == "brokers":
+        # Read-only: the sign-in and the tenant address, nothing else. No dashboard client,
+        # because nothing is uploaded or staged.
         bundle.update({
             "PRA_URL": _ui_url(pra.base_url),
             "PRA_USER": stored["robot_user"],
