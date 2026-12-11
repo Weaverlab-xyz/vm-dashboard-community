@@ -31,7 +31,9 @@ Two things follow, and they are the whole module:
     watching a rule onboard the discovered systems, and use case 18 is that again after
     two guests and a batch of AD users arrive. Neither needs a rule created.
 
-**Nothing here writes to the customer's tenant.** The read is a read and the process
+(The few things the API CAN create live in ``pov_ps_bootstrap``, behind a button.)
+
+**Nothing in this module writes to the customer's tenant.** The read is a read and the process
 re-runs a rule the customer already made, which is what makes both safe to put behind a
 button on a POV somebody else configured.
 """

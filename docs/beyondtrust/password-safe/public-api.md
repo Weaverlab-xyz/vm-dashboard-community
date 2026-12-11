@@ -51,6 +51,10 @@ The practical consequence: **the engine of a Password Safe POC — an authentica
 scan and the Smart Rules that act on its results — cannot be built by this dashboard.** What
 it can do is verify the work and re-run a rule, which is what `pov_ps_config` does.
 
+`pov_ps_bootstrap` now uses `POST UserGroups`, `FunctionalAccounts` and
+`POST Workgroups/{id}/Directories` (the last **not yet verified live**). Password policies
+are read from `PasswordRules`, not `PasswordPolicies`.
+
 Absence from the documentation is not proof of absence from the product, and most of the
 table above was not checked against a live tenant. The `_probe` helper in `ps_api_service`
 is built for that uncertainty: a `404` is reported as "this Password Safe version does not

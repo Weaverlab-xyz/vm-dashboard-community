@@ -24,6 +24,12 @@
       // Password Safe readiness. `psConfig` is null until somebody presses Check, which
       // is what the button's own label reads off.
       psConfig: null,
+      // "Set up missing items": the plan the server returned, the operator's picks, and
+      // what the last apply reported. Nothing is written until applyPsBootstrap().
+      psPlan: null,
+      psPick: {},
+      psOpts: { domain: '', workgroup: '', functional_account_id: '', groups: '' },
+      psBootResult: null,
       psRules: [],
       psRule: '',
       psBusy: false,
@@ -819,6 +825,57 @@
         } finally {
           this.psBusy = false;
         }
+      },
+
+      async planPsBootstrap() {
+        this.error = ''; this.notice = ''; this.psBusy = true; this.psBootResult = null;
+        try {
+          const res = await this.apiFetch(
+            `/api/pov/managed/${this.envId}/ps-config/plan`, { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            this.error = data.detail || `Could not plan the setup (${res.status}).`;
+            return;
+          }
+          this.psPlan = data;
+          this.psPick = {};
+          data.items.forEach(i => { this.psPick[i.key] = !!i.needed; });
+        } catch (e) {
+          this.error = 'Could not plan the Password Safe setup.';
+        } finally {
+          this.psBusy = false;
+        }
+      },
+
+      async applyPsBootstrap() {
+        const keys = Object.keys(this.psPick).filter(k => this.psPick[k]);
+        if (!keys.length) { this.error = 'Choose at least one item to create.'; return; }
+        this.error = ''; this.notice = ''; this.psBusy = true;
+        try {
+          const o = this.psOpts;
+          const options = {
+            domain: o.domain, workgroup: o.workgroup,
+            functional_account_id: o.functional_account_id
+              ? Number(o.functional_account_id) : null,
+            groups: o.groups ? o.groups.split(',').map(s => s.trim()).filter(Boolean) : [],
+          };
+          const res = await this.apiFetch(
+            `/api/pov/managed/${this.envId}/ps-config/bootstrap`,
+            { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ keys, options }) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            this.error = data.detail || `Could not set up the tenant (${res.status}).`;
+            return;
+          }
+          this.psBootResult = data.results || [];
+          this.psPlan = null;
+        } catch (e) {
+          this.error = 'Could not set up this POV\'s Password Safe tenant.';
+        } finally {
+          this.psBusy = false;
+        }
+        await this.loadPsConfig();
       },
 
       // `which` is 'check' or 'link'. Both answer with the refreshed row, so the counts the

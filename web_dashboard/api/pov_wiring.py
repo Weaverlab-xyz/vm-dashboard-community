@@ -9,15 +9,15 @@ did when this lived in that file. ``api/pov.py`` imports this module last, after
 imported from it below is defined.
 """
 
-from fastapi import Depends, HTTPException
+from fastapi import Body, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
 from ..services import (bt_tenant_service, job_service, lab_platforms, pov_broker,
                         pov_entitle_agent, pov_env_service, pov_gateway, pov_guest_step,
-                        pov_ot_adapter, pov_pra_ps_link, pov_ps_config,
-                        pov_resource_broker, pov_ui_robot, pov_vendor_access,
+                        pov_ot_adapter, pov_pra_ps_link, pov_ps_bootstrap,
+                        pov_ps_config, pov_resource_broker, pov_ui_robot, pov_vendor_access,
                         pov_wireup)
 from .auth import get_current_user, require_admin
 from .pov import _POV_WRITE_OWN, _serialize, router
@@ -467,6 +467,46 @@ async def pra_ps_link(env_id: str, db: Session = Depends(get_db),
     except pov_pra_ps_link.LinkError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {**result, "environment": _serialize(env, broker=pov_broker.describe(db, env))}
+
+
+@router.post("/managed/{env_id}/ps-config/plan", dependencies=_POV_WRITE_OWN)
+async def ps_bootstrap_plan(env_id: str, db: Session = Depends(get_db),
+                            current_user: User = Depends(get_current_user)):
+    """What "Set up missing items" would create. Reads only; POST for the write scope."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    try:
+        return await pov_ps_bootstrap.plan(db, env)
+    except pov_ps_config.PsConfigError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/managed/{env_id}/ps-config/bootstrap", dependencies=_POV_WRITE_OWN)
+async def ps_bootstrap_apply(env_id: str, payload: dict = Body(...),
+                             db: Session = Depends(get_db),
+                             current_user: User = Depends(get_current_user)):
+    """Create the selected missing items in this POV's Password Safe tenant.
+
+    Explicit and audited: this writes into a customer's tenant, so it only ever runs from
+    a button, after the operator has seen the plan.
+    """
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    keys = payload.get("keys") or []
+    if not isinstance(keys, list) or not keys:
+        raise HTTPException(status_code=422, detail="choose at least one item to create")
+    try:
+        result = await pov_ps_bootstrap.apply(db, env, keys, payload.get("options") or {})
+    except pov_ps_config.PsConfigError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    job_service.log_audit(
+        db, getattr(current_user, "username", "?"), "pov_ps_bootstrap",
+        details={"environment_id": env.id, "tenant": result.get("tenant"),
+                 "results": [{"key": r["key"], "status": r["status"]}
+                             for r in result["results"]]})
+    return result
 
 
 @router.get("/managed/{env_id}/ps-smart-rules")
