@@ -27,6 +27,9 @@ sys.path.insert(0, _ROOT)
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-pov-ui-robot")
 
 from web_dashboard import database as d  # noqa: E402
+from web_dashboard.database import User  # noqa: E402
+from web_dashboard.utils.clock import utcnow  # noqa: E402
+from datetime import timedelta  # noqa: E402
 
 d.Base.metadata.create_all(bind=d.engine)
 
@@ -614,6 +617,61 @@ def test_the_installer_is_refused_without_a_dashboard_url_and_integration_is_not
     finally:
         config_service.set("pov_ui_robot_dashboard_url", "https://pov.example.com/")
         db.close()
+
+
+def test_the_installer_bundle_carries_a_per_job_dashboard_client_that_authenticates():
+    from web_dashboard.services import service_accounts
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
+    bundle, scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    cid, secret = bundle["DASHBOARD_CLIENT_ID"], bundle["DASHBOARD_CLIENT_SECRET"]
+    client = service_accounts.authenticate_client(db, cid, secret)
+    assert client is not None, "the minted secret must work at the token endpoint"
+    assert client.secret_expires_at - utcnow() <= pov_ui_robot.ROBOT_SECRET_LIFETIME
+    assert secret in scrub
+    user = db.query(User).filter(User.id == client.user_id).first()
+    assert user.is_service_account and not user.is_admin
+    assert user.permissions_dict == pov_ui_robot.ROBOT_PERMISSIONS
+    db.close()
+
+
+def test_the_integration_bundle_gets_no_dashboard_client():
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="integration", created_by="t")
+    bundle, _scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    assert "DASHBOARD_CLIENT_ID" not in bundle and "DASHBOARD_CLIENT_SECRET" not in bundle
+    db.close()
+
+
+def test_the_robot_account_is_re_pinned_and_expired_clients_are_revoked():
+    from web_dashboard.database import OAuthClient
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
+    first, _s = pov_ui_robot.mint_job_client(db, job)
+    user = db.query(User).filter(User.username == pov_ui_robot.ROBOT_SERVICE_ACCOUNT).first()
+    user.permissions_dict = {"vms": ["read", "write"]}          # a hand edit that widens it
+    row = db.query(OAuthClient).filter(OAuthClient.client_id == first).first()
+    row.secret_expires_at = utcnow() - timedelta(minutes=1)    # that job's secret has lapsed
+    db.commit()
+    second, _s = pov_ui_robot.mint_job_client(db, job)
+    db.expire_all()
+    assert first != second
+    assert db.query(OAuthClient).filter(OAuthClient.client_id == first).first().is_active is False
+    assert db.query(OAuthClient).filter(OAuthClient.client_id == second).first().is_active is True
+    user = db.query(User).filter(User.username == pov_ui_robot.ROBOT_SERVICE_ACCOUNT).first()
+    assert user.permissions_dict == pov_ui_robot.ROBOT_PERMISSIONS
+    db.close()
+
+
+def test_the_robot_prefers_the_client_secret_over_the_agents_svid():
+    src = (pathlib.Path(__file__).resolve().parent.parent / "runners" / "ui-robot" / "robot"
+           / "__main__.py").read_text(encoding="utf-8")
+    fn = src[src.index("def _dashboard"):src.index("def run_installer")]
+    assert fn.index("DASHBOARD_CLIENT_SECRET") < fn.index("from_spiffe_svid"), (
+        "the agent always sets DASHBOARD_SPIFFE_JWT_FILE, so the secret must be checked first")
 
 
 if __name__ == "__main__":

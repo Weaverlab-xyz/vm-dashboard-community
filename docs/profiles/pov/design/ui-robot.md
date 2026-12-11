@@ -23,6 +23,16 @@ relying on it.
 > `installer` task calls to upload the installer and stage its key. It must be the UI/API host, not the
 > agent host, which serves only `/api/agent/*` and answers anything else with a bare 404. The installer
 > is refused, with that field named, while it is blank.
+>
+> **How the robot authenticates to the dashboard.** Not with an SVID. The control node's SVID is the
+> agent's own identity, and the dashboard refuses to bind an OAuth client to an agent's SPIFFE ID (it
+> would let the agent sign in as a service account), so no client could ever match it. Instead each
+> `installer` job gets its own client under the service account `pov-ui-robot`, minted when the
+> sealed bundle is built: `DASHBOARD_CLIENT_ID` / `DASHBOARD_CLIENT_SECRET`, secret valid two hours,
+> scrubbed from Live Output. The account holds only `storage:read,write` and `pov:read,write`
+> (re-pinned on every job); `pov:write` is not limited to one POV. Clients whose secret has lapsed
+> are revoked on the next job. The robot checks the client secret before the SVID file, because the
+> agent always sets `DASHBOARD_SPIFFE_JWT_FILE`.
 > It replaces the per-POV logins below, and a presenter never enters one. A tenant is chosen by
 > hostname: `https://<tenant-host>/login` is that tenant's own page, so the robot needs no
 > tenant switcher. The `integration` task creates PRA's Password Safe connection (Vault >

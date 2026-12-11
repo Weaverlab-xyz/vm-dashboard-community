@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from ..database import EphemeralState, Job, PovEnvironment, RemoteAgent
 from ..utils.clock import utcnow
 from . import (agent_service, agent_ui_robot_meta, bt_tenant_service, config_service,
-               job_service, pov_gateway)
+               job_service, pov_gateway, service_accounts)
 
 logger = logging.getLogger(__name__)
 
@@ -310,6 +310,52 @@ def _release(db: Session, key: str) -> None:
                        key, int(_CLAIM_TTL.total_seconds()))
 
 
+# The robot calls the dashboard's API (installer upload, key staging) as this service account.
+# Its SPIFFE identity is the control node's own, which the dashboard refuses to bind a client to
+# (an agent's ID is reserved), so each job gets a client of its own with a short-lived secret.
+ROBOT_SERVICE_ACCOUNT = "pov-ui-robot"
+# Only what the two calls need. Re-pinned on every job, so a hand edit cannot widen it.
+ROBOT_PERMISSIONS = {"storage": ["read", "write"], "pov": ["read", "write"]}
+ROBOT_SECRET_LIFETIME = timedelta(hours=2)
+_ROBOT_CLIENT_PREFIX = "POV UI robot job "
+
+
+def mint_job_client(db: Session, job: Job) -> tuple[str, str]:
+    """A fresh OAuth client for this job: ``(client_id, secret)``.
+
+    The secret is shown once, here, and expires after ``ROBOT_SECRET_LIFETIME``. Clients whose
+    secret has already expired are revoked first, so they do not pile up.
+    """
+    from ..database import OAuthClient, User
+
+    user = db.query(User).filter(User.username == ROBOT_SERVICE_ACCOUNT).first()
+    if user is None:
+        user = service_accounts.create_service_account(
+            db, username=ROBOT_SERVICE_ACCOUNT, full_name="POV UI robot",
+            permissions=dict(ROBOT_PERMISSIONS))
+    else:
+        problem = service_accounts.service_account_problem(user)
+        if problem:
+            raise UiRobotError(f"the robot's service account cannot be used: {problem} "
+                               f"Nothing was queued.")
+        user.permissions_dict = dict(ROBOT_PERMISSIONS)
+    now = utcnow()
+    for old in (db.query(OAuthClient)
+                .filter(OAuthClient.user_id == user.id, OAuthClient.is_active == True)  # noqa: E712
+                .all()):
+        if old.secret_expires_at is not None and old.secret_expires_at < now:
+            old.is_active = False
+    try:
+        client, secret = service_accounts.create_client(
+            db, user, name=f"{_ROBOT_CLIENT_PREFIX}{job.id}", secret_days=1,
+            token_ttl_seconds=3600, created_by="pov_ui_robot")
+    except service_accounts.ServiceAccountError as exc:
+        raise UiRobotError(f"could not mint the robot's dashboard credential: {exc}") from exc
+    client.secret_expires_at = now + ROBOT_SECRET_LIFETIME
+    db.commit()
+    return client.client_id, secret
+
+
 def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, list[str]]:
     """The robot's logins and endpoints for ``job``, derived from the job row alone.
 
@@ -344,6 +390,11 @@ def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, lis
     }
     pra = _tenant(db, env, "pra")
     if task == "installer":
+        client_id, client_secret = mint_job_client(db, job)
+        bundle.update({
+            "DASHBOARD_CLIENT_ID": client_id,
+            "DASHBOARD_CLIENT_SECRET": client_secret,
+        })
         # Pathfinder signs in once; the session carries into Password Safe.
         bundle.update({
             "PRA_URL": _ui_url(pra.base_url),
@@ -365,4 +416,6 @@ def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, lis
         })
     scrub = [v for k, v in stored.items()
              if v and ("password" in k or "totp" in k or "secret" in k)]
+    if bundle.get("DASHBOARD_CLIENT_SECRET"):
+        scrub.append(bundle["DASHBOARD_CLIENT_SECRET"])
     return bundle, scrub
