@@ -135,11 +135,22 @@ The cost is stated below, under what the robot holds.
 SPIFFE JWT-SVID it stores no secret at all: see
 [Authenticating with a SPIFFE assertion](#5-authenticating-with-a-spiffe-assertion).
 
+## Checking which Resource Brokers are checking in
+
+Password Safe's public API has no broker or zone endpoint, but the console's Resource Zones
+page lists every broker with its zone, address, version and a health sentence. The `brokers`
+task signs in the same way as the installer task, opens the page's Brokers tab and prints one
+line per broker to the job's output. It is read-only: nothing is uploaded, staged or changed,
+and the bundle carries no dashboard credential. The **Check brokers** button on the Resource
+Broker step queues it. The list is the whole tenant's, not only this POV's, because that is what
+the page shows; match your broker by its DNS name. The page's health sentence is the console's
+own and is printed as shown.
+
 ## The pieces
 
 ### 1. A new job type, `agent_ui_robot`
 
-Payload: `task` (`installer` or `integration`) and `environment_id`, nothing else. Every
+Payload: `task` (`installer`, `integration` or `brokers`) and `environment_id`, nothing else. Every
 agent job type has its own closed allowlist module (`agent_gateway_meta.py` is the pattern),
 because the envelope is signed and carries no free-form string.
 

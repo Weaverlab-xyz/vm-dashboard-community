@@ -15,6 +15,12 @@ PS = {
     "installer_show_key": 'button:has-text("Show Install Key")',     # opens the Install Key dialog
     "installer_key":     'sh-modal input[title="Install Key"]',      # read-only input; value is the key
     "installer_key_close": 'sh-modal button:has-text("Close")',
+    # The Brokers tab of the same page, recorded 2026-12-11. One tr.grid__row per broker; the cells
+    # are, in order: DNS name, zone, IP, version, update available, (a link icon), status.
+    "brokers_tab":       '[role="tab"]:has-text("Brokers")',
+    "brokers_heading":   'text=Resource Brokers in this environment',   # proves the tab rendered
+    "brokers_row":       'tr.grid__row',
+    "brokers_status_icon": 'sh-icon[title]',    # its title is the status sentence
     # Password Safe web console, recorded 2026-12-09 on a live tenant. Angular app: deep links to
     # /password-safe/webconsole/app/... work once the session has been in Password Safe.
     # Configuration > API Registrations

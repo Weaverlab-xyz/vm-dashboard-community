@@ -2,6 +2,7 @@
 
   python -m robot installer   # PS: download RB installer + key, upload via the dashboard
   python -m robot integration # PRA: create the Password Safe integration
+  python -m robot brokers     # PS: list the Resource Brokers and their health (read-only)
 
 All inputs are environment variables so no secret appears in `ps` or the image.
 """
@@ -111,6 +112,25 @@ def run_installer():
         print(f"Installer key written to {key_file}")
 
 
+def run_brokers():
+    """Print the Resource Brokers Password Safe lists, one line each. Read-only."""
+    with sync_playwright() as p:
+        browser, page = _page(p)
+        try:
+            brokers = flows.list_resource_brokers(
+                page, env("PRA_URL"), env("PRA_USER"), env("PRA_PASSWORD"),
+                env("PRA_TOTP_SECRET", required=False))
+        except BaseException:
+            _diagnose(page, "brokers")
+            raise
+        finally:
+            browser.close()
+    print(f"Resource Brokers listed by Password Safe: {len(brokers)}")
+    for b in brokers:
+        newer = f", update to {b['update']} offered" if b["update"] and b["update"] != b["version"] else ""
+        print(f"  {b['name']}  zone {b['zone']}  {b['address']}  v{b['version']}{newer}  | {b['status']}")
+
+
 def run_integration():
     with sync_playwright() as p:
         browser, page = _page(p)
@@ -147,7 +167,7 @@ def run_integration():
     print("PRA <-> Password Safe integration done")
 
 
-COMMANDS = {"installer": run_installer, "integration": run_integration}
+COMMANDS = {"installer": run_installer, "integration": run_integration, "brokers": run_brokers}
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:

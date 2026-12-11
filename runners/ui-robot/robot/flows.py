@@ -100,6 +100,36 @@ def fetch_resource_broker_installer(page, url, ps_url, user, password, totp_secr
     return path, key
 
 
+def list_resource_brokers(page, url, user, password, totp_secret):
+    """Read the Resource Brokers Password Safe lists on Configuration > Resource Zones > Brokers.
+
+    Read-only: nothing is clicked except the tab. Returns one dict per broker: name, zone,
+    address, version, update (the newest version offered, or ""), status (the console's own
+    sentence for the broker's health). Password Safe's public API has no broker endpoint, so the
+    console page is the only place this is shown.
+    """
+    app = _pra_login(page, url, user, password, totp_secret)
+    _ps_goto(page, app, "/trident/configuration/resource-zones", need(PS, "installer_download"))
+    page.click(need(PS, "brokers_tab"))
+    page.locator(need(PS, "brokers_heading")).first.wait_for(timeout=15_000)
+    rows = page.locator(need(PS, "brokers_row"))
+    try:
+        rows.first.wait_for(timeout=10_000)
+    except Exception:  # noqa: BLE001 -- the heading rendered, so no rows means no brokers
+        return []
+    out = []
+    for i in range(rows.count()):
+        row = rows.nth(i)
+        cells = [" ".join(c.inner_text().split()) for c in row.locator("td").all()]
+        cells += [""] * (7 - len(cells))
+        icon = row.locator(need(PS, "brokers_status_icon")).first
+        status = (icon.get_attribute("title") if icon.count() else "") or cells[6]
+        update = cells[4].replace("(Release Notes)", "").replace("link clickable", "").strip()
+        out.append({"name": cells[0], "zone": cells[1], "address": cells[2],
+                    "version": cells[3], "update": update, "status": status})
+    return out
+
+
 def _origin(app: str) -> str:
     """https://app.beyondtrust.io from https://app.beyondtrust.io/pra."""
     scheme, rest = app.split("://", 1)
