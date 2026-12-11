@@ -614,6 +614,43 @@ What is different from the service splits, all in the first slice:
   It ran an `agent_discover` job against a stand-in Proxmox endpoint, and the dashboard
   stored the finding.
 
+**Progress (2026-12-11): `policy` moved, the last slice of the map.**
+- **The slice.** 881 lines and 15 names moved to `dashboard_agent/policy.py`, from six
+  ranges:
+  - the loader: `_policy_unreadable`, `_DuplicatePolicyKey`, `_PolicyLoader`;
+  - `Policy`, `ANSIBLE_MAX_CONCURRENT_CEILING` and `_DEFAULT_DENY`;
+  - discovery: `_expand` and `run_discovery`;
+  - the section parsers: `parse_ui_robot` with `_UI_ROBOT_VOLUME`, `parse_k8s`,
+    `parse_upgrades` with `_REPO_RE`, `parse_verify`, `k8s_verify_key`.
+
+  `__init__.py` is down to 2,980 lines, from 6,936 before the first slice.
+- **What stays.** `_in_docker_desktop_vm` and `_resolve_all` are pinned (tests set them), so
+  they stay in the Policy section of the core and the moved code reads them through `_az`.
+  So do `MODE`, `log`, `AgentFatal`, `PolicyRefusal` and `k8s_signature_state`. The
+  discovery defaults (`_PORT_DEFAULTS`, `_HYPERVISOR_FAMILIES`, `_MAX_FINDINGS`) stay in the
+  Configuration block, where `_PORT_DEFAULTS` is documented against its server-side twin.
+  `HANDLERS` keeps `run_discovery` through the re-export, which runs before the table is
+  built. `stat` and `ThreadPoolExecutor` left the core's imports with the code that used them.
+- **The tool.** Ranges were joined with one blank line between them, or none, so a
+  function could follow the end of another with a single blank line. Seven earlier modules
+  have such joins. The tool now puts two blank lines between ranges, and this slice adds the
+  missing blank lines to those modules; nothing else in them changes.
+- **A gap in the tests, closed.** The agent's own tests set `_resolve_all` and `MODE` only
+  for the Ansible and Kubernetes paths. A private copy of `_resolve_all` in `policy.py`, or
+  `MODE` read from the environment at import, failed none of the 36 agent test files. The
+  split checks caught the first statically, but not the second.
+  `test_a_patch_on_the_agent_package_reaches_the_moved_policy_code` now loads a policy with
+  an `fqdn:` target and runs discovery in audit and normal modes, all with the package's
+  names patched. It fails on all three planted faults: the resolver copy, `MODE` at import,
+  and the probe imported directly.
+- **Tests.** The 36 agent test files pass 476 of 476, the same as main at the branch point.
+  The split checks pass 24 of 24, with one new test. The full suite passes 7,026 of 7,026.
+- **The image.** It loaded a policy whose only target is an `fqdn:`, resolved through the
+  package inside the container, and enrolled. An `agent_discover` job by hostname found the
+  stand-in Proxmox endpoint, and the dashboard stored the finding.
+- **Next.** The Dashboard client and the supervisor were left out of the map on purpose.
+  The clustering is re-run on what remains, now that the slices are out of the graph.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.

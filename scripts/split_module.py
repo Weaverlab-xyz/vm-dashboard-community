@@ -176,10 +176,20 @@ def main():
     crlf = "\r\n" in raw
     lines = raw.replace("\r\n", "\n").split("\n")
 
+    # Two blank lines between ranges, as between any top-level blocks: a range ends on its last
+    # definition and the next one starts on its own, so joined as they are they would sit one
+    # blank line apart (or none).
     moved_lines = []
     for a, b in spans:
-        moved_lines.extend(lines[a - 1:b])
-        moved_lines.append("")
+        chunk = lines[a - 1:b]
+        while chunk and not chunk[0].strip():
+            chunk = chunk[1:]
+        while chunk and not chunk[-1].strip():
+            chunk = chunk[:-1]
+        if moved_lines:
+            moved_lines.extend(["", ""])
+        moved_lines.extend(chunk)
+    moved_lines.append("")
     moved = "\n".join(moved_lines)
     tree = ast.parse(moved)
 

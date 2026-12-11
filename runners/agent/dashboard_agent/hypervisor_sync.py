@@ -432,6 +432,7 @@ def _power_workstation(conn, payload, policy, emit, verb, checkins=None):
     emit(f"{verb} issued for {vm_id}")
     return {"verb": verb, "target_id": vm_id, "ok": True}
 
+
 _SYNC = {"vsphere": _sync_vsphere, "proxmox": _sync_proxmox,
          "nutanix": _sync_nutanix, "xcpng": _sync_xcpng,
          "workstation": _sync_workstation}

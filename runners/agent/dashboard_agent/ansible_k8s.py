@@ -470,6 +470,7 @@ _K8S_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$")
 _K8S_SET_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\[\]\\-]{0,127}=[^\r\n]{0,1024}$")
 _K8S_TIMEOUT_RE = re.compile(r"^[0-9]{1,4}[sm]$")
 
+
 def _k8s_step_argv(index: int, step: dict, files: dict) -> list:
     """One step's argv, validated field by field. Writes its manifest or values file into
     ``files``. Raises PolicyRefusal naming the step and the field."""
@@ -609,6 +610,7 @@ def run_k8s(payload: dict, policy: "_az.Policy", emit, cancelled, job_id: str,
                          f"job's output.")
     emit("Kubernetes steps completed")
     return {"exit_code": 0, "steps": len(steps)}
+
 
 def _shell_quote(value: str) -> str:
     """``shlex.quote`` without importing shlex — POSIX single-quote escaping.

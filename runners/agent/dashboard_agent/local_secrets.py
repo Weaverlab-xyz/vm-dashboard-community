@@ -101,6 +101,7 @@ def enrollment_code() -> str:
                 f"world-readable, or pass AGENT_ENROLLMENT_CODE instead.")
     return _az.ENROLLMENT_CODE
 
+
 LOCAL_SEAL_VERSION = 1
 LOCAL_SEAL_PREFIX = f"sealed.v{LOCAL_SEAL_VERSION}."
 LOCAL_PURPOSE_PASSWORD = "connection.password"
@@ -118,6 +119,7 @@ _LOCAL_NONCE_BYTES = 12
 # borrowing the other's material.
 _LOCAL_CIPHER_INFO = b"vm-dashboard/agent-local-seal/v1/cipher"
 _LOCAL_KEYID_INFO = b"vm-dashboard/agent-local-seal/v1/keyid"
+
 
 class LocalSealError(Exception):
     """A locally sealed value that could not be sealed or opened, and why.
@@ -190,6 +192,7 @@ def k8s_ref(*, host: str, port) -> str:
         port = 0
     return f"k8s:{seal_host_key(host)}:{port}"
 
+
 def local_seal_aad(*, host: str, purpose: str) -> bytes:
     """Rebuilt from the config file on both sides, never carried in the token.
 
@@ -228,6 +231,7 @@ def ps_seal_host(api_url: str) -> str:
     except ValueError:
         return ""  # an unparseable authority binds to nothing, and `local_seal` refuses it
 
+
 def _generate_local_key() -> str:
     """Create the sealing key, once, refusing when it would not survive the container.
 
@@ -260,6 +264,7 @@ def _generate_local_key() -> str:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(text)
     return text
+
 
 def local_seal(value: str, *, host: str, purpose: str) -> str:
     """Seal one operator-supplied value. Creates the key if this is the first one."""
@@ -552,6 +557,7 @@ class PasswordSafe:
             # (ps_api_service._checkin) dropped it for exactly this reason.
             _az.log.debug("a Password Safe credential check-in was refused")
 
+
 def _refuse_sealed_in_the_wrong_place(value, *, what: str, belongs_in: str,
                                       name: str = "") -> None:
     """Refuse a sealed value found in a plaintext field, rather than using it as a literal.
@@ -569,6 +575,7 @@ def _refuse_sealed_in_the_wrong_place(value, *, what: str, belongs_in: str,
         f"{where}{what} is a sealed value, and this is not the field for one. Move it to "
         f"{belongs_in!r} — sent as a literal it would be rejected by the endpoint as a "
         f"wrong password, which reads as the wrong problem entirely.")
+
 
 _SEAL_USAGE = """usage:
   seal --host <hypervisor address>        seal a connection's `password_sealed`
