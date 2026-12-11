@@ -119,7 +119,7 @@ Two things come from the tenant rather than from Settings, because they are name
 
 | | |
 |---|---|
-| **Workgroup** | Where the managed system lands |
+| **Workgroup** | Where the managed system lands. Left blank, it resolves to `Default Workgroup` when the wire-up reads it, so a blank value no longer refuses the wire-up. The stored value stays blank, and a workgroup you set explicitly wins |
 | **Functional account (Linux / Windows)** | Split by guest OS because Password Safe derives the managed system's **platform** from the functional account. One account cannot serve both |
 
 A guest whose OS has no functional account configured is skipped with that reason — a POV

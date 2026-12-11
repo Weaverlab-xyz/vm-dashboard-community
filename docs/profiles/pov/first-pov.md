@@ -90,6 +90,22 @@ and the steps a platform cannot do, settle that way and count as finished.
 Two of the twelve are judged on an artifact rather than on a job finishing, and both are worth
 knowing before they bite — see [What "done" means here](#what-done-means-here).
 
+### Steps 6 and 10 are done by the UI robot
+
+Two steps cannot be done through an API: fetching the Resource Broker installer and its key out of
+Password Safe (step 6), and creating PRA's Password Safe integration (step 10). A browser robot on
+the control node does both, signed in as **one shared account**.
+
+You never type that account. A dashboard administrator sets it once in **Settings → POV UI robot
+account**, together with **Dashboard URL for the robot**: the dashboard's UI address, not the agent
+host. If either is blank, the step is refused and the message names the field, so the fix is a
+question for your administrator rather than something to retry.
+
+Step 6 is judged on the installer and its key being stored, not on the robot job going green. Step
+10 has a **Create integration** button on the **Wired** tab; what it builds, and the checklist for
+doing it by hand instead, are in [Password Safe credentials in PRA](ps-runbook.md#password-safe-credentials-in-pra).
+Builders of the robot itself want [the UI robot design note](design/ui-robot.md).
+
 ### Choose the use cases
 
 The first step, and a choice rather than a job. Pick what this POV tests — Password Safe, PRA,
@@ -146,6 +162,12 @@ Book a **warm-up** rather than pressing Start when the customer joins — a susp
 several minutes to resume. The booking fires at most once and is only as precise as the reconcile
 pass, so a 20-minute lead really means 10 to 20. It also books a ready check for five minutes
 before the demo, so the badge you open the POV to is current. See
+[Warming a POV up for a demo](lifecycle.md#warming-a-pov-up-for-a-demo).
+
+You can also power one guest on its own. The **VMs** tab carries the whole-POV **Start** and
+**Suspend**, and each guest row has its own in the **Power** column. One power job runs per POV at a
+time, so a button waits for the one in flight. After a whole-environment change the guest rows are
+re-read, so none keeps reading `running` under a suspended POV. See
 [Warming a POV up for a demo](lifecycle.md#warming-a-pov-up-for-a-demo).
 
 The **Ready for demo** check on the Overview tab is the one that answers "will this work in ten
