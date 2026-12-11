@@ -607,7 +607,7 @@ def test_a_patch_on_gcp_service_reaches_the_moved_cloud_run_runner_code():
 _AGENT_DIR = os.path.join(_ROOT, "runners", "agent")
 _AGENT_PKG = "dashboard_agent"
 _AGENT_SPLITS = ("probes", "storage", "hypervisor_sync", "hypervisor_actions", "ansible_k8s", "local_secrets",
-                 "handlers")
+                 "handlers", "policy")
 
 
 def _agent_path(name):
@@ -694,6 +694,46 @@ def test_a_patch_on_the_agent_package_reaches_the_moved_storage_code():
             "    assert 'mapping' in str(exc), exc\n"
             "else:\n"
             "    raise AssertionError('the patched SHARES_FILE was not the one read')\n"
+            "print('AGENT-OK')\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        ok, out = _run_agent(code, tmp)
+    assert ok, out
+
+
+def test_a_patch_on_the_agent_package_reaches_the_moved_policy_code():
+    """The same proof for `policy`, on the three package names its code reads at call time
+    that tests set: `_resolve_all` (an `fqdn:` target and a discovery hostname resolve
+    through it), `MODE` (audit probes nothing) and the probe itself. The agent's own tests
+    set these only for the Ansible and Kubernetes paths, so without this a copy of any of
+    them taken in `policy.py` would pass every behavioural test."""
+    import tempfile
+    code = ("import os\n"
+            f"import {_AGENT_PKG} as a, {_AGENT_PKG}.policy as po\n"
+            "assert po._az is a\n"
+            "path = os.path.join(os.getcwd(), 'policy.yaml')\n"
+            "open(path, 'w').write('targets:\\n  - fqdn: pve.lab.invalid\\n    ports: [8006]\\n')\n"
+            "a._resolve_all = lambda host: ['192.0.2.10'] if host == 'pve.lab.invalid' else []\n"
+            "pol = a.Policy.load(path)\n"
+            "assert pol.allows('192.0.2.10', 8006), 'the fqdn did not resolve through the package'\n"
+            "probed = []\n"
+            "def probe(host, port, timeout):\n"
+            "    probed.append((host, port))\n"
+            "    return {'product': 'proxmox', 'host': host, 'port': port, 'confidence': 'confirmed'}\n"
+            "a.probe_hypervisor = probe\n"
+            "job = {'hostnames': ['pve.lab.invalid'], 'scan_kind': 'proxmox'}\n"
+            "a.MODE = 'audit'\n"
+            "out = a.run_discovery(job, pol, lambda m: None, lambda: False)\n"
+            "assert out['scanned'] == 1 and not probed and not out['findings'], (out, probed)\n"
+            "a.MODE = 'normal'\n"
+            "out = a.run_discovery(job, pol, lambda m: None, lambda: False)\n"
+            "assert probed == [('192.0.2.10', 8006)], probed\n"
+            "assert [f['product'] for f in out['findings']] == ['proxmox'], out\n"
+            "try:\n"
+            "    a.Policy.load(os.path.join(os.getcwd(), 'missing.yaml'))\n"
+            "except a.AgentFatal as exc:\n"
+            "    assert 'Cannot read the policy file' in str(exc), exc\n"
+            "else:\n"
+            "    raise AssertionError('a missing policy file was not fatal')\n"
             "print('AGENT-OK')\n")
     with tempfile.TemporaryDirectory() as tmp:
         ok, out = _run_agent(code, tmp)

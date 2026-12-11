@@ -305,6 +305,7 @@ _SIBLING_KINDS = ("hyperv", "esxi")
 
 SIBLING_LABEL = "com.weaverlab.dashboard-agent"
 
+
 def _demux_frames(buf: bytearray) -> list:
     """Every COMPLETE frame in ``buf`` as ``[(stream, payload)]``, consumed in place.
 
@@ -459,6 +460,7 @@ def _run_sibling(policy: "_az.Policy", env: dict, emit, cancelled,
     result.pop("ok", None)
     return result
 
+
 def _sibling_env(conn: dict, kind: str, verb: str, payload: dict, secret: str) -> dict:
     host, port = _az._conn_endpoint(conn, 5985 if kind == "hyperv" else 443)
     opts = conn.get("options") if isinstance(conn.get("options"), dict) else conn
@@ -490,6 +492,7 @@ def _via_sibling(conn, payload, policy, emit, verb, kind, checkins=None):
     _az._check_endpoint(policy, host, port)
     env = _sibling_env(conn, kind, verb, payload, _az._secret_for(conn, checkins))
     return _run_sibling(policy, env, emit, lambda: False)
+
 
 def _run_verb(conn, payload, policy, emit, verb, kind, job_id, checkins):
     # Hyper-V and bare ESXi have no in-agent transport; they go to the sibling runner.

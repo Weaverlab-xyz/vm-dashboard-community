@@ -80,6 +80,7 @@ class HypervisorConnections:
                 f"whole join between the two.")
         return conn
 
+
 def run_hypervisor(payload: dict, policy: _az.Policy, emit, cancelled, job_id: str = "",
                    dashboard=None) -> dict:
     """Execute ONE allow-listed verb against ONE named connection.
@@ -144,6 +145,7 @@ def _kind_matches(declared: str, asked: str) -> bool:
     """
     return declared == asked or (asked == "vsphere" and declared == "esxi")
 
+
 def run_ui_robot(payload: dict, policy: "_az.Policy", emit, cancelled, job_id: str = "",
                  dashboard=None) -> dict:
     """Run one ``agent_ui_robot`` task in a throwaway browser container.
@@ -196,6 +198,7 @@ def run_ui_robot(payload: dict, policy: "_az.Policy", emit, cancelled, job_id: s
                          f"job's output.")
     emit(f"the UI robot task {task!r} completed")
     return {"task": task, "ok": True}
+
 
 # What the Gateway container is called on this host. GENERATED, never supplied — there is
 # no field in the agent_gateway protocol through which a dashboard string could name
@@ -355,6 +358,7 @@ def run_gateway(payload: dict, policy: "_az.Policy", emit, cancelled, job_id: st
     emit("the Gateway container is running; the dashboard will confirm registration "
          "against the PRA tenant")
     return {"started": True, "container": GATEWAY_CONTAINER, "image": image}
+
 
 class JobSlots:
     """Where leased jobs run: ``ansible`` slots for Config Management, one for the rest.
