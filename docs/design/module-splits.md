@@ -685,6 +685,37 @@ then `client`. The run loop stays in `__init__.py`: it is the package's entry po
   reporting `updater_present` and `k8s_signature_state` from the moved code, and ran an
   `agent_discover` job.
 
+**Progress (2026-12-11): `client` moved, the last agent slice.**
+- **The slice.** 729 lines and 27 names moved to `dashboard_agent/client.py`, from two
+  ranges:
+  - the vendored signing block (`HEADER_*`, `serialize`, `canonical_request`) and sealing
+    block (`SEAL_*`, `SealError`, `seal_aad`, `generate_reply_keypair`, `open_sealed`), still
+    pinned byte-for-byte to the dashboard's by `test_agent_runner_contract`;
+  - keys and SPIRE attestation (`_new_keypair`, `read_jwt_svid` and its helpers) and the
+    Dashboard client (`_HELD_LOCK`, `_JOB_CONTEXT`, `Dashboard`).
+
+  `__init__.py` is down to 2,111 lines, from 6,936 before the first slice. What it holds is
+  the plan's core: the settings and state tests set, the credential context and endpoint
+  helpers, the Docker client and Ansible sibling runner, `Identity`, and the run loop.
+- **Third-party imports moved with the code.** `requests` and the cryptography classes the
+  client uses are imported by `client.py` itself, not read through `_az`: no test sets them
+  on the package. The core keeps only `Ed25519PrivateKey` and `Ed25519PublicKey`, for
+  `Identity`, and drops `hashlib` with them.
+- **The moved code reads 22 core names through `_az`**, most of them on the lease, which
+  reports the agent's state: `POLICY`, `HANDLERS`, `Identity`, `SPIFFE_JWT_FILE`,
+  `updater_present`, `k8s_signature_state`, the seal refs, `log` and the errors.
+- **Tests.** The 36 agent test files pass 476 of 476, the same as main at the branch point,
+  and the split checks pass 24 of 24. The full suite passes 7,026 of 7,026.
+- **Planted faults are caught.** A module-level `POLICY` in the moved code, in place of the
+  package's, fails nine tests across the attestation, lease and concurrency files.
+  `SPIFFE_JWT_FILE` read from the environment at import fails
+  `test_off_means_never_scheduled_and_the_lease_reports_the_interval`. Reading `POLICY`
+  from `_az` at import fails the package's own import: it is declared after the re-export.
+- **The image.** Every request it makes now goes through the moved `Dashboard` and is signed
+  by the moved `canonical_request`. Against a local dashboard it enrolled, leased seven
+  times and ran an `agent_discover` job, sending a heartbeat, its logs and the result; the
+  dashboard accepted all eleven requests and stored the finding.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
