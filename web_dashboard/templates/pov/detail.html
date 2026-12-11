@@ -750,10 +750,10 @@
               </template>
               <input type="text" x-model="psOpts.groups" placeholder="User groups, comma separated (default: POV Requestors, POV Approvers)"
                      class="w-full border border-gray-200 rounded px-2 py-1 text-xs">
-              <div class="grid grid-cols-3 gap-2">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input type="text" x-model="psOpts.domain" placeholder="AD domain"
                        class="border border-gray-200 rounded px-2 py-1 text-xs">
-                <input type="text" x-model="psOpts.workgroup" placeholder="Workgroup"
+                <input type="text" x-model="psOpts.workgroup" placeholder="Workstream (Password Safe workgroup)"
                        class="border border-gray-200 rounded px-2 py-1 text-xs">
                 <input type="text" x-model="psOpts.functional_account_id" placeholder="AD functional account id"
                        class="border border-gray-200 rounded px-2 py-1 text-xs">

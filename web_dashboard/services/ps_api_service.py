@@ -743,6 +743,14 @@ class AttributeProbeError(PSApiError):
         self.calls = calls
 
 
+def _json_or_empty(resp):
+    """A create's JSON body, or {} when it sent none (a 201 may carry no body)."""
+    try:
+        return resp.json()
+    except ValueError:
+        return {}
+
+
 def _id_of(body, *keys):
     if isinstance(body, dict):
         for key in keys:
@@ -1932,7 +1940,7 @@ async def ensure_user_group(name: str, description: str = "", tenant=None) -> di
             if resp.status_code not in (200, 201):
                 raise PSApiError(
                     f"POST UserGroups failed ({resp.status_code}): {resp.text[:300]}")
-            body = resp.json() if resp.content else {}
+            body = _json_or_empty(resp)
             return {"id": _id_of(body, "GroupID", "ID", "Id"), "name": wanted,
                     "created": True}
         finally:
@@ -1972,7 +1980,7 @@ async def ensure_directory(*, workgroup: str, domain: str, functional_account_id
                 raise PSApiError(
                     f"POST Workgroups/{wid}/Directories failed "
                     f"({resp.status_code}): {resp.text[:300]}")
-            body = resp.json() if resp.content else {}
+            body = _json_or_empty(resp)
             return {"id": _id_of(body, "DirectoryID", "ID", "Id"), "domain": dom,
                     "created": True}
         finally:
