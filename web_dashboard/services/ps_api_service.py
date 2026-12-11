@@ -402,7 +402,9 @@ async def _probe(client: httpx.AsyncClient, path: str, *, paged: bool = False,
 _CONFIG_COLLECTIONS = (
     ("Workgroups", "workgroups", False, ("ID", "WorkgroupID")),
     ("AccessPolicies", "access_policies", False, ("AccessPolicyID", "ID")),
-    ("PasswordPolicies", "password_policies", False, ("PasswordRuleID", "ID")),
+    # The v3 API serves password policies as PasswordRules. PasswordPolicies is kept as a
+    # fallback (see _CONFIG_FALLBACKS) so the first 404 does not read as "no API".
+    ("PasswordRules", "password_policies", False, ("PasswordRuleID", "ID")),
     ("FunctionalAccounts", "functional_accounts", False, ("FunctionalAccountID", "ID")),
     ("Directories", "directories", False, ("DirectoryID", "ID")),
     ("ManagedSystems", "managed_systems", True,
@@ -412,6 +414,9 @@ _CONFIG_COLLECTIONS = (
 )
 
 CONFIG_KEYS = tuple(key for _p, key, _g, _i in _CONFIG_COLLECTIONS)
+
+# result key -> alternate path tried only when the primary answers 404/405.
+_CONFIG_FALLBACKS = {"password_policies": "PasswordPolicies"}
 
 
 async def read_config_inventory(tenant=None) -> dict:
@@ -437,6 +442,9 @@ async def read_config_inventory(tenant=None) -> dict:
         try:
             for path, key, paged, id_keys in _CONFIG_COLLECTIONS:
                 out[key] = await _probe(client, path, paged=paged, id_keys=id_keys)
+                alt = _CONFIG_FALLBACKS.get(key)
+                if alt and out[key]["state"] == PROBE_UNAVAILABLE:
+                    out[key] = await _probe(client, alt, paged=paged, id_keys=id_keys)
         finally:
             await _sign_out(client)
     out["reachable"] = True
@@ -1895,6 +1903,78 @@ async def create_functional_account_on_platform(
             if fa_id is None:
                 raise PSApiError(f"FunctionalAccounts response had no id: {str(body)[:400]}")
             return int(fa_id)
+        finally:
+            await _sign_out(client)
+
+
+async def ensure_user_group(name: str, description: str = "", tenant=None) -> dict:
+    """Find a BeyondInsight user group by name, creating it if absent.
+
+    Returns ``{"id", "name", "created"}``. Find-before-create, so a second run reports
+    ``created: False`` and never mints a duplicate. Group permissions are a separate call
+    (:func:`grant_required_features` covers the API identity's own group); a group made
+    here is a shell the customer's admin then fills with members.
+    """
+    wanted = str(name or "").strip()
+    if not wanted:
+        raise PSApiError("a user group needs a name")
+    async with _list_client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            for g in await _get_paged(client, "UserGroups", id_keys=("GroupID", "ID")):
+                if isinstance(g, dict) and _norm(g.get("Name") or g.get("GroupName")) \
+                        == _norm(wanted):
+                    return {"id": g.get("GroupID") or g.get("ID"), "name": wanted,
+                            "created": False}
+            resp = await client.post("UserGroups", json={
+                "GroupType": "BeyondInsight", "GroupName": wanted,
+                "Description": description[:500], "IsActive": True})
+            if resp.status_code not in (200, 201):
+                raise PSApiError(
+                    f"POST UserGroups failed ({resp.status_code}): {resp.text[:300]}")
+            body = resp.json() if resp.content else {}
+            return {"id": _id_of(body, "GroupID", "ID", "Id"), "name": wanted,
+                    "created": True}
+        finally:
+            await _sign_out(client)
+
+
+async def ensure_directory(*, workgroup: str, domain: str, functional_account_id: int,
+                           port: int = 389, use_ssl: bool = False, tenant=None) -> dict:
+    """Find a directory managed system for ``domain``, creating it if absent.
+
+    ``POST Workgroups/{id}/Directories``. **Body unverified live** (documented, not yet
+    exercised from here), so a rejection is raised with the tenant's own words and the
+    runbook's step 8 stays the fallback. Returns ``{"id", "domain", "created"}``.
+    """
+    dom = str(domain or "").strip()
+    if not dom:
+        raise PSApiError("a directory managed system needs a domain name")
+    async with _list_client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            try:
+                existing = await _get_all(client, "Directories")
+            except PSApiError:
+                existing = []
+            for d in existing:
+                if isinstance(d, dict) and _norm(d.get("DomainName") or d.get("Name")) \
+                        == _norm(dom):
+                    return {"id": d.get("DirectoryID") or d.get("ID"), "domain": dom,
+                            "created": False}
+            wid = await _workgroup_id(client, workgroup)
+            resp = await client.post(f"Workgroups/{wid}/Directories", json={
+                "DomainName": dom, "ForestName": dom,
+                "FunctionalAccountID": int(functional_account_id),
+                "Port": int(port), "UseSSL": bool(use_ssl),
+                "Description": "Created by the VM dashboard (runbook step 8)."})
+            if resp.status_code not in (200, 201):
+                raise PSApiError(
+                    f"POST Workgroups/{wid}/Directories failed "
+                    f"({resp.status_code}): {resp.text[:300]}")
+            body = resp.json() if resp.content else {}
+            return {"id": _id_of(body, "DirectoryID", "ID", "Id"), "domain": dom,
+                    "created": True}
         finally:
             await _sign_out(client)
 

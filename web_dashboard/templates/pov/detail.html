@@ -735,6 +735,40 @@
             </template>
           </div>
 
+          <!-- Set up missing items. Writes into the tenant, so it is two steps: Preview
+               shows what would be created, and nothing happens until Create is pressed. -->
+          <div x-show="psConfig && psConfig.reachable" class="pt-1 border-t border-gray-100 space-y-2">
+            <button @click="planPsBootstrap()" :disabled="psBusy"
+                    class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline">
+              Set up missing items</button>
+            <div x-show="psPlan" class="space-y-2 text-xs text-gray-700">
+              <template x-for="i in (psPlan ? psPlan.items : [])" :key="'p-' + i.key">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" x-model="psPick[i.key]">
+                  <span x-text="i.label + (i.needed ? '' : ' (already present)')"></span>
+                </label>
+              </template>
+              <input type="text" x-model="psOpts.groups" placeholder="User groups, comma separated (default: POV Requestors, POV Approvers)"
+                     class="w-full border border-gray-200 rounded px-2 py-1 text-xs">
+              <div class="grid grid-cols-3 gap-2">
+                <input type="text" x-model="psOpts.domain" placeholder="AD domain"
+                       class="border border-gray-200 rounded px-2 py-1 text-xs">
+                <input type="text" x-model="psOpts.workgroup" placeholder="Workgroup"
+                       class="border border-gray-200 rounded px-2 py-1 text-xs">
+                <input type="text" x-model="psOpts.functional_account_id" placeholder="AD functional account id"
+                       class="border border-gray-200 rounded px-2 py-1 text-xs">
+              </div>
+              <p class="text-[11px] text-gray-400">Console only, no API to create them:
+                <span x-text="psPlan ? psPlan.manual.map(m => m.step).join(', ') : ''"></span></p>
+              <button @click="applyPsBootstrap()" :disabled="psBusy"
+                      class="px-2 py-1 rounded bg-blue-600 text-white disabled:opacity-40">Create selected</button>
+            </div>
+            <template x-for="r in (psBootResult || [])" :key="'b-' + r.key">
+              <p class="text-[11px] text-gray-500"
+                 x-text="'· ' + r.key + ' — ' + r.status + (r.detail ? ' (' + r.detail + ')' : '')"></p>
+            </template>
+          </div>
+
           <!-- Reported even though nothing can read them, so the panel accounts for the
                whole runbook rather than the part that happens to be visible. -->
           <div x-show="psConfig" class="pt-1 border-t border-gray-100">

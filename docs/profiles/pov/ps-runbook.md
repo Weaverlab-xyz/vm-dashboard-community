@@ -210,9 +210,24 @@ The same tab has a rule picker and a Process button. It is queued tenant-side, s
 button returns before Password Safe finishes; Re-check, or the rule's own last-processed
 date, is what says it landed.
 
-Nothing on either panel writes to the customer's tenant. The readiness read is a read, and
-Process re-runs a rule their admin made — which is what makes both safe on a POV somebody
-else configured.
+The readiness read and Process never write anything the customer's admin did not make: the
+read is a read, and Process re-runs their rule.
+
+## Setting up a bare tenant
+
+On a fresh tenant most rows read `none`. **Set up missing items**, under the readiness
+rows, previews and then creates what the public API allows: user groups (step 11),
+functional accounts per guest OS (step 7) and the AD directory managed system (step 8,
+which needs the domain, its workgroup and the AD functional account's id typed in). It is
+find-before-create, so pressing it again reports `exists` and mints nothing, and it is
+never run automatically. The directory body is documented but not yet verified live; if
+Password Safe rejects it, the message is shown and step 8 stays a console task.
+
+Still console-only: resource zone and broker, access and password policies, discovery
+credentials and scans, directory queries and account Smart Rules.
+
+Password policies are read from `PasswordRules` (the older `PasswordPolicies` path is tried
+only on a 404); earlier builds showed them as `no API` on tenants that do serve them.
 
 ## Why the dashboard does not just configure the tenant
 
