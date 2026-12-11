@@ -61,10 +61,18 @@ def _diagnose(page, task: str) -> None:
 
 
 def _dashboard() -> DashboardStorage:
-    """SPIFFE JWT-SVID when a file is given (no secret stored), else client credentials."""
+    """A client id and secret when the bundle carries them, else a SPIFFE JWT-SVID.
+
+    The dashboard hands a control node's robot a per-job client, because the SVID the node holds
+    is the agent's own identity and no OAuth client may be bound to it. The agent still sets
+    DASHBOARD_SPIFFE_JWT_FILE, so the secret has to be checked first or the SVID would win.
+    """
     url = env("DASHBOARD_URL")
     verify = os.environ.get("DASHBOARD_CA_BUNDLE") or True
     scope = os.environ.get("DASHBOARD_SCOPE", "")
+    if os.environ.get("DASHBOARD_CLIENT_SECRET"):
+        return DashboardStorage.from_client_credentials(
+            url, env("DASHBOARD_CLIENT_ID"), env("DASHBOARD_CLIENT_SECRET"), verify, scope)
     svid_file = os.environ.get("DASHBOARD_SPIFFE_JWT_FILE", "")
     if svid_file:
         return DashboardStorage.from_spiffe_svid(
