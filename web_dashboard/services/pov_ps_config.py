@@ -44,7 +44,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from ..database import PovEnvironment
-from . import bt_tenant_service, ps_api_service
+from . import bt_tenant_service, pov_ps_setup_steps, ps_api_service
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +143,8 @@ async def read(db: Session, env: PovEnvironment) -> dict:
         return {"tenant": tenant.name, "reachable": False,
                 "detail": inventory.get("detail") or "the tenant could not be reached",
                 "items": [], "unverifiable": [
-                    {"step": s, "detail": d} for s, d in UNVERIFIABLE]}
+                    {"step": s, "detail": d} for s, d in UNVERIFIABLE],
+                "ladder": pov_ps_setup_steps.describe([], pov_ps_setup_steps.ticks(env))}
 
     items = []
     for key, step, expect, remedy in _ITEMS:
@@ -165,6 +166,8 @@ async def read(db: Session, env: PovEnvironment) -> dict:
         "detail": "",
         "items": items,
         "unverifiable": [{"step": s, "detail": d} for s, d in UNVERIFIABLE],
+        # The numbered, persistent view of the same read -- see pov_ps_setup_steps.
+        "ladder": pov_ps_setup_steps.describe(items, pov_ps_setup_steps.ticks(env)),
     }
 
 
