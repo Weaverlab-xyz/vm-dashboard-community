@@ -639,6 +639,155 @@ async def stop_aci_container_group(rg: str, container_group_name: str) -> None:
         raise _az.AzureError(f"Failed to stop ACI container group: {e}") from e
 
 
+# ── Tenant robot (a one-shot browser container; see services/tenant_robot_service) ──
+
+_TENANT_ROBOT_PREFIX = "tenant-robot"
+_TENANT_ROBOT_POLLS = 90          # x 10 s: a run is a few minutes; this is the ceiling
+_TENANT_ROBOT_CONTAINER = "robot"
+
+
+def _run_aci_tenant_robot_sync(
+    cred, sub_id: str, rg: str, location: str, image: str,
+    secure_env: dict, plain_env: dict, job_id: str,
+    acr_server: str = "", acr_username: str = "", acr_password: str = "",
+) -> tuple:
+    """Create an ACI container group that runs the tenant robot once, wait for it to exit,
+    return (exit_code, log_output), and delete the group.
+
+    The same create / poll / logs / exit-code / delete shape as `_run_aci_k8s_sync`. What
+    differs: the image's own entrypoint runs (no shell command), every value of
+    ``secure_env`` goes in as a ``secure_value`` (hidden from the portal and the ARM
+    response), the group has a public address and no VNet (the robot talks to the public
+    BeyondTrust consoles and to the dashboard's agent host), and the group is TAGGED so the
+    orphan sweep can find one a crashed run left behind.
+    """
+    import time
+
+    aci = _az._get_aci(cred, sub_id)
+    group_name = f"{_TENANT_ROBOT_PREFIX}-{job_id[:8]}"
+    container = _az.Container(
+        name=_TENANT_ROBOT_CONTAINER,
+        image=image,
+        # Chromium needs more than the 1 GB the other one-shot runners get.
+        resources=_az.ResourceRequirements(requests=_az.ResourceRequests(cpu=1.0, memory_in_gb=2.0)),
+        environment_variables=(
+            [_az.EnvironmentVariable(name=k, value=v) for k, v in plain_env.items()]
+            + [_az.EnvironmentVariable(name=k, secure_value=v) for k, v in secure_env.items()]),
+    )
+    group_params = _az.ContainerGroup(
+        location=location,
+        containers=[container],
+        os_type=_az.OperatingSystemTypes.LINUX,
+        restart_policy="Never",
+        tags={"managed-by": "vm-dashboard", "Purpose": "tenant-robot"},
+    )
+    if acr_server and acr_username and acr_password:
+        from azure.mgmt.containerinstance.models import ImageRegistryCredential
+        group_params.image_registry_credentials = [
+            ImageRegistryCredential(server=acr_server, username=acr_username, password=acr_password)
+        ]
+
+    output = ""
+    exit_code = 1
+    state = ""
+    try:
+        _az.logger.info("ACI tenant robot: creating container group %s in %s", group_name, rg)
+        # Inside the try: a container that cannot start raises from .result(), and the finally
+        # below must still delete the failed group rather than leave it in the subscription.
+        aci.container_groups.begin_create_or_update(rg, group_name, group_params).result()
+        for _ in range(_TENANT_ROBOT_POLLS):
+            cg = aci.container_groups.get(rg, group_name)
+            state = (cg.instance_view.state if cg.instance_view else "") or ""
+            if state in ("Succeeded", "Failed", "Stopped"):
+                break
+            time.sleep(10)
+        else:
+            output = f"The tenant robot did not finish within {_TENANT_ROBOT_POLLS * 10 // 60} minutes.\n"
+        try:
+            log_resp = aci.containers.list_logs(rg, group_name, _TENANT_ROBOT_CONTAINER)
+            output += log_resp.content or ""
+        except Exception as log_err:  # noqa: BLE001
+            _az.logger.warning("ACI tenant robot: could not retrieve logs: %s", log_err)
+        try:
+            cg = aci.container_groups.get(rg, group_name)
+            for c in (cg.containers or []):
+                if (c.name == _TENANT_ROBOT_CONTAINER and c.instance_view
+                        and c.instance_view.current_state):
+                    ec = c.instance_view.current_state.exit_code
+                    exit_code = ec if ec is not None else (0 if state == "Succeeded" else 1)
+                    break
+            else:
+                exit_code = 0 if state == "Succeeded" else 1
+        except Exception as ec_err:  # noqa: BLE001
+            _az.logger.warning("ACI tenant robot: could not get exit code: %s", ec_err)
+            exit_code = 0 if state == "Succeeded" else 1
+    finally:
+        # Always delete the group: this container exists for one run.
+        try:
+            aci.container_groups.begin_delete(rg, group_name).result()
+            _az.logger.info("ACI tenant robot: deleted container group %s", group_name)
+        except Exception as del_err:  # noqa: BLE001
+            _az.logger.warning("ACI tenant robot: could not delete group %s: %s",
+                               group_name, del_err)
+    return exit_code, output
+
+
+async def run_aci_tenant_robot_task(
+    *, rg: str, location: str, image: str, secure_env: dict, plain_env: dict,
+    job_id: str, acr_server: str = "", acr_username: str = "", acr_password: str = "",
+) -> tuple:
+    """Run the tenant robot once in ACI. Returns (exit_code, output_log)."""
+    try:
+        cred, sub_id = await _az._ensure_creds()
+        return await _az._to_thread(
+            _run_aci_tenant_robot_sync,
+            cred, sub_id, rg, location, image, secure_env, plain_env, job_id,
+            acr_server, acr_username, acr_password,
+        )
+    except _az.AzureError:
+        raise
+    except Exception as e:
+        raise _az.AzureError(f"Failed to run the ACI tenant robot: {e}") from e
+
+
+def _sweep_tenant_robot_groups_sync(cred, sub_id: str, rg: str, older_than_min: int) -> int:
+    """Delete tenant-robot container groups older than ``older_than_min`` minutes. The run's own
+    finally deletes its group; this is for a worker killed between create and delete."""
+    from datetime import datetime, timedelta, timezone
+    aci = _az._get_aci(cred, sub_id)
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=older_than_min)
+    deleted = 0
+    for cg in aci.container_groups.list_by_resource_group(rg):
+        if (cg.tags or {}).get("Purpose") != "tenant-robot":
+            continue
+        started = None
+        try:
+            started = cg.containers[0].instance_view.current_state.start_time
+        except Exception:  # noqa: BLE001 -- never started: treat as old enough below
+            pass
+        if started is not None and started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        if started is not None and started > cutoff:
+            continue
+        try:
+            aci.container_groups.begin_delete(rg, cg.name).result()
+            deleted += 1
+        except Exception as exc:  # noqa: BLE001
+            _az.logger.warning("tenant robot sweep: could not delete %s: %s", cg.name, exc)
+    return deleted
+
+
+async def sweep_tenant_robot_groups(rg: str, older_than_min: int = 30) -> int:
+    """The orphan sweep's cloud half. Returns how many groups were deleted."""
+    try:
+        cred, sub_id = await _az._ensure_creds()
+        return await _az._to_thread(_sweep_tenant_robot_groups_sync, cred, sub_id, rg,
+                                    older_than_min)
+    except Exception as e:  # noqa: BLE001
+        _az.logger.warning("tenant robot sweep skipped: %s", e)
+        return 0
+
+
 # Bound LAST on purpose. `_az` is only used at call time, and binding it here, after
 # every name above exists, is what lets either module be imported first without a
 # half-built partner (see the module docstring).

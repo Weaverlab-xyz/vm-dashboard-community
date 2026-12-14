@@ -14,6 +14,21 @@ local account (not SAML). With `PS_GROUP` set it makes the Password Safe credent
 two PRA connections, Shadow Access and Direct User Access. Run `installer` first, API setup in
 between, `integration` last.
 
+## The tenant robot (`Dockerfile.tenant`)
+
+A second, single-purpose image built from this directory: `python -m robot.tenant`. The
+dashboard launches it as a one-shot Azure container to onboard a customer tenant (a PRA API
+account; a Password Safe group with eleven features at Full control, an API Access Policy
+registration and an Application User) and deletes it when it exits. It carries no storage client
+and no installer flow, and it can call one dashboard route, once. Everything arrives as
+environment variables: `PRA_URL`, `PRA_USER`, `PRA_PASSWORD`, `PRA_TOTP_SECRET` (optional),
+`TENANT_NAME`, `ADMIT_IPS` (at most ten), `RESULT_URL`, `RESULT_TOKEN`. See
+`web_dashboard/services/tenant_robot_service.py`.
+
+Its group, feature and PRA API-account selectors were recorded 2026-12-14 by reading the live
+pages (nothing saved). Unconfirmed: the landing page after Create Group, and the "All Features"
+option. Not run end to end.
+
 ## Storage
 
 The robot has no cloud credentials. It uses the dashboard's chunked upload API

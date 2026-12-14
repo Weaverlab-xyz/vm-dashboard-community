@@ -112,6 +112,13 @@ jobs:
             context: runners/ui-robot
             dockerfile: runners/ui-robot/Dockerfile
             sign: true
+          # The dashboard's on-demand tenant robot: a one-shot container the DASHBOARD launches
+          # (an ACI group, deleted when it exits) to onboard a customer tenant. Built from the
+          # same context as the UI robot, with only the files that job needs.
+          - image: chrweav/tenant-robot
+            context: runners/ui-robot
+            dockerfile: runners/ui-robot/Dockerfile.tenant
+            sign: true
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

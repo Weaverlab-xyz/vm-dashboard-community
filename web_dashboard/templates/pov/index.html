@@ -1239,6 +1239,48 @@
                   class="px-4 py-2 rounded-lg text-sm text-gray-600 hover:text-gray-900">Cancel</button>
         </div>
       </div>
+
+      <!-- The robot makes the credentials the form above asks for. Not while editing a row. -->
+      <div x-show="!editingTenantId" class="border border-gray-200 rounded-lg p-4 space-y-3 mt-3">
+        <div>
+          <h3 class="text-sm font-medium text-gray-900">Or have the robot create a tenant</h3>
+          <p class="text-xs text-gray-500 mt-1">
+            Instead of building the credentials by hand in two consoles, the robot starts a
+            single-purpose browser container, signs in as the shared robot account and makes the
+            PRA API account and the Password Safe group, API registration and Application User,
+            then registers both tenants here. The container is deleted when it finishes.
+          </p>
+        </div>
+        <p x-show="tenantRobot.block" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1"
+           x-text="tenantRobot.block"></p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Name</label>
+            <input type="text" x-model="tenantRobot.form.name" placeholder="poc-014" autocomplete="off"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+            <p class="text-xs text-gray-400 mt-1">A label. Not a company name.</p>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Password Safe URL / hostname</label>
+            <input type="text" x-model="tenantRobot.form.ps_url" placeholder="tenant.ps.beyondtrustcloud.com" autocomplete="off"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">PRA URL / hostname</label>
+            <input type="text" x-model="tenantRobot.form.pra_url" placeholder="tenant.beyondtrustcloud.com" autocomplete="off"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <button @click="runTenantRobot()"
+                  :disabled="!tenantRobot.available || tenantRobot.busy || !tenantRobot.form.name || !tenantRobot.form.ps_url || !tenantRobot.form.pra_url"
+                  class="px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed">
+            <span x-text="tenantRobot.busy ? 'Robot running…' : 'Create with robot'"></span>
+          </button>
+          <span x-show="tenantRobot.status" class="text-xs text-gray-600" x-text="tenantRobot.status"></span>
+          <a x-show="tenantRobot.jobId" :href="'/jobs/' + tenantRobot.jobId" class="text-xs text-blue-600 hover:underline">Live output</a>
+        </div>
+      </div>
     </div>
   </div>
 

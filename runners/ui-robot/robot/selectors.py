@@ -60,6 +60,18 @@ PS = {
     # cell, which takes the click.
     "row_menu":          'td[data-column-id="RowContextMenu"]',
     "row_assign_group":  'li[role="menuitem"][aria-label="Assign Group"]',
+    # Configuration > User Management > Groups, recorded 2026-12-14 on a live tenant (read-only
+    # inspection; nothing was saved). "Create New Group" is a menu button; its first entry opens a
+    # side panel with a Name box and a Create Group button. A group's page lists its features in a
+    # grid whose row menu has "Assign Permissions Full Control" directly: no dialog follows.
+    # NOT confirmed: where the browser lands after Create Group, and the "All Features" option.
+    "group_new":         'button:has-text("Create New Group")',
+    "group_menu_new":    'li[role="menuitem"][aria-label="Create a New Group..."]',
+    "group_name":        'input[name="groupNameTextbox"]',
+    "group_submit":      'button:has-text("Create Group")',
+    "group_tab_features": 'li[role="option"]:has-text("Features")',   # left menu of a group's page
+    "feature_show":      'input[name="ShowEnabledFeaturesOnly"]',     # "Show" dropdown on the grid
+    "feature_assign":    'li[role="menuitem"][aria-label="Assign Permissions Full Control"]',
 }
 
 # PRA admin UI (/login), read from a live 26.x site on 2026-12-08: Vault > Connections > Add.
@@ -99,6 +111,22 @@ PRA = {
     "field_impersonate_user": "#connection-requestor-username",
     "field_impersonate_password": "#connection-requestor-password",
     "save":              "#crud-save-button",
+    # Management > API Configuration, recorded 2026-12-14 (read-only; nothing was saved). The list
+    # is /login/api_account; its Add button opens /login/api_account/create, whose form already
+    # shows a generated OAuth client id and secret (read-only inputs). An existing account's page
+    # is /login/api_account/<id>/edit, opened by the Edit button in its row, and has a
+    # "Generate New Client Secret" button instead of a secret box.
+    "api_add":           "#account-add",
+    "api_row":           "tr.ng-star-inserted",
+    "api_row_edit":      'button[aria-label="Edit"]',
+    "api_name":          "#api-account-name",
+    "api_command_full":  "#account-perm_command_-2",
+    "api_config_allow":  "#account-perm_configuration",
+    "api_config_vault":  "#account-perm_configuration_vault_account",
+    "api_save":          "#crud-save-button",
+    "api_client_id":     "#client-id",
+    "api_new_secret":    "#generateClientSecretButton",
+    "api_secret_text":   "#client-secret",
 }
 
 

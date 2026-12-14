@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     # The address the robot calls to upload the installer and stage its key: the dashboard's
     # UI/API host. NOT the agent host, which forwards /api/agent/* only (a bare 404 elsewhere).
     pov_ui_robot_dashboard_url: str = ""
+    # The tenant robot (services/tenant_robot_service): a one-shot container the DASHBOARD
+    # launches to onboard a customer tenant. It signs in as the same shared account above.
+    # `egress_ips` is the comma list of addresses the new Password Safe API registration admits:
+    # the DASHBOARD's, because the dashboard is what calls Password Safe. Blank = the address an
+    # echo service reports (right behind a NAT gateway; on Container Apps the outbound pool is
+    # several hundred addresses, so set the few that Password Safe actually sees).
+    pov_ui_robot_egress_ips: str = ""
+    tenant_robot_image: str = "chrweav/tenant-robot:latest"
     # Skytap authenticates with HTTP Basic: username + an API SECURITY TOKEN from the
     # account page. NOT the account password — that is the single most common setup
     # mistake, so the Settings panel and the 401 message both say so.
