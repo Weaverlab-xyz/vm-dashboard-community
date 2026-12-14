@@ -909,6 +909,43 @@ def runner_credential(body: RunnerCredentialRequest, request: Request,
                         headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
+class TenantRobotResultRequest(BaseModel):
+    """What the tenant robot posts once, with its single-use token. Only the two credentials it
+    made: the tenant's name, URLs and run-as user come from the token's binding, so nothing the
+    robot (or anyone holding the token) sends can choose what gets registered."""
+    token: str = ""
+    pra: dict = {}
+    ps: dict = {}
+
+
+@router.post("/tenant-robot/result")
+async def tenant_robot_result(body: TenantRobotResultRequest, request: Request,
+                              db: Session = Depends(get_db)):
+    """Register the PRA and Password Safe tenants a one-shot tenant robot has just made.
+
+    Unsigned: the caller is a container the dashboard launched, not an enrolled agent. The
+    token is the only credential and it is single-use, short-lived, burnt before anything else
+    happens and bound to the job and the name it was issued for (services/tenant_robot_service).
+    The reply says what was registered and never contains a credential.
+    """
+    from ..services import bt_tenant_service
+    from ..services import tenant_robot_service as trs
+    try:
+        detail = await trs.register_result(db, token=body.token, pra=body.pra, ps=body.ps)
+    except trs.TokenRefused as exc:
+        job_service.log_audit(db, "tenant_robot", "agent.tenant_robot_refused",
+                              details={"reason": str(exc)}, ip_address=_client_ip(request))
+        raise HTTPException(status_code=403, detail=str(exc))
+    except (trs.TenantRobotError, bt_tenant_service.BTTenantError) as exc:
+        job_service.log_audit(db, "tenant_robot", "agent.tenant_robot_refused",
+                              details={"reason": str(exc)}, ip_address=_client_ip(request))
+        raise HTTPException(status_code=409, detail=str(exc))
+    job_service.log_audit(db, "tenant_robot", "agent.tenant_robot_result",
+                          details={"detail": detail}, ip_address=_client_ip(request))
+    return JSONResponse(content={"detail": detail},
+                        headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
 class GatewayKeyRequest(BaseModel):
     """What the agent must say to be handed a Gateway deploy key.
 

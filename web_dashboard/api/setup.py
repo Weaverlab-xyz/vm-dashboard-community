@@ -1350,6 +1350,8 @@ class PovUiRobotFeatureConfig(BaseModel):
     pov_ui_robot_password: str = ""
     pov_ui_robot_totp_secret: str = ""
     pov_ui_robot_dashboard_url: str = ""
+    pov_ui_robot_egress_ips: str = ""
+    tenant_robot_image: str = "chrweav/tenant-robot:latest"
 
 class PortainerFeatureConfig(BaseModel):
     """Portainer CE — both the connection to a server and the knobs for deploying a

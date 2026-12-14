@@ -108,6 +108,9 @@ HANDLED_TYPES = (
     # anything could claim it, and materialises recurring schedules. The app's loop only
     # ENQUEUES one — see services/schedule_sweeper.
     "schedule_sweep",
+    # Onboards one customer tenant by launching a one-shot browser container in ACI and
+    # deleting it when it exits (services/tenant_robot_service).
+    "tenant_robot",
 )
 
 # ── Concurrency tiers ─────────────────────────────────────────────────────────
@@ -304,6 +307,9 @@ LIGHT_TYPES = (
     # A handful of Password Safe request/check-in round trips in one session. No local
     # process, no streamed output, and pressed minutes before a call.
     "pov_env_seed",
+    # Creates an ACI group, then sleeps and polls it until the container exits (a few
+    # minutes, 15 at most). No local process and nothing streamed: the waiting is all of it.
+    "tenant_robot",
 )
 
 # At most ONE in flight per type, whatever the tier allows. These write DEPLOYMENT-global
@@ -346,6 +352,9 @@ SINGLETON_TYPES = frozenset((
     # how a real alert starts getting ignored.
     "schedule_sweep",
     "epml_sync",
+    # Every run signs in as the ONE shared Pathfinder account, and two sessions of one account
+    # race each other (the tenant robot's queue claim says the same at the API).
+    "tenant_robot",
 ))
 
 _TIER_TYPES = (("heavy", HEAVY_TYPES), ("medium", MEDIUM_TYPES), ("light", LIGHT_TYPES))
@@ -876,6 +885,11 @@ async def _dispatch(job_id: str, job_type: str, meta: dict) -> None:
             # flag, and a different set of rows.
             from .services import spend_sweeper
             await spend_sweeper.run(db, job_id=job_id, meta=meta)
+        elif job_type == "tenant_robot":
+            # A one-shot ACI browser container that onboards a customer tenant. The service
+            # owns the job lifecycle and deletes the container in its own finally.
+            from .services import tenant_robot_service
+            await tenant_robot_service.run(db, job_id=job_id, meta=meta)
         elif job_type == "schedule_sweep":
             # One change-window pass: mark every scheduled job whose window closed
             # before anything claimed it, and materialise due recurring schedules.

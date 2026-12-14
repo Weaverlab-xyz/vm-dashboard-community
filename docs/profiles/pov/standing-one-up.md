@@ -157,6 +157,49 @@ Entitle credential per customer, and duplicated credentials rotate apart.
 | **Owner id / Workflow id** | Entitle only, and **both are required** — `pov_wireup` refuses before creating *any* integration without them, the REST accessor adapter included. They are ids inside that tenant, which is why they are not a global setting |
 | **Agent token name / SSH sudo user** | Entitle only, and only the SSH ephemeral-accounts connector needs them. The agent token is the manual answer: a POV that installs its own agent [names that one instead](wiring.md#the-entitle-agent) |
 
+### Having the robot create the credentials
+
+The client ids and secrets above are made in two consoles. By hand that is, in the customer's
+**PRA**, **Management > API Configuration** (an API account with **Command API: Full Access** and
+**Configuration API: Allow Access** plus **Manage Vault Accounts**), and in **Password Safe** a
+group named after the tenant with the eleven features at **Full control**, an **API Access
+Policy** registration admitting this dashboard's outbound addresses, and an Application User of
+the same name in that group.
+
+**Or have the robot create a tenant**, under the register form, does all of it. Give it a name and
+the Password Safe and PRA addresses. It starts a single-purpose browser container, signs in as
+the [shared robot account](design/ui-robot.md) (Settings > POV UI robot account), makes those
+objects, and registers **both** tenants here. The container is created for that run and deleted
+when it exits, so there is nothing to keep running. Press **Verify** on each new row; a Password
+Safe Application User can take a minute or more to be authorised, so a first check that fails is
+not a failed run.
+
+What it needs, and the button says which is missing:
+
+- the shared robot account stored in **Settings > POV UI robot account**, and a **local**
+  Pathfinder account that administers both tenants (a SAML account cannot be driven);
+- the addresses the Password Safe registration should admit, in the same panel. These are this
+  dashboard's own outbound addresses *as Password Safe sees them*, at most ten. Blank uses the one
+  an echo service reports, which is right behind a NAT gateway and only one of the several hundred
+  a Container Apps environment can use;
+- **the dashboard runs on Azure with its credentials set** (the container is an Azure Container
+  Instances group in `azure_resource_group`), and **the agent URL is pinned** (Settings > Remote
+  Agents), because the robot returns the credentials there. Other clouds are not supported yet.
+
+How the credentials come back: the container posts the two it made to
+`/api/agent/tenant-robot/result` on the agent host, once, with a single-use token. The token is
+valid thirty minutes, is stored only as a hash, is spent by the first call even if it fails, and
+is tied to the job and to the name and URLs the dashboard recorded when you pressed the button,
+so the robot cannot choose what gets registered. The credentials never appear in the job's
+metadata, Live Output or the reply. If the robot fails, the job's error shows its last lines;
+nothing is registered unless both tenants were.
+
+**Not run end to end against a live tenant yet.** The selectors for the PRA API account and the
+Password Safe group and its features were recorded on 2026-12-14 by reading the live pages, without
+saving anything. Still unconfirmed: where Password Safe lands after **Create Group**, and the
+"All Features" choice on a group's grid. A run stops naming the selector or step that fails.
+Manual registration is unaffected.
+
 ### Changing a tenant
 
 Press **Edit** on the row. The form below the table fills in with what is stored, and every

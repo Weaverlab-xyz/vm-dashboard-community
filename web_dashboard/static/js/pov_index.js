@@ -73,6 +73,11 @@ function povPage(tabSlugs) {
     selectedBlueprint: '',
     rechecking: false,
     savingTenant: false,
+    // The tenant robot (services/tenant_robot_service): `available`/`block` come from the server's
+    // own preflight, so the button can never disagree with what the route will accept.
+    tenantRobot: { available: false, block: '', busy: false, jobId: '', status: '',
+                   form: { name: '', ps_url: '', pra_url: '' } },
+    _robotPoll: null,
     editingTenants: '',
     tenantEdit: {},
     editingGateway: '',
@@ -791,6 +796,64 @@ function povPage(tabSlugs) {
           this.tenantForm.base_url = this.defaultBaseUrl(this.tenantForm.kind);
         }
       } catch (e) { this.tenants = []; }
+      await this.loadTenantRobot();
+    },
+
+    async loadTenantRobot() {
+      try {
+        const res = await this.apiFetch('/api/pov/tenants/robot');
+        if (!res.ok) return;
+        const d = await res.json();
+        this.tenantRobot.available = !!d.available;
+        this.tenantRobot.block = d.block || '';
+        // A run started from another tab or by someone else: pick it up rather than let a
+        // second press be refused.
+        if (d.job_id && !this.tenantRobot.busy) {
+          this.tenantRobot.busy = true; this.tenantRobot.jobId = d.job_id;
+          this.tenantRobot.status = `Robot is already running for ${d.job_tenant || 'a tenant'}.`;
+          this.pollTenantRobot();
+        }
+      } catch (e) { /* the button stays disabled; the manual form is unaffected */ }
+    },
+
+    async runTenantRobot() {
+      this.error = ''; this.notice = '';
+      this.tenantRobot.busy = true; this.tenantRobot.status = 'Queuing…';
+      try {
+        const f = this.tenantRobot.form;
+        const d = await this.post('/api/pov/tenants/robot',
+                                  { name: f.name, ps_url: f.ps_url, pra_url: f.pra_url });
+        this.tenantRobot.jobId = d.job_id;
+        this.tenantRobot.status = 'Queued. A run takes a few minutes.';
+        this.pollTenantRobot();
+      } catch (e) {
+        this.error = e.message;
+        this.tenantRobot.busy = false; this.tenantRobot.status = '';
+      }
+    },
+
+    pollTenantRobot() {
+      if (this._robotPoll) { clearTimeout(this._robotPoll); this._robotPoll = null; }
+      this._robotPoll = setTimeout(async () => {
+        try {
+          const res = await this.apiFetch(`/api/jobs/${this.tenantRobot.jobId}`);
+          const j = res.ok ? await res.json() : null;
+          if (j && ['completed', 'failed', 'cancelled'].includes(j.status)) {
+            this.tenantRobot.busy = false;
+            this.tenantRobot.status = '';
+            if (j.status === 'completed') {
+              this.notice = `Registered ${this.tenantRobot.form.name}. Press Verify on each row.`;
+              this.tenantRobot.form = { name: '', ps_url: '', pra_url: '' };
+              await this.loadTenants();
+            } else {
+              this.error = j.error_message || `The tenant robot ${j.status}.`;
+            }
+            return;
+          }
+          if (j && j.progress_message) this.tenantRobot.status = j.progress_message;
+        } catch (e) { /* keep polling: a blip is not a failed run */ }
+        this.pollTenantRobot();
+      }, 5000);
     },
 
     async createTenant() {

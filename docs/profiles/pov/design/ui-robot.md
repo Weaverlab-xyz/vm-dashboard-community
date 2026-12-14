@@ -59,6 +59,16 @@ relying on it.
 > page, the TOTP step, and the text of a fresh tenant's first run (this has run only on
 > proofofvalue-1). Anything below about per-POV logins is superseded.
 
+> **A separate robot for tenants (2026-12-14).** Registering a tenant has no POV and so no control
+> node, so it does not use the job type below. The dashboard launches a different, single-purpose
+> image (`chrweav/tenant-robot`, `runners/ui-robot/Dockerfile.tenant`, entry `robot/tenant.py`) as
+> a one-shot Azure Container Instances group and deletes it when it exits, to make a PRA API account
+> and a Password Safe group, API registration and Application User, then register both tenants.
+> It signs in as the same shared account, returns its two credentials once to
+> `/api/agent/tenant-robot/result` with a single-use token, and holds no dashboard login. See
+> `services/tenant_robot_service.py` and [the tenant registry](../standing-one-up.md#having-the-robot-create-the-credentials).
+> Its group, feature and PRA API-account selectors were recorded read-only on 2026-12-14; the flow has not been run end to end.
+
 ## What was built, and how it differs from the plan
 
 Built: the `agent_ui_robot` job type (`agent_ui_robot_meta.py`, an envelope branch, the version

@@ -535,3 +535,130 @@ def integrate_pra_ps(page, url, user, password, totp_secret, ps_url, group,
     raise RuntimeError(
         f"PRA disabled {', '.join(bad)} and no further address could be learned from Password "
         f"Safe's User Audits. Look at the audit rows from the last few minutes.")
+
+
+# ---------------------------------------------------------------------------------------------
+# Tenant onboarding: what an SE otherwise builds by hand in two consoles before a customer's
+# Password Safe and PRA can be registered on the POV Tenants tab. The tenant robot's one job.
+# ---------------------------------------------------------------------------------------------
+
+# The features the tenant's group is given at Full control. Read off the group's Features tab
+# on a tenant built by hand, where several names are cut off by the grid; the cut-off ones are
+# written out in full here and matched as substrings, so a name that differs only after the cut
+# still matches. A feature the console does not list stops the run and is named.
+TENANT_GROUP_FEATURES = (
+    "Asset Management",
+    "Password Safe Account Management",
+    "Password Safe Configuration Management",
+    "Password Safe Domain Management",
+    "Password Safe Policy Management",
+    "Password Safe Role Management",
+    "Password Safe System Management",
+    "Smart Rule Management - Asset",
+    "Smart Rule Management - Managed Account",
+    "Smart Rule Management - Managed System",
+    "User Accounts Management",
+)
+
+# A registration admitting more addresses than this is not one anyone typed. Refused rather
+# than clicked through: every address is a grant of API access to the tenant.
+MAX_TENANT_IPS = 10
+
+
+def _ensure_pra_api_account(page, app: str, name: str) -> dict:
+    """Make the PRA API account `name` (Command API Full Access, Configuration API with Manage
+    Vault Accounts) and return {client_id, client_secret}.
+
+    A new account's form already shows a generated id and secret, read before saving. An existing
+    account is reused: its permissions are set again and a new secret is generated, because a
+    secret is only readable when it is made (so a re-run replaces an earlier run's secret).
+    """
+    page.goto(f"{app}/login/api_account")
+    page.locator(need(PRA, "api_add")).wait_for(timeout=20_000)
+    page.locator(need(PRA, "api_row")).first.wait_for(timeout=20_000)
+    row = page.locator(need(PRA, "api_row")).filter(has_text=name)
+    # Exact match: "proof" must not open "proofofvalue-1".
+    row = next((row.nth(i) for i in range(row.count())
+                if row.nth(i).locator("td").first.inner_text().strip() == name), None)
+    if row is not None:
+        row.locator(need(PRA, "api_row_edit")).click()
+        page.locator(need(PRA, "api_save")).wait_for(timeout=20_000)
+        page.click(need(PRA, "api_new_secret"))
+        page.wait_for_timeout(1_500)
+    else:
+        page.click(need(PRA, "api_add"))
+        page.locator(need(PRA, "api_name")).wait_for(timeout=20_000)
+        page.fill(need(PRA, "api_name"), name)
+    page.locator(need(PRA, "api_command_full")).check()
+    page.locator(need(PRA, "api_config_allow")).check()
+    page.locator(need(PRA, "api_config_vault")).check()
+    client_id = page.input_value(need(PRA, "api_client_id")).strip()
+    secret = page.input_value(need(PRA, "api_secret_text")).strip()
+    if not client_id or not secret:
+        raise RuntimeError(f"PRA showed no OAuth client id or secret for the API account {name!r}.")
+    page.click(need(PRA, "api_save"))
+    page.wait_for_url(lambda u: not u.rstrip("/").endswith(("/create", "/edit")), timeout=20_000)
+    return {"client_id": client_id, "client_secret": secret}
+
+
+def _group_row(page, name: str):
+    row = page.locator(need(PS, "grid_row")).filter(has=page.get_by_text(name, exact=True))
+    return row.first if row.count() else None
+
+
+def _ensure_ps_group(page, app: str, name: str) -> None:
+    """Make the Password Safe group `name` and give it every feature in TENANT_GROUP_FEATURES at
+    Full control. A group that exists is reused; a feature already at Full control is left."""
+    _ps_goto(page, app, "/app/configuration/user-management?grid=groups", need(PS, "group_new"))
+    page.locator(need(PS, "grid_row")).first.wait_for(timeout=15_000)
+    existing = _group_row(page, name)
+    if existing is not None:
+        existing.click()
+    else:
+        page.click(need(PS, "group_new"))
+        page.click(need(PS, "group_menu_new"))
+        page.fill(need(PS, "group_name"), name)
+        page.click(need(PS, "group_submit"))
+    page.wait_for_url(re.compile(r"/group\?id=\d+"), timeout=20_000)
+    page.click(need(PS, "group_tab_features"))
+    page.locator(need(PS, "feature_show")).wait_for(timeout=20_000)
+    page.click(need(PS, "feature_show"))
+    page.get_by_role("option", name="All Features").click()
+    page.wait_for_timeout(1_500)
+    for feature in TENANT_GROUP_FEATURES:
+        row = page.locator(need(PS, "grid_row")).filter(has_text=feature)
+        if not row.count():
+            raise RuntimeError(
+                f"Password Safe lists no feature matching {feature!r} for the group {name!r}. "
+                f"Nothing past this feature was changed.")
+        row = row.first
+        if "Full control" in row.inner_text():
+            continue
+        row.locator(need(PS, "row_menu")).click()
+        page.click(need(PS, "feature_assign"))   # applies at once; no dialog follows
+        page.wait_for_timeout(1_000)
+
+
+def onboard_tenant(page, pra_url, user, password, totp_secret, name, ips) -> dict:
+    """Everything a tenant's registration needs, made in the tenant's own consoles.
+
+    Returns {"pra": {client_id, client_secret}, "ps": {client_id, client_secret}}. Nothing is
+    printed. Both Password Safe items are named `name`, as the hand-built tenants are: the group,
+    the API Access Policy registration and the Application User.
+    """
+    ips = [ip for ip in ips if ip]
+    if not ips:
+        raise RuntimeError("No address was given for the Password Safe registration to admit.")
+    if len(ips) > MAX_TENANT_IPS:
+        raise RuntimeError(
+            f"{len(ips)} addresses were given for the Password Safe registration to admit; the "
+            f"robot will not admit more than {MAX_TENANT_IPS}.")
+    app = _pra_login(page, pra_url, user, password, totp_secret)
+    pra = _ensure_pra_api_account(page, app, name)
+    print(f"PRA API account {name} is ready")
+    _ensure_ps_group(page, app, name)
+    print(f"Password Safe group {name} is ready")
+    _ensure_registration(page, app, name, "app", ips)
+    client_id, client_secret = _create_app_user(page, app, name, name)
+    print(f"Password Safe Application User {name} is ready")
+    return {"pra": pra, "ps": {"client_id": client_id, "client_secret": client_secret}}
