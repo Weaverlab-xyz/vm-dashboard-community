@@ -424,8 +424,10 @@ def _node_service_src() -> str:
 
 
 def _gcp_service_src() -> str:
-    return open(os.path.join(_ROOT, "web_dashboard", "services",
-                             "gcp_service.py"), encoding="utf-8").read()
+    # gcp_service.py and the modules split out of it: the Portainer launcher lives in
+    # gcp_portainer.py, the zone and teardown helpers it calls in gcp_service.py.
+    from _service_src import service_source
+    return service_source("gcp_service")
 
 
 def test_the_data_disk_is_off_by_default():
