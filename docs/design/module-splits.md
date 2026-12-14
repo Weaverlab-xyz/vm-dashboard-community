@@ -781,6 +781,31 @@ helpers) or already use `service_source()`.
 earlier slices: the tests that touch the module before and after, the full suite, a planted
 fault, `ruff` and the gates.
 
+**Progress (2026-12-14): `gcp_cloudsql` moved.**
+- **The slice.** 531 lines and 26 names moved to `services/gcp_cloudsql.py`, from one range:
+  the orphan sweep and the wait for RUNNABLE, the rotation prerequisites, the Cloud SQL
+  user calls, `execute_cloudsql_sql`, and the regional Secret Manager write and delete.
+  `gcp_service.py` is down to 4,390 lines and re-exports every moved name.
+- **Every caller is in another module.** Nothing left in `gcp_service.py` calls the moved
+  code; `clouddb_fa_sql`, `clouddb_provision`, `clouddb_power`, `clouddb_teardown`,
+  `cloud_database_service` and `ps_resource_service` reach it through `gcp_service`.
+- **The moved code reads 4 core names through `_az`:** `_authed_session`, `_to_thread`,
+  `GCPError` and `logger`. It imports `time` itself; `base64` stays a local import in the
+  one function that uses it.
+- **Tests.** The 55 test files that touch `gcp_service` pass 656 of 656, the same as main
+  at the branch point, and the split checks pass 24 of 24.
+- **A new test file, `test_gcp_cloudsql`.** Before the split, the callers' tests replaced
+  these functions whole, so most of the moved bodies never ran: diff coverage of the
+  rewritten `_az.` lines was 14%. The new file's 22 tests drive every function through a
+  fake sqladmin session patched on `gcp_service`: the sweep, the wait for RUNNABLE, the
+  user calls, executeSql's positive confirmation, the regional secrets and the async
+  wrappers. Coverage of the rewritten lines is now 84%.
+- **The full suite passes 7,081 of 7,081**, the 22 new tests included.
+- **Planted faults are caught.** Binding `_authed_session` at import time fails the split
+  check, five tests in `test_gcp_cloudsql_iam_flag` and 21 of the 22 new tests, whose
+  patch no longer reaches the moved code. Dropping `write_regional_secret` from the
+  re-export fails the split check.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
