@@ -40,8 +40,8 @@ logger = logging.getLogger(__name__)
 CHECKLIST = (
     "Press Create integration. The robot makes its own Password Safe credentials and two PRA "
     "connections (Shadow Access and Direct User Access), gives the Password Safe group the "
-    "Requestor role on All Managed Accounts, and runs a Vault discovery that imports what it "
-    "finds. Or have a PRA admin do it by hand, below (the API cannot, and a vendor account "
+    "Requestor role on All Managed Accounts, and runs a Vault discovery that imports the "
+    "local accounts it finds. Or have a PRA admin do it by hand, below (the API cannot, and a vendor account "
     "cannot).",
     "By hand: in /login > Vault > Connections > Add, name it, and set Password Safe Host to "
     "this POV's Password Safe tenant host. Choose Enable Shadow Access, then Authentication "
@@ -51,8 +51,8 @@ CHECKLIST = (
     "All Managed Accounts, and on that row set Password Safe Roles: Requestor, with the "
     "Default Auto-Approve Access Policy. Without this the connection is enabled and PRA "
     "lists no accounts.",
-    "By hand: in PRA, Vault > Discovery, run a job and import the Managed Systems and Local "
-    "Accounts it finds. Then press Check again.",
+    "By hand: in PRA, Vault > Discovery, run a job and import its Local Accounts (not the "
+    "Managed Systems; the wire-up already made the jump items). Then press Check again.",
 )
 
 

@@ -137,10 +137,10 @@ PRA = {
     "api_client_id":     "#client-id",
     "api_new_secret":    "#generateClientSecretButton",
     "api_secret_text":   "#client-secret",
-    # Vault > Discovery, from screenshots of a live 26.x site on 2026-12-14; NOT recorded with
-    # codegen. The Discovery Results page has tabs (Managed Systems, Local Accounts, ...), a
-    # header checkbox, and Import Selected. Starting a job, and the form after Import Selected
-    # on the Managed Systems tab, were not seen: those are matched by button text.
+    # Vault > Discovery. The results page was recorded from screenshots of a live 26.x site on
+    # 2026-12-14, NOT with codegen: tabs (Managed Systems, Local Accounts, ...), a header
+    # checkbox that selects every row, and Import Selected. Starting a job was not seen and is
+    # matched by button text.
     "vault_discovery_tab": 'a:has-text("Discovery"), [role="tab"]:has-text("Discovery"), li:has-text("Discovery")',
     "discovery_import":  'button:has-text("Import Selected")',
     "discovery_select_all": 'thead input[type="checkbox"], [role="columnheader"] input[type="checkbox"]',

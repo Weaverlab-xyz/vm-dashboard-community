@@ -206,7 +206,8 @@ names both a PRA and a Password Safe tenant:
    Smart Group and the **Requestor** role on it, under the **Default Auto-Approve Access
    Policy**. Without that the connections are enabled and PRA lists no accounts, because the
    Application User is authorised through its group. And it runs a **Vault > Discovery** job in
-   PRA and imports every Managed System and Local Account it finds. A failed discovery does
+   PRA and imports the **Local Accounts** it finds. It leaves the Managed Systems tab alone:
+   importing one opens the asset settings, and the wire-up has already made every jump item. A failed discovery does
    not fail the step; the connections stay and the robot says so. Press **Create integration**
    again after the wire-up to import the vendor accounts it vaulted.
 

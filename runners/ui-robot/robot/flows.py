@@ -627,13 +627,18 @@ def ensure_requestor_role(page, app: str, group: str) -> bool:
     return True
 
 
-def discover_and_import(page, app: str) -> dict:
-    """Run a PRA Vault discovery and import every Password Safe item it finds. Returns
-    {"managed_systems": n, "local_accounts": n} counting what was selected for import.
+def discover_and_import(page, app: str) -> int:
+    """Run a PRA Vault discovery and import every Local Account it finds. Returns how many were
+    selected for import.
 
-    Starting the job and the page after Import Selected were never seen by the author, so those
-    two steps match buttons by their words and stop with a screenshot when none fits. An empty
-    result ("No new items are available for import") is a success: everything is already in."""
+    Local Accounts only. The Managed Systems tab is left alone on purpose: importing a Managed
+    System opens a settings page that sets up the asset, and the wire-up has already made the jump
+    item for every guest, so a second copy would only duplicate it. The accounts are what PRA needs
+    to offer a credential on the jump item that is already there.
+
+    Starting the job was never seen by the author, so it matches a button by its words and stops
+    with a screenshot when none fits. An empty result ("No new items are available for import") is
+    a success: everything is already in."""
     page.goto(f"{app}/login/vault_password_safe_connection")
     page.locator(need(PRA, "vault_discovery_tab")).first.click()
     page.wait_for_load_state("networkidle")
@@ -644,34 +649,23 @@ def discover_and_import(page, app: str) -> dict:
         if confirm.count():
             confirm.last.click()
     # A job takes a while, then its results page offers the import.
-    results = page.get_by_text("Discovery Results").first
-    results.wait_for(timeout=300_000)
+    page.get_by_text("Discovery Results").first.wait_for(timeout=300_000)
     if page.get_by_text("No new items are available for import").count():
         print("PRA discovery found nothing new to import")
-        return {"managed_systems": 0, "local_accounts": 0}
-    counts = {}
-    for key, tab in (("managed_systems", "Managed Systems"), ("local_accounts", "Local Accounts")):
-        page.get_by_role("tab", name=re.compile(rf"^{tab}", re.I)).click()
-        page.wait_for_timeout(1_000)
-        header = page.locator(need(PRA, "discovery_select_all")).first
-        if not header.count():
-            counts[key] = 0
-            continue
-        header.check()
-        found = re.search(r"(\d+) available for import", page.inner_text("body"))
-        counts[key] = int(found.group(1)) if found else 0
+        return 0
+    page.get_by_role("tab", name=re.compile(r"^Local Accounts", re.I)).click()
+    page.wait_for_timeout(1_000)
+    found = re.search(r"(\d+) available for import", page.inner_text("body"))
+    count = int(found.group(1)) if found else 0
+    if not count:
+        print("PRA discovery found no new local accounts to import")
+        return 0
+    # The header checkbox selects every row on every page, as the results page shows "(5 selected)".
+    page.locator(need(PRA, "discovery_select_all")).first.check()
     page.click(need(PRA, "discovery_import"))
-    # Managed Systems go through a settings page before they are imported.
-    finish = page.get_by_role("button", name=re.compile(r"^(Import|Save|Finish|Done)", re.I))
-    try:
-        finish.last.wait_for(timeout=10_000)
-        finish.last.click()
-    except Exception:  # noqa: BLE001 - nothing to configure
-        pass
     page.wait_for_load_state("networkidle")
-    print(f"PRA discovery imported {counts['managed_systems']} managed system(s) and "
-          f"{counts['local_accounts']} local account(s)")
-    return counts
+    print(f"PRA discovery imported {count} local account(s)")
+    return count
 
 
 # ---------------------------------------------------------------------------------------------

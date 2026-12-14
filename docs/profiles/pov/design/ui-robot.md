@@ -47,8 +47,9 @@ relying on it.
 > group named after the tenant, and an API Key Policy registration `playwright-key`. It then
 > gives that group read access to the **All Managed Accounts** Smart Group and the **Requestor**
 > role on it under the Default Auto-Approve Access Policy (without that the connections are
-> enabled and PRA lists no accounts), and runs a **Vault discovery** that imports every Managed
-> System and Local Account it finds. The role is checked first and the step is skipped when it is
+> enabled and PRA lists no accounts), and runs a **Vault discovery** that imports every Local
+> Account it finds (not the Managed Systems: importing one opens the asset settings, and the
+> wire-up already made every jump item). The role is checked first and the step is skipped when it is
 > already there, so Create integration is safe to press again after the wire-up to import the
 > accounts vaulted since. A missing role fails the job; a discovery that cannot finish does not,
 > because the connections already exist. Neither screen set was recorded with codegen (the
