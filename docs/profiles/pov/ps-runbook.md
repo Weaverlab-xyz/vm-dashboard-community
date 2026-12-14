@@ -149,6 +149,26 @@ leaving them out: the Resource Broker and its zone (step 5), discovery credentia
 the discovery scan (step 10) and directory queries (step 11). A step absent from a checklist
 reads as a step nobody thought about.
 
+### The numbered setup ladder
+
+The same panel opens with a numbered list of the setup steps, in the order an SE works
+through them, with a "N of M steps done — next: step K" line. It is built from the same
+read, so it adds no calls.
+
+| Shown | Meaning |
+| --- | --- |
+| `done` | the tenant holds enough of it |
+| `can create` | missing, and **Re-run** can create it (functional accounts, directory, user groups) |
+| `console` | missing, and only the Password Safe console can create it |
+| `unknown` | the read failed or the endpoint is not served — not the same as missing |
+| `ticked` | no API can check it, so you ticked it yourself |
+
+Steps with no endpoint (Resource Broker install, discovery accounts, the discovery scan,
+roles, directory query) have a checkbox. Ticking one records that *you* did it — the
+dashboard never shows a green tick it did not earn. **Re-run** opens the usual preview with
+only that item chosen, so nothing is written until you press Create, and a repeat press
+reports `exists` rather than making a duplicate.
+
 ## Password Safe credentials in PRA
 
 The wire-up puts each guest into **both** products, as a PRA jump item and as a Password

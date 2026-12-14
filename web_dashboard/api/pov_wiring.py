@@ -17,8 +17,8 @@ from ..database import User, get_db
 from ..services import (bt_tenant_service, job_service, lab_platforms, pov_broker,
                         pov_entitle_agent, pov_env_service, pov_gateway, pov_guest_step,
                         pov_ot_adapter, pov_pra_ps_link, pov_ps_bootstrap,
-                        pov_ps_config, pov_resource_broker, pov_ui_robot, pov_vendor_access,
-                        pov_wireup)
+                        pov_ps_config, pov_ps_setup_steps, pov_resource_broker, pov_ui_robot,
+                        pov_vendor_access, pov_wireup)
 from .auth import get_current_user, require_admin
 from .pov import _POV_WRITE_OWN, _serialize, router
 
@@ -434,6 +434,24 @@ async def ps_config(env_id: str, db: Session = Depends(get_db),
         return await pov_ps_config.read(db, env)
     except pov_ps_config.PsConfigError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/managed/{env_id}/ps-setup/{step_key}/tick", dependencies=_POV_WRITE_OWN)
+async def ps_setup_tick(env_id: str, step_key: str, payload: dict = Body(...),
+                        db: Session = Depends(get_db),
+                        current_user: User = Depends(get_current_user)):
+    """Tick (or untick) a Password Safe setup step that has no API to check.
+
+    Records only that the SE says it is done; nothing is written to the tenant.
+    """
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    try:
+        marks = pov_ps_setup_steps.set_tick(db, env, step_key, bool(payload.get("done")))
+    except pov_ps_setup_steps.SetupStepError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"marks": marks}
 
 
 @router.post("/managed/{env_id}/pra-ps/check", dependencies=_POV_WRITE_OWN)

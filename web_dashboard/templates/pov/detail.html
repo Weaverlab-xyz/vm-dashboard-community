@@ -719,6 +719,40 @@
           <p x-show="psConfig && !psConfig.reachable" class="text-xs text-amber-700"
              x-text="psConfig ? psConfig.detail : ''"></p>
 
+          <!-- Numbered setup ladder: the same read, in the order an SE works through it.
+               Steps with no API are ticked by hand; creatable ones can be re-run. -->
+          <div x-show="psConfig && psConfig.ladder" class="space-y-1 pb-2 border-b border-gray-100">
+            <p class="text-xs text-gray-500"
+               x-text="psConfig && psConfig.ladder
+                 ? psConfig.ladder.done + ' of ' + psConfig.ladder.total + ' steps done'
+                   + (psConfig.ladder.next_n ? ' — next: step ' + psConfig.ladder.next_n : '')
+                 : ''"></p>
+            <template x-for="s in (psConfig && psConfig.ladder ? psConfig.ladder.steps : [])" :key="'l-' + s.key">
+              <div class="flex items-baseline gap-2 text-xs">
+                <span class="w-5 text-right text-gray-400" x-text="s.n + '.'"></span>
+                <template x-if="s.kind === 'manual'">
+                  <input type="checkbox" :checked="s.by_hand"
+                         @change="tickPsStep(s, $event.target.checked)">
+                </template>
+                <span class="flex-1"
+                      :class="s.state === 'done' ? 'text-green-700' : 'text-gray-700'"
+                      x-text="s.label"></span>
+                <span class="text-[11px]"
+                      :class="{
+                        'text-green-700': s.state === 'done',
+                        'text-amber-700': s.state === 'ready' || s.state === 'todo',
+                        'text-gray-400': s.state === 'unknown'
+                      }"
+                      :title="s.detail"
+                      x-text="s.state === 'done' ? (s.by_hand ? 'ticked' : 'done')
+                            : s.state === 'ready' ? 'can create'
+                            : s.state === 'todo' ? 'console' : 'unknown'"></span>
+                <button x-show="s.rerun" @click="rerunPsStep(s)" :disabled="psBusy"
+                        class="text-[11px] text-blue-600 underline disabled:opacity-40">Re-run</button>
+              </div>
+            </template>
+          </div>
+
           <div x-show="psConfig && psConfig.reachable" class="space-y-1">
             <template x-for="i in (psConfig ? psConfig.items : [])" :key="i.key">
               <div class="flex items-baseline justify-between gap-3 text-xs">

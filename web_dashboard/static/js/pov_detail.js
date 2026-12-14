@@ -827,6 +827,31 @@
         }
       },
 
+      // Tick or untick a setup step that has no API to check. Records the SE's word only.
+      async tickPsStep(step, done) {
+        this.error = ''; this.notice = '';
+        try {
+          const res = await this.apiFetch(
+            `/api/pov/managed/${this.envId}/ps-setup/${step.key}/tick`,
+            { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ done }) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) { this.error = data.detail || `Could not save the tick (${res.status}).`; return; }
+        } catch (e) {
+          this.error = 'Could not save the tick.';
+          return;
+        }
+        await this.loadPsConfig();
+      },
+
+      // Re-run one creatable step: open the usual preview with only that item chosen, so
+      // the write still goes through the plan-then-Create gate.
+      async rerunPsStep(step) {
+        await this.planPsBootstrap();
+        if (!this.psPlan) return;
+        Object.keys(this.psPick).forEach(k => { this.psPick[k] = (k === step.rerun); });
+      },
+
       async planPsBootstrap() {
         this.error = ''; this.notice = ''; this.psBusy = true; this.psBootResult = null;
         try {
