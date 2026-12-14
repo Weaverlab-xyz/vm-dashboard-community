@@ -13,6 +13,9 @@ exposed, and the order to do them in. It now also records how each slice went.
 - The remote agent: `runners/agent/agent.py`, 6,936 lines, became the `dashboard_agent`
   package once its prerequisites were met. Ten slices took `__init__.py` to 2,111 lines.
 
+**Next (proposed 2026-12-14):** `gcp_service.py`, at 4,889 lines the largest module left. It had
+two sections split out earlier and has grown since. Its map is below.
+
 ## How the maps were found
 
 Section banners mislead; call graphs do not. Each module's top-level names became nodes,
@@ -717,6 +720,66 @@ then `client`. The run loop stays in `__init__.py`: it is the package's entry po
   by the moved `canonical_request`. Against a local dashboard it enrolled, leased seven
   times and ran an `agent_discover` job, sending a heartbeat, its logs and the result; the
   dashboard accepted all eleven requests and stored the finding.
+
+## `gcp_service.py` — split map (proposed 2026-12-14)
+
+4,889 lines and 209 top-level names. Two sections are already out
+(`gcp_cloud_run_runners`, `gcp_image_promote`), and the file has grown since.
+
+**How it was mapped.** Same as the agent's re-run: hubs (8 or more callers) and every name
+tests set are pinned to the core, Louvain clusters the rest, and calls from the sibling
+modules through `_az` count toward a name's callers. 80 runs (seeds 0 to 19 at hub
+thresholds 6, 8, 10 and 12), compared against the file's own section banners. Every slice
+below was dry-run with `split_module.py`: none stops on an import-time read.
+
+**What the patch rule says.** Tests set 21 names. Seventeen are the shared helpers and stay
+(`_cfg`, `_gcp_creds`, `_gcp_project`, `_authed_session`, `_to_thread`, `_require_compute`,
+`_insert_instance_with_retry`, the impersonation gate, …). The other four move:
+`list_cloud_run_jobs`, `list_gce_portainer`, `list_gce_jumpoints` and `list_gce_compose`.
+Nothing in their own slice calls them, so a patch on `gcp_service` still reaches every
+caller. No slice has a patch at risk.
+
+**The banners do not match what is under them.** Shared helpers stay in the core even where
+they sit inside a slice's section, and the slice takes the ranges around them:
+- the zone fallback (`_external_ip_of`, `_find_instance_zone_in_region`, `_internal_ip_of`,
+  `_is_zone_capacity_error`, `_should_try_next_zone`, `_rancher_candidate_zones`), in the
+  Rancher section. The Jumpoint and Portainer launchers and instance launch use it too;
+- the generic startup-node launcher (`run_gce_startup_node`), in the Portainer section.
+  `agent_host_service` uses it;
+- the firewall primitives (`ensure_firewall_rule`, `ensure_segmentation_rule`,
+  `delete_firewall_rule`), in the TCP-forwarder section. `ot_service`, `aws_service`,
+  `entitle_db_proxy_service`, `gcp_nat_service` and `gcp_vm_service` call them;
+- `subnetwork_network` and `_subnetwork_cidr_sync`, in the Jumpoint section
+  (`agent_host_service`), and `_container_image_from_metadata`, in the egress section.
+
+| # | New module | Lines | Names | Reads through `_az` | Together in | Holds |
+|---|---|---|---|---|---|---|
+| 1 | `gcp_cloudsql` | 531 | 26 | 4 | 100% (rotation and SQL); the orphan sweep 50% | The Cloud SQL orphan sweep, rotation prerequisites, control-plane SQL and users, and the regional Secret Manager `executeSql` uses. |
+| 2 | `gcp_cloud_run_jobs` | 337 | 14 | 7 | 100% | Cloud Run job listing and the stranded-runner reaper. |
+| 3 | `gcp_portainer` | 579 | 17 | 11 | its own group | Portainer CE on COS-on-GCE, its data disk and firewall. |
+| 4 | `gcp_rancher` | 409 | 12 | 11 | its own group once the zone helpers are core | The Rancher node on COS-on-GCE and its firewalls. |
+| 5 | `gcp_jumpoint` | 335 | 7 | 14 | its own group once the zone helpers are core | The SRA Jumpoint on COS-on-GCE and its listing. |
+| 6 | `gcp_cos_compose` | 323 | 12 | 10 | 100% | The on-demand TCP forwarder and generic Docker Compose on COS. |
+
+About 2,500 lines move. `gcp_service.py` keeps about 2,400: credentials, the GKE fleet and
+impersonation gate, images, network options, Secret Manager, instance launch, Windows,
+power, egress, the firewall primitives, the shared COS and zone helpers, service-account
+keys and inbound rules.
+
+**Tests that read the source as text.** Three read `gcp_service.py` directly and look at
+code a slice moves. They switch to `tests/_service_src.service_source()` in that slice:
+- `gcp_portainer`: `test_portainer_node_service`, which reads the Portainer launcher and
+  the signature of `stop_gce_portainer`;
+- `gcp_jumpoint`: `test_gateway_registry`, which reads `_run_gce_jumpoint_sync`, and
+  `test_ot_purdue_firewall`, which reads the `_JUMPOINT_LABEL` literal.
+
+The others read code that stays (`_gcp_creds`, `_power_instance_sync`, the firewall
+helpers) or already use `service_source()`.
+
+**Order, cleanest first:** `gcp_cloudsql` → `gcp_cloud_run_jobs` → `gcp_portainer` →
+`gcp_rancher` → `gcp_jumpoint` → `gcp_cos_compose`. One PR each, the same protocol as the
+earlier slices: the tests that touch the module before and after, the full suite, a planted
+fault, `ruff` and the gates.
 
 ## Process commitments
 
