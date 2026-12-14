@@ -41,8 +41,11 @@ Two things to know before pressing it:
 
 * **Nobody can launch a session on this POV while the job runs.** A jump item names its
   Asset Group when it is created and there is no update for that, so moving one means
-  destroying it and building a new one. A Windows guest's Vault account is rebuilt with its
-  jump item, because the two live in one Terraform workspace.
+  destroying it and building a new one. The vendor's credential is not touched: it is the
+  `povvendor` account vaulted in Password Safe, offered on the jump item by PRA's Password
+  Safe integration (see [Wiring](../wiring.md#the-vendor-account-vaulted-in-password-safe-injected-by-pra)).
+  A Windows POV wired before that change may still hold a Vault account of its own, which is
+  rebuilt with its jump item.
 * **Nothing else moves.** This POV's managed systems, Entitle integrations, Gateway,
   accessors and share link are all left exactly as they are.
 

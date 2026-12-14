@@ -152,18 +152,21 @@ reads as a step nobody thought about.
 ## Password Safe credentials in PRA
 
 The wire-up puts each guest into **both** products, as a PRA jump item and as a Password
-Safe managed system with an account, but it does not connect the two. PRA's **Password Safe
-integration** does that, so that a session started from a jump item is offered the
-Password Safe credential. **The PRA Configuration API has no endpoint that creates that
+Safe managed system with an admin account plus a **vendor account** (`povvendor`, created on
+the guest and vaulted by the wire-up; see [Wiring](wiring.md#the-vendor-account-vaulted-in-password-safe-injected-by-pra)),
+but it does not connect the two. PRA's **Password Safe integration** does that, so that a
+session started from a jump item is offered the vendor credential. Nothing is vaulted directly
+in the PRA Vault, and the guest's admin account is never offered to a vendor. **The PRA Configuration API has no endpoint that creates that
 integration**, so the customer's PRA admin configures it in PRA `/login`. Everything after
 that, the dashboard does.
 
 The **Wired** tab has a **Password Safe credentials in PRA** panel, shown when the POV
 names both a PRA and a Password Safe tenant:
 
-1. **Check** asks PRA which Password Safe accounts it can see, and matches them to this
-   POV's managed systems by name (`<pov name>-<vm name>`, the name the wire-up gives each
-   one). When nothing matches, Check says which kind of nothing it is: it prints how many
+1. **Check** asks PRA which Password Safe accounts it can see, and matches the **vendor
+   account** to this POV's managed systems by name (`<pov name>-<vm name>`, the name the
+   wire-up gives each one). Only the `povvendor` account counts; the admin account on the
+   same system is ignored. When nothing matches, Check says which kind of nothing it is: it prints how many
    Password Safe accounts PRA lists in total, the system names it was looking for and the
    ones PRA actually lists, so "PRA has none" (a sync or Application User access problem)
    is not mistaken for "PRA has some under other names". If PRA sees none, press **Create integration**: the UI robot signs in as the shared
@@ -186,7 +189,7 @@ names both a PRA and a Password Safe tenant:
    - enter the **Client ID** and **Client Secret** of a Password Safe API registration that
      can see this POV's managed accounts, leave **Disabled** unticked, and **Save**;
    - wait for PRA to sync the accounts, then press **Check** again.
-2. **Link** does two things for each account PRA sees:
+2. **Link** does two things for each vendor account PRA sees:
    - grants it to the POV's vendor Group Policy with the **inject** role. It never grants
      check-out, because a vendor who can check a credential out can take it away from the
      session;

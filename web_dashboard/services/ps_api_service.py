@@ -2008,3 +2008,66 @@ async def delete_functional_account(account_id: int, tenant=None) -> None:
                     f"({resp.status_code}): {resp.text[:400]}")
         finally:
             await _sign_out(client)
+
+
+async def create_managed_account(system_id: int, account_name: str, password: str,
+                                 tenant=None) -> int:
+    """Add one more managed account to an EXISTING managed system. Returns its id.
+
+    The POV wire-up creates a system with its admin account through Terraform (one account
+    per system, there). The vendor account lives beside it on the same system, and the
+    provider has no way to add a second without a second system, so this goes over REST:
+    ``POST ManagedSystems/{id}/ManagedAccounts`` (public API v3). Auto-management is on, so
+    the system's functional account rotates it on schedule like the admin account.
+
+    ``tenant`` is required in practice: left blank it targets the install's own Password
+    Safe, which on a POV instance is the wrong tenant (see ``get_functional_account``).
+    Unverified live: the body is the minimum the endpoint documents. A 4xx carries the
+    tenant's own wording, which is surfaced as-is.
+    """
+    name = (account_name or "").strip()
+    if not name or not password:
+        raise PSApiError("a managed account needs a name and a password")
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.post(
+                f"ManagedSystems/{int(system_id)}/ManagedAccounts",
+                json={"AccountName": name, "Password": password,
+                      "AutoManagementFlag": True,
+                      "Description": "Vendor access account (vm-dashboard)"})
+            if resp.status_code not in (200, 201):
+                raise PSApiError(
+                    f"POST ManagedSystems/{system_id}/ManagedAccounts failed "
+                    f"({resp.status_code}): {resp.text[:400]}")
+            body = resp.json()
+            row = body if isinstance(body, dict) else {}
+            new_id = _row_key(row, ("ManagedAccountID", "ManagedAccountId", "AccountId",
+                                    "AccountID"))
+            if new_id is None:
+                # Committed nowhere yet, so say so rather than hand back a falsy id the
+                # caller would store: a blank id is how a retry creates a second account.
+                raise PSApiError(
+                    f"Password Safe created the managed account {name!r} on system "
+                    f"{system_id} and returned no id for it, so it cannot be removed from "
+                    f"here. Remove it in Password Safe before trying again.")
+            return int(new_id)
+        finally:
+            await _sign_out(client)
+
+
+async def delete_managed_account(account_id: int, tenant=None) -> None:
+    """Delete one managed account. 404 means it is already gone — fine."""
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.delete(f"ManagedAccounts/{int(account_id)}")
+            if resp.status_code == 404:
+                logger.info("Password Safe managed account %s already gone", account_id)
+                return
+            if resp.status_code not in (200, 204):
+                raise PSApiError(
+                    f"DELETE ManagedAccounts/{account_id} failed "
+                    f"({resp.status_code}): {resp.text[:400]}")
+        finally:
+            await _sign_out(client)

@@ -79,6 +79,7 @@ def _row(**over):
         "entitle_agent_ready": True,
         # pov_wireup.describe (Password Safe half) + pov_pra_ps_link.describe
         "onboarded_count": 2,
+        "vendor_account_count": 2,
         "pra_ps_matched_count": 2,
         "pra_ps_linked_count": 2,
         "pra_ps_checked": True,
@@ -211,7 +212,7 @@ def test_every_action_the_ladder_emits_has_a_button_on_the_setup_tab():
         for over in ({}, {"broker_agent_id": ""}, {"gateway_ready": False},
                      {"rb_ready": False}, {"entitle_agent_installed": False},
                      {"wired_count": 0}, {"share_url": ""}, {"os_unknown_count": 2},
-                     {"onboarded_count": 0}):
+                     {"onboarded_count": 0}, {"vendor_account_count": 0}):
             _s, _d, action = resolve(_row(**over))
             if action and key != "pra_ps":
                 emitted.add(action)
@@ -277,8 +278,11 @@ def test_pra_ps_is_skipped_without_both_tenants():
     assert _state("pra_ps", pra_tenant_id="") == steps.SKIPPED
 
 
-def test_pra_ps_waits_for_the_wireup_to_onboard_something():
-    by_key = _by_key(steps.describe(_row(onboarded_count=0, pra_ps_matched_count=0,
+def test_pra_ps_waits_for_the_wireup_to_vault_a_vendor_account():
+    # Guests onboarded but no vendor account vaulted is still nothing to link: the admin
+    # account is never offered to a vendor.
+    by_key = _by_key(steps.describe(_row(onboarded_count=2, vendor_account_count=0,
+                                         pra_ps_matched_count=0,
                                          pra_ps_linked_count=0, pra_ps_checked=False)))
     assert by_key["pra_ps"]["state"] == steps.BLOCKED
     assert by_key["pra_ps"]["action"] == "wireup"

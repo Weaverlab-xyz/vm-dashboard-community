@@ -35,8 +35,8 @@ from web_dashboard import database as d  # noqa: E402
 d.Base.metadata.create_all(bind=d.engine)
 
 from web_dashboard.services import (bt_tenant_service, pov_env_service,  # noqa: E402
-                                    pov_pra_ps_link as link, pov_wireup,
-                                    pra_ps_vault_api)
+                                    pov_pra_ps_link as link, pov_vendor_credentials,
+                                    pov_wireup, pra_ps_vault_api)
 
 
 def _name(prefix):
@@ -59,13 +59,16 @@ def _env(db, **kw):
     return env
 
 
-def _vm(db, env, name, *, os_family="linux", jump="101", onboarded=True):
+def _vm(db, env, name, *, os_family="linux", jump="101", onboarded=True, vendor=True):
     row = d.PovEnvironmentVM(environment_id=env.id, platform_vm_id=_name("vm"), name=name,
                              os_family=os_family, private_ip="10.9.0.10",
                              pra_jump_id=jump,
                              ps_managed_system_id="55" if onboarded else None)
     db.add(row)
     db.commit()
+    if onboarded and vendor:
+        # What the wire-up records once the vendor account is vaulted beside the admin.
+        pov_vendor_credentials._record_ps_account(db, env, row, 77)
     return row
 
 
@@ -109,6 +112,13 @@ class _FakePRA:
 
 
 def _acct(acct_id, env, vm):
+    """The VENDOR account PRA lists for one guest's managed system."""
+    return {"id": acct_id, "name": f"povvendor@{vm.name}", "username": "povvendor",
+            "system": pov_wireup.ps_system_name(env, vm), "workgroup": "POV"}
+
+
+def _admin(acct_id, env, vm):
+    """The guest's admin account, on the SAME managed system: it must never be linked."""
     return {"id": acct_id, "name": f"adminuser@{vm.name}", "username": "adminuser",
             "system": pov_wireup.ps_system_name(env, vm), "workgroup": "POV"}
 
@@ -216,6 +226,51 @@ def test_link_grants_inject_to_the_vendor_policy_and_associates_the_jump_item():
     assert ("grant", "9", 1) in pra.calls and ("grant", "9", 2) in pra.calls
     assert got["linked"] == 2 and env.pra_ps_linked_count == 2
     db.close()
+
+
+def test_the_guests_admin_account_is_never_linked_or_granted():
+    """The admin sits on the same managed system as the vendor account. Matching on the
+    system alone would hand a vendor root, so only the vendor account counts."""
+    db = d.SessionLocal()
+    env = _env(db, pra_vendor_policy_id="9")
+    web = _vm(db, env, "web01")
+    pra = _FakePRA(accounts=[_admin(5, env, web), _acct(6, env, web)]).install()
+    try:
+        got = asyncio.run(link.link(db, env))
+    finally:
+        pra.restore()
+    assert got["matched"] == 1 and got["linked"] == 1
+    touched = {c[1] if c[0] == "associate" else c[2] for c in pra.calls}
+    assert touched == {6}, f"the admin account was touched: {pra.calls}"
+    db.close()
+
+
+def test_a_domain_or_local_prefix_on_the_username_still_matches():
+    db = d.SessionLocal()
+    env = _env(db)
+    dc = _vm(db, env, "dc01", os_family="windows", jump="202")
+    acct = _acct(3, env, dc)
+    acct["username"] = ".\\POVVendor"
+    pra = _FakePRA(accounts=[acct]).install()
+    try:
+        got = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert got["matched"] == 1
+    db.close()
+
+
+def test_a_pov_with_only_admin_accounts_onboarded_has_nothing_to_link():
+    db = d.SessionLocal()
+    env = _env(db)
+    _vm(db, env, "web01", vendor=False)      # onboarded, but no vendor account vaulted
+    try:
+        asyncio.run(link.check(db, env))
+        raise AssertionError("a POV with no vendor account was checked")
+    except link.LinkError as exc:
+        assert "vendor account" in str(exc)
+    finally:
+        db.close()
 
 
 def test_link_is_idempotent_on_an_account_the_policy_already_grants():
