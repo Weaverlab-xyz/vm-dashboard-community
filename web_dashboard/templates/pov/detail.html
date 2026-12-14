@@ -817,6 +817,9 @@
           <template x-if="praPsResult && praPsResult.checklist">
             <div class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 space-y-1">
               <p x-text="praPsResult.detail"></p>
+              <template x-for="(line, i) in (praPsResult.diagnostic || [])" :key="'d' + i">
+                <p class="pl-2 font-mono text-[11px]" x-text="line"></p>
+              </template>
               <template x-for="(line, i) in praPsResult.checklist" :key="i">
                 <p class="pl-2" x-text="(i + 1) + '. ' + line"></p>
               </template>

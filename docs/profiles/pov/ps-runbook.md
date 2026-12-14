@@ -163,7 +163,10 @@ names both a PRA and a Password Safe tenant:
 
 1. **Check** asks PRA which Password Safe accounts it can see, and matches them to this
    POV's managed systems by name (`<pov name>-<vm name>`, the name the wire-up gives each
-   one). If PRA sees none, press **Create integration**: the UI robot signs in as the shared
+   one). When nothing matches, Check says which kind of nothing it is: it prints how many
+   Password Safe accounts PRA lists in total, the system names it was looking for and the
+   ones PRA actually lists, so "PRA has none" (a sync or Application User access problem)
+   is not mistaken for "PRA has some under other names". If PRA sees none, press **Create integration**: the UI robot signs in as the shared
    robot account and makes, in this POV's Password Safe tenant, an API Access Policy
    registration `playwright-app` with an Application User of the same name (added to the
    group named after the tenant, which is what authorizes it) and an API Key Policy
