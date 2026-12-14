@@ -845,8 +845,8 @@
           </div>
           <p class="text-xs text-gray-500"
              x-text="!env.pra_ps_checked ? 'Not checked yet.'
-                   : (env.pra_ps_matched_count + ' of ' + (env.onboarded_count || 0)
-                      + ' onboarded account(s) visible in PRA · '
+                   : (env.pra_ps_matched_count + ' of ' + (env.vendor_account_count || 0)
+                      + ' vendor account(s) visible in PRA · '
                       + (env.pra_ps_linked_count || 0) + ' linked to their jump item')"></p>
           <template x-if="praPsResult && praPsResult.checklist">
             <div class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 space-y-1">

@@ -374,22 +374,24 @@ def _pra_ps(p: dict):
         return SKIPPED, _not_chosen(left_out), ""
     if not p.get("pra_tenant_id") or not p.get("ps_tenant_id"):
         return SKIPPED, "needs both a PRA and a Password Safe tenant", ""
-    if not _int(p.get("onboarded_count")):
-        return BLOCKED, ("no guest is onboarded into Password Safe yet — run the wire-up "
-                         "first"), "wireup"
+    # The VENDOR accounts, not the guests onboarded: the admin account is onboarded too but is
+    # never linked, so a POV with onboarded guests and no vendor account has nothing to offer.
+    if not _int(p.get("vendor_account_count")):
+        return BLOCKED, ("no guest has its vendor account vaulted in Password Safe yet — "
+                         "run the wire-up first"), "wireup"
     linked = _int(p.get("pra_ps_linked_count"))
     matched = _int(p.get("pra_ps_matched_count"))
     if linked:
-        return DONE, f"{linked} Password Safe account(s) usable from their jump items", ""
+        return DONE, f"{linked} vendor account(s) usable from their jump items", ""
     if matched:
-        return (READY, f"PRA sees {matched} of this POV's Password Safe account(s) — Link "
-                       f"them to their jump items", "pra_ps")
+        return (READY, f"PRA sees {matched} of this POV's vendor account(s) — Link them "
+                       f"to their jump items", "pra_ps")
     if p.get("pra_ps_checked"):
-        return (BLOCKED, ("PRA sees none of this POV's Password Safe accounts. Configure "
-                          "a Password Safe connection in PRA /login > Vault > "
-                          "Connections (a one-time admin step), then Check again"),
+        return (BLOCKED, ("PRA sees none of this POV's vendor accounts. Create the Password "
+                          "Safe connection in PRA (Create integration, or /login > Vault > "
+                          "Connections by hand), then Check again"),
                 "pra_ps")
-    return READY, "Check whether PRA sees this POV's Password Safe accounts", "pra_ps"
+    return READY, "Check whether PRA sees this POV's vendor accounts", "pra_ps"
 
 
 def _share(p: dict):

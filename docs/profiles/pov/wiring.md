@@ -12,16 +12,44 @@ wire.**
 Up to three artifacts per VM, and they are **independent**:
 
 * a **PRA jump item** in the customer's own appliance, tagged `POV`. Linux guests get a
-  Shell Jump on 22; Windows guests a Remote RDP jump on 3389, with a Vault account for
-  credential injection when the lab platform has a login for that VM;
+  Shell Jump on 22; Windows guests a Remote RDP jump on 3389. No credential is vaulted in
+  PRA itself: Password Safe is the only vault, and PRA's Password Safe integration offers
+  the vendor account on the jump item (below);
 * a **Password Safe managed system + managed account**, reached *through* the Resource
-  Broker;
+  Broker, plus a second, **vendor** account on the same system (below);
 * an **Entitle SSH ephemeral-accounts integration**, for Linux guests.
 
 A POV with no Password Safe or Entitle tenant gets the first and skips the rest with a line
 in the job log. That is not a degraded outcome — a POV wired into PRA is already useful,
 and failing the jump items over a half-configured tenant elsewhere would be the wrong
 trade.
+
+### The vendor account: vaulted in Password Safe, injected by PRA
+
+For a POV with a Password Safe tenant, the wire-up gives **every Linux and Windows guest a
+dedicated local account named `povvendor`** and vaults it in Password Safe beside the guest's
+admin. A third-party vendor reaches the guest through PRA and the credential is **injected**,
+never shown.
+
+1. A built-in play creates the account from the POV's control node: over WinRM on Windows
+   (local Administrators) and over SSH on Linux (a `sudo` drop-in). One password per POV,
+   generated once and kept encrypted; the job row carries only the variable's name.
+2. The account is added as a **second managed account on the guest's existing managed
+   system**, auto-managed, so the system's functional account rotates it like the admin.
+3. In **Password Safe credentials in PRA**, **Check** matches PRA's Password Safe accounts on
+   the system name **and** the `povvendor` username, and **Link** grants only those to the
+   vendor group's policy (inject only, never checkout) and to each guest's jump item.
+
+The guest's **admin account is never linked** — it stays for the presenter. Without a Password
+Safe tenant the step is skipped and no vendor account is made. Press **Rebuild control node**
+after adding a Password Safe tenant to a running POV so the control node's policy covers the
+guests (SSH for Linux, WinRM for Windows). A guest whose account could not be created is
+skipped with its reason in the job log, and the **Password Safe credentials in PRA** step stays
+blocked until at least one vendor account is vaulted.
+
+The setup needs the guest login the control node already uses (the lab platform's stored
+credential, or the one typed on the VM). On Linux that login must be root or have
+passwordless sudo.
 
 ### Which Gateway they route through
 

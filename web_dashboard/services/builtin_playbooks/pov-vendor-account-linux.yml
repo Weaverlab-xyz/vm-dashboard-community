@@ -1,0 +1,50 @@
+# Create the POV's vendor account on one Linux guest.
+# Target: a Linux guest in a POV, over SSH (22), from the POV's control-node agent. Queued by
+# the POV wire-up (services/pov_vendor_credentials.py), never by hand.
+#
+# The account is what a third-party vendor is handed through PRA: Password Safe vaults it and
+# PRA injects it, so the vendor never sees the password. It is NOT root and not the guest's
+# own login.
+# Required (bound by the job, never typed):
+#   pov_vendor_user:     the local account name (povvendor)
+#   pov_vendor_password: its password, a secret var resolved at bundle fetch
+#
+# Idempotent: re-running sets the same password and rewrites the same sudoers drop-in.
+- name: Ensure the POV's vendor account exists
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Fail early on a missing name or password
+      ansible.builtin.assert:
+        that:
+          - pov_vendor_user is defined and pov_vendor_user | length > 0
+          - pov_vendor_password is defined and pov_vendor_password | length > 0
+        fail_msg: The job must bind pov_vendor_user and pov_vendor_password.
+
+    - name: Create the local account
+      ansible.builtin.user:
+        name: "{{ pov_vendor_user }}"
+        shell: /bin/bash
+        create_home: true
+        comment: Vendor access account for this POV (vm-dashboard)
+        state: present
+
+    # chpasswd rather than the user module's `password:` so no password hash has to be
+    # built on the control node (that needs passlib, which the agent image may not carry).
+    - name: Set its password
+      ansible.builtin.command:
+        cmd: chpasswd
+        stdin: "{{ pov_vendor_user }}:{{ pov_vendor_password }}"
+      no_log: true              # stdin carries the password
+
+    # NOPASSWD because the vendor never sees the password PRA injected, so a sudo prompt
+    # would be unanswerable. The account is the privileged one by design.
+    - name: Let it use sudo
+      ansible.builtin.copy:
+        dest: "/etc/sudoers.d/90-{{ pov_vendor_user }}"
+        content: "{{ pov_vendor_user }} ALL=(ALL) NOPASSWD:ALL\n"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s

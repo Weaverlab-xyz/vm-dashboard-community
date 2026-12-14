@@ -2,17 +2,20 @@
 credentials usable from its jump items?
 
 The wire-up puts each guest into **both** products independently -- a PRA jump item, and a
-Password Safe managed system + account -- and never connects the two. Connecting them is
-PRA's **Password Safe integration**, which the Configuration API cannot create (see
+Password Safe managed system with an admin account plus the VENDOR account
+(``pov_vendor_credentials``) -- and never connects the two. Connecting them is PRA's
+**Password Safe integration**, which the Configuration API cannot create (see
 ``pra_ps_vault_api``). So this does the two things that ARE possible:
 
-  * :func:`check` -- ask PRA which Password Safe accounts it can see, and match them to this
-    POV's managed systems by name (``pov_wireup.ps_system_name``). Zero matches with guests
-    onboarded is the signal that the integration is not configured yet, and the step then
-    shows the checklist instead of a button that would do nothing.
-  * :func:`link` -- for each matched account, grant it to the POV's vendor Group Policy
-    (inject only) and associate it with that guest's jump item, so a session started from
-    the jump item is offered the Password Safe credential.
+  * :func:`check` -- ask PRA which Password Safe accounts it can see, and match the VENDOR
+    account to this POV's managed systems by name (``pov_wireup.ps_system_name``). Zero
+    matches with vendor accounts vaulted is the signal that the integration is not
+    configured yet, and the step then shows the checklist instead of a button that would do
+    nothing.
+  * :func:`link` -- for each matched vendor account, grant it to the POV's vendor Group
+    Policy (inject only) and associate it with that guest's jump item, so a session started
+    from the jump item is offered the Password Safe credential. The guest's admin account is
+    never linked: it stays presenter-only.
 
 Both are live calls behind a button. The results are stored as COUNTS on the row so the
 setup ladder can read them without a network call -- the same rule ``pov_gateway.describe``
@@ -25,7 +28,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from ..database import PovEnvironment, PovEnvironmentVM
-from . import pov_gateway, pra_ps_vault_api
+from . import pov_gateway, pov_vendor_credentials, pra_ps_vault_api
 from .pov_wireup import ps_system_name
 from .pra_tenant_api import PRATenantError
 from ..utils.clock import utcnow
@@ -51,9 +54,23 @@ class LinkError(Exception):
 
 
 def _onboarded(db: Session, env: PovEnvironment) -> list[PovEnvironmentVM]:
-    return (db.query(PovEnvironmentVM)
-              .filter(PovEnvironmentVM.environment_id == env.id,
-                      PovEnvironmentVM.ps_managed_system_id.isnot(None)).all())
+    """Guests whose VENDOR account is vaulted in Password Safe -- the only accounts this
+    module links. The guest's admin is onboarded too but stays presenter-only."""
+    return [vm for vm in (db.query(PovEnvironmentVM)
+                            .filter(PovEnvironmentVM.environment_id == env.id,
+                                    PovEnvironmentVM.ps_managed_system_id.isnot(None)).all())
+            if pov_vendor_credentials.ps_account_id(env, vm)]
+
+
+def _is_vendor_account(acct: dict) -> bool:
+    """Whether a Password Safe account PRA lists is the vendor account.
+
+    By its username, with a domain or ``.\\`` prefix ignored; falling back to the account
+    name when PRA returns no username. Never matched on the system alone: that would pick
+    up the guest's admin, which must not reach a vendor.
+    """
+    who = str(acct.get("username") or acct.get("name") or "")
+    return who.rsplit("\\", 1)[-1].strip().casefold() == pov_vendor_credentials.ACCOUNT
 
 
 async def _match(db: Session, env: PovEnvironment):
@@ -63,8 +80,8 @@ async def _match(db: Session, env: PovEnvironment):
         raise LinkError("this POV is not wired into a PRA tenant.")
     vms = _onboarded(db, env)
     if not vms:
-        raise LinkError("no guest of this POV is onboarded into Password Safe yet. Run "
-                        "the wire-up with a Password Safe tenant first.")
+        raise LinkError("no guest of this POV has its vendor account vaulted in Password "
+                        "Safe yet. Run the wire-up with a Password Safe tenant first.")
     try:
         tenant = pov_gateway.pra_tenant(db, env)
     except pov_gateway.GatewayInstallError as exc:
@@ -74,7 +91,7 @@ async def _match(db: Session, env: PovEnvironment):
     seen = await pra_ps_vault_api.list_ps_accounts(tenant)
     for acct in seen:
         vm = by_name.get(acct["system"].casefold())
-        if vm is not None:
+        if vm is not None and _is_vendor_account(acct):
             pairs.append((vm, acct))
     expected = sorted(ps_system_name(env, vm) for vm in vms)
     return tenant, pairs, len(vms), seen, expected
@@ -95,7 +112,9 @@ def _diagnostic(seen: list, expected: list) -> list:
     cap = 15
     names = sorted({a["system"] for a in seen if a.get("system")}, key=str.casefold)
     lines = [f"Password Safe accounts PRA lists in total: {len(seen)}.",
-             "Looking for these system names: " + (", ".join(expected) or "none") + "."]
+             "Looking for these system names: " + (", ".join(expected) or "none") + ".",
+             f"On each, only the vendor account {pov_vendor_credentials.ACCOUNT!r} counts; "
+             f"the guest's admin account is never linked."]
     if seen:
         shown = ", ".join(names[:cap]) + (f" and {len(names) - cap} more"
                                           if len(names) > cap else "")
