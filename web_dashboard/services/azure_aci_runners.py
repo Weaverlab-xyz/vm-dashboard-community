@@ -763,7 +763,7 @@ def _sweep_tenant_robot_groups_sync(cred, sub_id: str, rg: str, older_than_min: 
         started = None
         try:
             started = cg.containers[0].instance_view.current_state.start_time
-        except Exception:  # noqa: BLE001 -- never started: treat as old enough below
+        except Exception:  # noqa: BLE001  # silent-ok: never started, treated as old enough below
             pass
         if started is not None and started.tzinfo is None:
             started = started.replace(tzinfo=timezone.utc)

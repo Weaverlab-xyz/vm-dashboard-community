@@ -3525,6 +3525,8 @@ from .azure_aci_runners import (  # noqa: E402,F401
     _ACI_RESTART_MAP,
     _ANSIBLE_RUNNER_PREFIX,
     _K8S_RUNNER_PREFIX,
+    _TENANT_ROBOT_CONTAINER,
+    _TENANT_ROBOT_POLLS,
     _TENANT_ROBOT_PREFIX,
     _deploy_compose_aci_sync,
     _list_aci_container_instances_sync,
