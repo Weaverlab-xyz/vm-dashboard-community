@@ -57,7 +57,8 @@ def _onboarded(db: Session, env: PovEnvironment) -> list[PovEnvironmentVM]:
 
 
 async def _match(db: Session, env: PovEnvironment):
-    """(tenant, [(vm, account), ...], onboarded_count)."""
+    """(tenant, [(vm, account), ...], onboarded_count, every PS account PRA lists, the
+    system names this POV's guests are expected under)."""
     if not env.pra_tenant_id:
         raise LinkError("this POV is not wired into a PRA tenant.")
     vms = _onboarded(db, env)
@@ -70,11 +71,13 @@ async def _match(db: Session, env: PovEnvironment):
         raise LinkError(str(exc)) from None
     by_name = {ps_system_name(env, vm).casefold(): vm for vm in vms}
     pairs = []
-    for acct in await pra_ps_vault_api.list_ps_accounts(tenant):
+    seen = await pra_ps_vault_api.list_ps_accounts(tenant)
+    for acct in seen:
         vm = by_name.get(acct["system"].casefold())
         if vm is not None:
             pairs.append((vm, acct))
-    return tenant, pairs, len(vms)
+    expected = sorted(ps_system_name(env, vm) for vm in vms)
+    return tenant, pairs, len(vms), seen, expected
 
 
 def _record(db: Session, env: PovEnvironment, *, matched: int,
@@ -86,19 +89,41 @@ def _record(db: Session, env: PovEnvironment, *, matched: int,
     db.commit()
 
 
+def _diagnostic(seen: list, expected: list) -> list:
+    """Lines telling "PRA has no Password Safe accounts" from "PRA has some, under other
+    names". The first is a sync or visibility problem; the second is a naming one."""
+    cap = 15
+    names = sorted({a["system"] for a in seen if a.get("system")}, key=str.casefold)
+    lines = [f"Password Safe accounts PRA lists in total: {len(seen)}.",
+             "Looking for these system names: " + (", ".join(expected) or "none") + "."]
+    if seen:
+        shown = ", ".join(names[:cap]) + (f" and {len(names) - cap} more"
+                                          if len(names) > cap else "")
+        lines.append("PRA lists these system names: " + (shown or "none (blank)") + ".")
+    else:
+        lines.append("PRA lists none, so look at the connection's sync and the Application "
+                     "User's access in Password Safe, not at names.")
+    return lines
+
+
 async def check(db: Session, env: PovEnvironment) -> dict:
     """Which of this POV's Password Safe accounts PRA can see. Stores the count."""
     try:
-        _tenant, pairs, onboarded = await _match(db, env)
+        _tenant, pairs, onboarded, seen, expected = await _match(db, env)
     except PRATenantError as exc:
         raise LinkError(str(exc)) from None
     _record(db, env, matched=len(pairs))
     out = {"matched": len(pairs), "onboarded": onboarded,
            "accounts": [{"vm": vm.name, "account": a["name"], "system": a["system"]}
                         for vm, a in pairs]}
+    out["seen"] = len(seen)
     if not pairs:
+        out["diagnostic"] = _diagnostic(seen, expected)
         out["detail"] = ("PRA sees none of this POV's Password Safe accounts, so the "
-                         "Password Safe connection is not configured in PRA or has not synced.")
+                         "Password Safe connection is not configured in PRA or has not synced."
+                         if not seen else
+                         f"PRA has {len(seen)} Password Safe account(s), but none on this "
+                         f"POV's systems. See what it lists against what is expected.")
         out["checklist"] = list(CHECKLIST)
     else:
         out["detail"] = f"PRA sees {len(pairs)} of {onboarded} onboarded account(s)."
@@ -112,7 +137,7 @@ async def link(db: Session, env: PovEnvironment) -> dict:
     when PRA sees nothing, rather than reporting a link of zero as done.
     """
     try:
-        tenant, pairs, onboarded = await _match(db, env)
+        tenant, pairs, onboarded, _seen, _expected = await _match(db, env)
         if not pairs:
             _record(db, env, matched=0)
             raise LinkError(

@@ -147,6 +147,43 @@ def test_check_that_sees_nothing_returns_the_checklist_and_records_zero():
     db.close()
 
 
+def test_check_tells_no_accounts_from_accounts_under_other_names():
+    db = d.SessionLocal()
+    env = _env(db)
+    vm = _vm(db, env, "web01")
+    want = pov_wireup.ps_system_name(env, vm)
+    # PRA lists nothing: a sync / visibility problem, so no name lists are implied.
+    pra = _FakePRA(accounts=[]).install()
+    try:
+        none = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert none["seen"] == 0
+    assert any("lists none" in line for line in none["diagnostic"])
+    assert any(want in line for line in none["diagnostic"])
+    # PRA lists accounts, all under other names: the names are shown against ours.
+    other = {"id": 5, "name": "x", "username": "x", "system": "10.0.0.5", "workgroup": ""}
+    pra = _FakePRA(accounts=[other]).install()
+    try:
+        some = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert some["seen"] == 1 and some["matched"] == 0
+    assert "1 Password Safe account" in some["detail"]
+    assert any("10.0.0.5" in line for line in some["diagnostic"])
+    assert any(want in line for line in some["diagnostic"])
+    # Many unmatched systems are capped, not dumped.
+    many = [{"id": i, "name": "n", "username": "u", "system": f"sys-{i:03d}",
+             "workgroup": ""} for i in range(30)]
+    pra = _FakePRA(accounts=many).install()
+    try:
+        capped = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert any("and 15 more" in line for line in capped["diagnostic"])
+    db.close()
+
+
 def test_link_refuses_rather_than_reporting_zero_as_done():
     db = d.SessionLocal()
     env = _env(db, pra_vendor_policy_id="9")
