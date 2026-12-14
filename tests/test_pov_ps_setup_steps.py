@@ -6,7 +6,6 @@ fakes beyond a dict.
 Runs under pytest, or standalone:
     python tests/test_pov_ps_setup_steps.py
 """
-import asyncio
 import os
 import sys
 import uuid
