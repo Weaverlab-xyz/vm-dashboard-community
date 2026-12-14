@@ -743,13 +743,13 @@ caller. No slice has a patch at risk.
 they sit inside a slice's section, and the slice takes the ranges around them:
 - the zone fallback (`_external_ip_of`, `_find_instance_zone_in_region`, `_internal_ip_of`,
   `_is_zone_capacity_error`, `_should_try_next_zone`, `_rancher_candidate_zones`), in the
-  Rancher section. The Jumpoint and Portainer launchers and instance launch use it too;
+  Rancher section. The gateway and Portainer launchers and instance launch use it too;
 - the generic startup-node launcher (`run_gce_startup_node`), in the Portainer section.
   `agent_host_service` uses it;
 - the firewall primitives (`ensure_firewall_rule`, `ensure_segmentation_rule`,
   `delete_firewall_rule`), in the TCP-forwarder section. `ot_service`, `aws_service`,
   `entitle_db_proxy_service`, `gcp_nat_service` and `gcp_vm_service` call them;
-- `subnetwork_network` and `_subnetwork_cidr_sync`, in the Jumpoint section
+- `subnetwork_network` and `_subnetwork_cidr_sync`, in the gateway section
   (`agent_host_service`), and `_container_image_from_metadata`, in the egress section.
 
 | # | New module | Lines | Names | Reads through `_az` | Together in | Holds |
@@ -758,7 +758,7 @@ they sit inside a slice's section, and the slice takes the ranges around them:
 | 2 | `gcp_cloud_run_jobs` | 337 | 14 | 7 | 100% | Cloud Run job listing and the stranded-runner reaper. |
 | 3 | `gcp_portainer` | 579 | 17 | 11 | its own group | Portainer CE on COS-on-GCE, its data disk and firewall. |
 | 4 | `gcp_rancher` | 409 | 12 | 11 | its own group once the zone helpers are core | The Rancher node on COS-on-GCE and its firewalls. |
-| 5 | `gcp_jumpoint` | 335 | 7 | 14 | its own group once the zone helpers are core | The SRA Jumpoint on COS-on-GCE and its listing. |
+| 5 | `gcp_jumpoint` | 335 | 7 | 14 | its own group once the zone helpers are core | The SRA gateway on COS-on-GCE and its listing. |
 | 6 | `gcp_cos_compose` | 323 | 12 | 10 | 100% | The on-demand TCP forwarder and generic Docker Compose on COS. |
 
 About 2,500 lines move. `gcp_service.py` keeps about 2,400: credentials, the GKE fleet and
