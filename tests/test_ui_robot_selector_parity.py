@@ -99,6 +99,68 @@ def test_need_refuses_todo_and_names_the_key():
     assert mod.need({"k": "#real"}, "k") == "#real"
 
 
+# ── the integration's group role and the discovery import ────────────────────
+
+def _load_flows():
+    """flows.py with pyotp stubbed: it needs a browser runner and an OTP library to import."""
+    import types
+    sys.modules.setdefault("pyotp", types.ModuleType("pyotp"))
+    pkg = types.ModuleType("robot_t")
+    pkg.__path__ = [_ROBOT]
+    sys.modules["robot_t"] = pkg
+    for name in ("selectors", "flows"):
+        spec = importlib.util.spec_from_file_location(
+            f"robot_t.{name}", os.path.join(_ROBOT, f"{name}.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[f"robot_t.{name}"] = mod
+        spec.loader.exec_module(mod)
+    return sys.modules["robot_t.flows"]
+
+
+def test_the_integration_gives_its_group_the_requestor_role_whether_or_not_it_made_connections():
+    """Both exits of integrate_pra_ps: the one that leaves existing connections alone and the
+    one that just created them. Without the role the connections are enabled and PRA lists
+    nothing -- the bug this pins."""
+    src = open(os.path.join(_ROBOT, "flows.py"), encoding="utf-8").read()
+    body = src.split("def integrate_pra_ps(", 1)[1].split("\ndef ", 1)[0]
+    assert body.count("_after_connections(page, app, group)") == 2
+    assert "ensure_requestor_role(page, app, name)" in src.split("def onboard_tenant(", 1)[1]
+
+
+def test_a_failed_discovery_never_fails_the_integration_but_a_failed_role_does():
+    flows = _load_flows()
+    calls = []
+
+    def role(page, app, group):
+        calls.append(("role", group))
+
+    def boom(page, app):
+        calls.append(("discover",))
+        raise RuntimeError("no Run button")
+
+    flows.ensure_requestor_role, flows.discover_and_import = role, boom
+    flows._after_connections(object(), "https://app", "grp")
+    assert calls == [("role", "grp"), ("discover",)], calls
+
+    def no_group(page, app, group):
+        raise RuntimeError("no such group")
+
+    flows.ensure_requestor_role = no_group
+    try:
+        flows._after_connections(object(), "https://app", "grp")
+    except RuntimeError as exc:
+        assert "no such group" in str(exc)
+    else:
+        raise AssertionError("a missing role was swallowed")
+
+
+def test_the_role_and_policy_are_the_ones_the_hand_built_group_used():
+    flows = _load_flows()
+    assert flows.INTEGRATION_SMART_GROUP == "All Managed Accounts"
+    assert flows.INTEGRATION_ROLE == "Requestor"
+    assert flows.INTEGRATION_ACCESS_POLICY == "Default Auto-Approve Access Policy"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0

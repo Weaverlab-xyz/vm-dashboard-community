@@ -179,8 +179,18 @@ names both a PRA and a Password Safe tenant:
    Safe). PRA calls Password Safe from more than one address, so the robot learns them from
    Password Safe's User Audits after PRA's first attempt is refused, admits them on both
    registrations and retries; this can take a few minutes because a rule edit is slow to take
-   effect. A connection PRA already lists enabled is left alone. If you would rather not use
-   the robot, the panel shows the checklist for the PRA admin:
+   effect. A connection PRA already lists enabled is left alone.
+
+   The robot then does two more things, whether or not it just made the connections. It gives
+   the Password Safe group (named after the tenant) read access to the **All Managed Accounts**
+   Smart Group and the **Requestor** role on it, under the **Default Auto-Approve Access
+   Policy**. Without that the connections are enabled and PRA lists no accounts, because the
+   Application User is authorised through its group. And it runs a **Vault > Discovery** job in
+   PRA and imports every Managed System and Local Account it finds. A failed discovery does
+   not fail the step; the connections stay and the robot says so. Press **Create integration**
+   again after the wire-up to import the vendor accounts it vaulted.
+
+   If you would rather not use the robot, the panel shows the checklist for the PRA admin:
    - a PRA admin opens `/login` > **Vault** > **Connections** > **Add**. This is a one-time
      step per PRA site. It cannot be automated: the API has no endpoint for it, and a
      vendor account cannot open `/login`;
