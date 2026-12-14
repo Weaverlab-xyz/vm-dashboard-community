@@ -806,6 +806,36 @@ fault, `ruff` and the gates.
   patch no longer reaches the moved code. Dropping `write_regional_secret` from the
   re-export fails the split check.
 
+**Progress (2026-12-14): `gcp_cloud_run_jobs` moved.**
+- **The slice.** 337 lines and 14 names moved to `services/gcp_cloud_run_jobs.py`, from one
+  range: the Cloud Run job listing and the stranded-runner reaper with its age guard.
+  `gcp_service.py` is down to 4,073 lines and re-exports every moved name.
+- **Every caller is in another module.** `api/containers` and `dashboard_collect` reach the
+  listing and the reaper through `gcp_service`. `list_cloud_run_jobs` is one of the four
+  names tests set; nothing in the slice calls it, so the patch still reaches every caller.
+- **The moved code reads 7 core names through `_az`:** `_cfg`, `_gcp_creds`, `_gcp_region`,
+  `_require_run`, `_to_thread`, `GCPError` and `logger`. It imports `datetime`,
+  `timedelta` and `timezone` itself; the core keeps `datetime` and `timezone`.
+- **The silent-handler baseline moved with the code:** five of `gcp_service.py`'s seven
+  `except Exception` handlers are the reaper's, so the baseline now lists 5 and 2. The
+  total is unchanged.
+- **Tests.** The 60 test files that touch the slice pass 815 of 815, the same as main at
+  the branch point, and the split checks pass 24 of 24.
+- **A new test file, `test_cloud_run_jobs_sweep`.** The reaper's tests covered its guards
+  one function at a time, but nothing ran the two entry points that walk the regions:
+  diff coverage of the rewritten `_az.` lines was 32%. The new file's 7 tests run the
+  listing and the explicit reap against a fake `run_v2` client, with every shared helper
+  patched on `gcp_service`: in-flight rows newest first, the cap, the opportunistic reap
+  and its off switch, one region failing and every region failing, a reap that crashes,
+  delete failures counted, and the async wrappers. Coverage of the rewritten lines is now
+  100%.
+- **The full suite passes 7,088 of 7,088**, the 7 new tests included.
+- **Planted faults are caught.** Binding `_cfg` at import time fails the split check, both
+  of the reaper's age-guard tests (they set `gcp_service._cfg`) and 3 of the 7 new tests.
+  Binding `_gcp_region` or `_gcp_creds` fails all 7 new tests; binding `_require_run`
+  breaks the import. The tool's first draft imported the `datetime` module where the
+  code uses the class; nine reaper tests failed on it before it was fixed.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
