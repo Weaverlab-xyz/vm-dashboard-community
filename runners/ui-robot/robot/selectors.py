@@ -72,6 +72,16 @@ PS = {
     "group_tab_features": 'li[role="option"]:has-text("Features")',   # left menu of a group's page
     "feature_show":      'input[name="ShowEnabledFeaturesOnly"]',     # "Show" dropdown on the grid
     "feature_assign":    'li[role="menuitem"][aria-label="Assign Permissions Full Control"]',
+    # A group's Smart Groups tab and the Password Safe Roles panel beside it. NOT recorded with
+    # codegen: read off screenshots of a hand-built group on 2026-12-14 (the tab "Smart Groups
+    # (2)", the "Show" dropdown, a Permission column, a "Password Safe Roles" count, and a side
+    # panel with Requestor, an access policy and Save Roles), with the names taken by analogy
+    # with the Features tab above. A wrong guess stops the run with the screenshot, naming the key.
+    "group_tab_smart_groups": 'li[role="option"]:has-text("Smart Groups")',
+    "smart_show":        'input[name^="Show"]',                          # "Enabled Smart Groups" dropdown
+    "smart_assign_read": 'li[role="menuitem"][aria-label*="Read Only"]',  # row menu: grant the group read access
+    "smart_roles_menu":  'li[role="menuitem"][aria-label*="Roles"]',      # row menu: open the roles panel
+    "roles_save":        'button:has-text("Save Roles")',
 }
 
 # PRA admin UI (/login), read from a live 26.x site on 2026-12-08: Vault > Connections > Add.
@@ -127,6 +137,13 @@ PRA = {
     "api_client_id":     "#client-id",
     "api_new_secret":    "#generateClientSecretButton",
     "api_secret_text":   "#client-secret",
+    # Vault > Discovery, from screenshots of a live 26.x site on 2026-12-14; NOT recorded with
+    # codegen. The Discovery Results page has tabs (Managed Systems, Local Accounts, ...), a
+    # header checkbox, and Import Selected. Starting a job, and the form after Import Selected
+    # on the Managed Systems tab, were not seen: those are matched by button text.
+    "vault_discovery_tab": 'a:has-text("Discovery"), [role="tab"]:has-text("Discovery"), li:has-text("Discovery")',
+    "discovery_import":  'button:has-text("Import Selected")',
+    "discovery_select_all": 'thead input[type="checkbox"], [role="columnheader"] input[type="checkbox"]',
 }
 
 

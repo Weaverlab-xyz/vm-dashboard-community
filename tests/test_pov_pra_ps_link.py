@@ -151,7 +151,10 @@ def test_check_that_sees_nothing_returns_the_checklist_and_records_zero():
     finally:
         pra.restore()
     assert got["matched"] == 0
-    assert got["checklist"] and "Vault > Connections" in got["checklist"][0]
+    assert got["checklist"] and any("Vault > Connections" in l for l in got["checklist"])
+    # The two steps whose absence leaves PRA listing nothing are both on it.
+    text = " ".join(got["checklist"])
+    assert "Requestor" in text and "Discovery" in text
     assert env.pra_ps_checked_at is not None and env.pra_ps_matched_count == 0
     assert link.describe(env)["pra_ps_checked"] is True
     db.close()
