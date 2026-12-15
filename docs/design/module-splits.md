@@ -836,6 +836,35 @@ fault, `ruff` and the gates.
   breaks the import. The tool's first draft imported the `datetime` module where the
   code uses the class; nine reaper tests failed on it before it was fixed.
 
+**Progress (2026-12-14): `gcp_portainer` moved.**
+- **The slice.** 579 lines and 17 names moved to `services/gcp_portainer.py`, from two
+  ranges either side of the generic startup-node launcher, which stays: the container
+  spec, the firewall, the data disk, the launcher, the teardown and the listing.
+  `gcp_service.py` is down to 3,515 lines and re-exports every moved name.
+- **Every caller is in another module.** `portainer_node_service`, `portainer_edge_service`
+  and `managed_node_service` reach the moved code through `gcp_service`.
+  `list_gce_portainer` is one of the four names tests set; nothing in the slice calls it.
+- **The moved code reads 11 core names through `_az`,** the zone fallback
+  (`_rancher_candidate_zones`, `_should_try_next_zone`), the IP readers,
+  `_terminate_instance_sync` and `_container_image_from_metadata` among them.
+- **One source reader switched.** `test_portainer_node_service` read `gcp_service.py` for
+  the launcher's disk and zone rules and the teardown's signature; it now reads
+  `service_source("gcp_service")`.
+- **Tests.** The 104 test files that touch `gcp_service` or Portainer pass 1,156 of
+  1,156, the same as main at the branch point, and the split checks pass 24 of 24.
+- **A new test file, `test_gcp_portainer_launch`.** The existing Portainer tests read
+  the launcher as text, so none ran it: diff coverage of the rewritten `_az.` lines was
+  6%, and a planted import-time binding was caught only by the split check. The new
+  file's 14 tests run the firewall, the data disk, the launcher (fresh, a capacity
+  fallback that removes the disk it made, a zone pinned by an existing disk, a stopped
+  node restarted), the teardown and the listing against fake Compute clients, using the
+  real `compute_v1` types. Coverage of the rewritten lines is now 85%.
+- **The full suite passes 7,138 of 7,138**, the 14 new tests included.
+- **Planted faults are caught.** Binding any of `_gcp_creds`, `_require_compute`,
+  `_rancher_candidate_zones`, `_external_ip_of`, `_terminate_instance_sync` or
+  `_container_image_from_metadata` at import time fails the split check and between 1
+  and 13 of the 14 new tests.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
