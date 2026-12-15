@@ -35,7 +35,7 @@ from web_dashboard import database as d  # noqa: E402
 d.Base.metadata.create_all(bind=d.engine)
 
 from web_dashboard.services import (bt_tenant_service, pov_env_service,  # noqa: E402
-                                    pov_pra_ps_link as link, pov_vendor_credentials,
+                                    pov_ad_accounts, pov_pra_ps_link as link, pov_vendor_credentials,
                                     pov_wireup, pra_ps_vault_api)
 
 
@@ -382,6 +382,87 @@ def test_the_association_adds_to_existing_criteria_and_skips_a_duplicate():
     posts = [c for c in calls if c[0] == "POST"]
     assert posts == [("POST", "/api/config/v1/vault/account/1/jump-item-association/"
                               "jump-item", {"id": 8, "type": "shell_jump"})]
+
+
+def _domain_acct(acct_id, name, system="corp.example.com"):
+    """A domain account as PRA lists it: under the directory, not under a guest."""
+    return {"id": acct_id, "name": f"{name}@{system}", "username": f"CORP\\{name}",
+            "system": system, "workgroup": "POV"}
+
+
+def _vault_domain(db, env, account, *vms, entries=None):
+    meta = env.metadata_dict
+    meta[pov_ad_accounts._META_CONFIG] = {"domain": "corp.example.com", "dc": "x",
+                                          "entries": entries or []}
+    env.metadata_dict = meta
+    db.commit()
+    pov_ad_accounts._record_account(db, env, account, 900)
+    for vm in vms:
+        pov_ad_accounts._record_link(db, env, account, vm)
+
+
+def test_domain_vendor_and_listed_accounts_are_linked_on_each_server_they_reach():
+    db = d.SessionLocal()
+    env = _env(db, pra_vendor_policy_id="9")
+    web = _vm(db, env, "web01", os_family="windows", jump="301", vendor=False)
+    app = _vm(db, env, "app01", os_family="windows", jump="302", vendor=False)
+    _vault_domain(db, env, pov_ad_accounts.VENDOR, web, app,
+                  entries=[{"account": "jsmith", "systems": ["web01"], "local_admin": False}])
+    pov_ad_accounts._record_account(db, env, "jsmith", 901)
+    pov_ad_accounts._record_link(db, env, "jsmith", web)
+    pra = _FakePRA(accounts=[_domain_acct(11, "povadvendor"),
+                             _domain_acct(12, "JSmith")]).install()
+    try:
+        got = asyncio.run(link.link(db, env))
+    finally:
+        pra.restore()
+    assert got["matched"] == 3 and got["linked"] == 3 and got["onboarded"] == 3
+    assert ("associate", 11, 301, "remote_rdp") in pra.calls
+    assert ("associate", 11, 302, "remote_rdp") in pra.calls
+    assert ("associate", 12, 301, "remote_rdp") in pra.calls
+    assert ("associate", 12, 302, "remote_rdp") not in pra.calls
+    grants = [c for c in pra.calls if c[0] == "grant"]
+    assert sorted(c[2] for c in grants) == [11, 12], "granted once per account, not per server"
+    db.close()
+
+
+def test_the_domain_admin_is_never_linked_or_granted():
+    db = d.SessionLocal()
+    env = _env(db, pra_vendor_policy_id="9")
+    dc = _vm(db, env, "dc01", os_family="windows", jump="303", vendor=False)
+    _vault_domain(db, env, pov_ad_accounts.ADMIN, dc)
+    try:
+        asyncio.run(link.link(db, env))
+        raise AssertionError("linked with only a Domain Admin vaulted")
+    except link.LinkError as exc:
+        assert "vendor account vaulted" in str(exc)
+    web = _vm(db, env, "web01", os_family="windows", jump="304", vendor=False)
+    _vault_domain(db, env, pov_ad_accounts.VENDOR, web)
+    pra = _FakePRA(accounts=[_domain_acct(20, "povdomadmin"),
+                             _domain_acct(21, "povadvendor")]).install()
+    try:
+        asyncio.run(link.link(db, env))
+    finally:
+        pra.restore()
+    touched = {c[1] if c[0] == "associate" else c[2] for c in pra.calls}
+    assert touched == {21}, f"the Domain Admin was touched: {pra.calls}"
+    db.close()
+
+
+def test_a_local_account_with_a_domain_accounts_name_is_not_taken_for_it():
+    db = d.SessionLocal()
+    env = _env(db, pra_vendor_policy_id="9")
+    web = _vm(db, env, "web01", os_family="windows", jump="305", vendor=False)
+    _vault_domain(db, env, pov_ad_accounts.VENDOR, web)
+    local = {"id": 30, "name": "povadvendor@web01", "username": "povadvendor",
+             "system": pov_wireup.ps_system_name(env, web), "workgroup": "POV"}
+    pra = _FakePRA(accounts=[local]).install()
+    try:
+        got = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert got["matched"] == 0
+    db.close()
 
 
 if __name__ == "__main__":

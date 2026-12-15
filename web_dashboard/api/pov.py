@@ -68,7 +68,8 @@ from sqlalchemy.orm import Session
 
 from ..database import PovEnvironment, PovEnvironmentVM, User, get_db
 from ..config import settings
-from ..services import (bt_tenant_service, config_service, expiry_policy,
+from ..services import (pov_ad_accounts,
+bt_tenant_service, config_service, expiry_policy,
                         job_service,
                         lab_platforms, pov_blueprint_service, pov_broker, pov_env_service,
                         pov_accessor_entitle, pov_cell_roles, pov_gateway,
@@ -268,6 +269,7 @@ def _serialize(env: PovEnvironment, vms: list | None = None,
     out.update(pov_guest_step.describe(_db_of(env), env))
     out.update(pov_ps_config.describe(env))
     out.update(pov_pra_ps_link.describe(env))
+    out.update(pov_ad_accounts.describe(env))
     # Kept rather than only spread, so the use-case summary below can be resolved from the
     # numbers this row already paid for. Recomputing it would put a second per-VM query on
     # the list endpoint for counts it is holding in a local variable.

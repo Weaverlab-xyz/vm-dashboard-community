@@ -868,6 +868,46 @@
           </template>
         </div>
 
+        <!-- ── Domain accounts in Password Safe ────────────────────────────
+             The POV's own domain vendor and domain admin accounts, plus any accounts that
+             already exist in the domain, vaulted in Password Safe and linked to the servers
+             named. The domain's directory has to be set up in Password Safe first. -->
+        <div x-show="env.ps_tenant_id" x-init="$watch('env', () => adFill()); adFill()"
+             class="border-t border-gray-100 p-4 space-y-2">
+          <div class="flex items-baseline justify-between">
+            <h3 class="text-sm font-medium text-gray-900">Domain accounts in Password Safe</h3>
+            <div class="flex gap-3">
+              <button @click="adAccounts('save')" :disabled="adBusy"
+                      class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline">Save</button>
+              <button @click="adAccounts('run')" :disabled="adBusy || !(env.ad_accounts && env.ad_accounts.configured)"
+                      :title="(env.ad_accounts && env.ad_accounts.configured) ? '' : 'Save the domain first'"
+                      class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline">Create, vault and link</button>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2 items-center">
+            <input x-model="adForm.domain" placeholder="corp.example.com"
+                   class="text-xs border border-gray-300 rounded px-2 py-1 w-56">
+            <select x-model="adForm.dc_vm" class="text-xs border border-gray-300 rounded px-2 py-1">
+              <option value="">Domain controller…</option>
+              <template x-for="vm in (env.vms || []).filter(v => v.os_family === 'windows')" :key="vm.id">
+                <option :value="vm.id" x-text="vm.name"></option>
+              </template>
+            </select>
+          </div>
+          <textarea x-model="adForm.entries" rows="3"
+                    placeholder="Existing domain accounts to vault, one per line:&#10;jsmith | web01, app01 | admin"
+                    class="text-xs font-mono border border-gray-300 rounded px-2 py-1 w-full"></textarea>
+          <p class="text-xs text-gray-500">
+            Made for you: <span class="font-mono">povadvendor</span> (linked to the member servers,
+            local admin) and <span class="font-mono">povdomadmin</span> (Domain Admin, linked to the
+            controller). Listed accounts are never created or changed in the domain; add
+            <span class="font-mono">| admin</span> to make one a local administrator.
+          </p>
+          <p class="text-xs text-gray-500"
+             x-show="env.ad_accounts && env.ad_accounts.vaulted"
+             x-text="env.ad_accounts.vaulted + ' account(s) vaulted · ' + env.ad_accounts.links + ' link(s) to servers'"></p>
+        </div>
+
         <!-- ── Re-run a Smart Rule ────────────────────────────────────────
              Use case 1 is watching a rule onboard the discovered systems, and use case 18
              is that again once two guests and a batch of AD users arrive. Neither needs a

@@ -35,6 +35,8 @@
       psBusy: false,
       praPsBusy: false,
       praPsResult: null,
+      adForm: { domain: '', dc_vm: '', entries: '', loaded: false },
+      adBusy: false,
       busy: '',
       notice: '',
       env: null,
@@ -920,6 +922,43 @@
           this.error = 'Could not reach the dashboard API.';
         } finally {
           this.praPsBusy = false;
+        }
+      },
+
+      // Domain accounts: `save` stores the domain, controller and listed accounts; `run`
+      // starts the job that creates, vaults and links them. The form fills from the saved
+      // values once, so typing is never overwritten by a refresh.
+      adFill() {
+        const a = (this.env && this.env.ad_accounts) || {};
+        if (this.adForm.loaded || !this.env) return;
+        this.adForm = { domain: a.domain || '', dc_vm: a.dc_vm || '',
+                        entries: a.entries_text || '', loaded: true };
+      },
+
+      async adAccounts(which) {
+        this.error = ''; this.notice = ''; this.adBusy = true;
+        try {
+          let res;
+          if (which === 'save') {
+            res = await this.apiFetch(`/api/pov/managed/${this.envId}/ad-accounts`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ domain: this.adForm.domain, dc_vm: this.adForm.dc_vm,
+                                     entries: this.adForm.entries }),
+            });
+          } else {
+            res = await this.apiFetch(`/api/pov/managed/${this.envId}/ad-accounts/run`,
+                                      { method: 'POST' });
+          }
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) { this.error = data.detail || `Could not ${which} (${res.status}).`; return; }
+          if (data.environment) Object.assign(this.env, data.environment);
+          this.notice = which === 'save' ? 'Saved.'
+            : `Creating, vaulting and linking the domain accounts — job ${data.job_id}.`;
+        } catch (e) {
+          this.error = 'Could not reach the dashboard API.';
+        } finally {
+          this.adBusy = false;
         }
       },
 

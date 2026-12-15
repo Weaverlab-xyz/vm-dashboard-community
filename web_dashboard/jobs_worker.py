@@ -64,7 +64,7 @@ HANDLED_TYPES = (
     "clouddb_provision", "clouddb_decommission", "clouddb_entitle_register",
     "clouddb_power",
     "pov_env_provision", "pov_env_destroy", "pov_env_power", "pov_env_broker",
-    "pov_env_wireup", "pov_env_jump_group_move", "pov_template_build",
+    "pov_env_wireup", "pov_env_ad_accounts", "pov_env_jump_group_move", "pov_template_build",
     "pov_env_reconcile", "pov_env_add_vms", "pov_env_ready_check", "pov_env_seed",
     "clouddb_ps_register",
     "cloudfn_deploy", "cloudfn_update", "cloudfn_decommission",
@@ -218,6 +218,9 @@ MEDIUM_TYPES = (
     # ot_cell_deploy's shape, and the tier that admits a local terraform process without
     # granting it light-tier concurrency.
     "pov_env_wireup",
+    # Queues Ansible runs on the control node and calls Password Safe's REST API; no local
+    # process, same tier as the wire-up it follows.
+    "pov_env_ad_accounts",
     # Same shape, one step longer: a destroy and a create per VM against the same
     # appliance, for a POV moving its jump items into an Asset Group of its own.
     "pov_env_jump_group_move",
@@ -586,11 +589,11 @@ async def _dispatch(job_id: str, job_type: str, meta: dict) -> None:
             from .services import portainer_adapter_service
             await portainer_adapter_service.run_job(db, job_id=job_id, meta=meta)
         elif job_type in ("pov_env_provision", "pov_env_destroy", "pov_env_power",
-                          "pov_env_broker", "pov_env_wireup",
+                          "pov_env_broker", "pov_env_wireup", "pov_env_ad_accounts",
                           "pov_env_jump_group_move", "pov_template_build",
                           "pov_env_reconcile", "pov_env_add_vms",
                           "pov_env_ready_check", "pov_env_seed"):
-            from .services import (pov_broker, pov_env_service, pov_ready,
+            from .services import (pov_ad_accounts, pov_broker, pov_env_service, pov_ready,
                                    pov_reconcile, pov_seed, pov_template_builder,
                                    pov_wireup)
             handler = {
@@ -600,6 +603,7 @@ async def _dispatch(job_id: str, job_type: str, meta: dict) -> None:
                 "pov_env_add_vms": pov_env_service.run_env_add_vms,
                 "pov_env_broker": pov_broker.run_env_broker,
                 "pov_env_wireup": pov_wireup.run_env_wireup,
+                "pov_env_ad_accounts": pov_ad_accounts.run_job,
                 "pov_env_jump_group_move": pov_wireup.run_env_jump_group_move,
                 "pov_template_build": pov_template_builder.run_template_build,
                 "pov_env_reconcile": pov_reconcile.run_reconcile,

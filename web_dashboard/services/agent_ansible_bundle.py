@@ -252,7 +252,8 @@ def _remote_fetch_playbook(asset: str) -> str:
 _BUILTIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin_playbooks")
 BUILTIN_PLAYBOOKS = ("ad-join-computer", "ad-ensure-groups", "ad-dc-health",
                      "pov-windows-functional-account",
-                     "pov-vendor-account-windows", "pov-vendor-account-linux")
+                     "pov-vendor-account-windows", "pov-vendor-account-linux",
+                     "pov-ad-accounts", "pov-ad-local-admin")
 
 
 def builtin_playbook(asset: str) -> str:
