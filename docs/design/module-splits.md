@@ -865,6 +865,33 @@ fault, `ruff` and the gates.
   `_container_image_from_metadata` at import time fails the split check and between 1
   and 13 of the 14 new tests.
 
+**Progress (2026-12-15): `gcp_rancher` moved.**
+- **The slice.** 409 lines and 12 names moved to `services/gcp_rancher.py`, from two
+  ranges either side of the zone-fallback helpers, which stay: the container spec, the
+  management firewall and the ACME HTTP-01 rule beside it, the launcher, the teardown and
+  the listing. `gcp_service.py` is down to 3,122 lines and re-exports every moved name.
+- **Every caller is in another module.** `rancher_node_service`, `rancher_service`,
+  `k8s_service` and `managed_node_service` reach the moved code through `gcp_service`. No
+  test sets a Rancher name, and no test reads the Rancher code as text.
+- **The moved code reads 11 core names through `_az`:** the same set as Portainer's, the
+  zone fallback, the IP readers, `_terminate_instance_sync` and
+  `_container_image_from_metadata` among them.
+- **Tests.** The 86 test files that touch `gcp_service` or Rancher pass 962 of 962, the
+  same as main at the branch point, and the split checks pass 24 of 24.
+- **A new test file, `test_gcp_rancher_launch`.** The existing Rancher tests stub
+  `gcp_service` out or cover the shared zone helpers, so none ran the moved code. The new
+  file's 12 tests run the container spec, both firewall rules (created, patched, closed,
+  ACME on and off), the launcher (too small a machine, a fresh launch, a capacity
+  fallback, a stopped node restarted), the teardown and the listing against fake Compute
+  clients, with the same harness as `test_gcp_portainer_launch`. Diff coverage of the
+  rewritten `_az.` lines is 90%.
+- **The full suite passes 7,153 of 7,153**, the 12 new tests included.
+- **Planted faults are caught.** Binding `_gcp_creds` or `_require_compute` at import time
+  fails the split check and 9 of the 12 new tests; `_terminate_instance_sync` or
+  `_container_image_from_metadata`, the split check and one. Binding
+  `_rancher_candidate_zones`, `_should_try_next_zone` or `_external_ip_of` breaks the
+  import: they are defined after the re-export.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
