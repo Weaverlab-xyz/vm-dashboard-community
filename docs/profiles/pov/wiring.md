@@ -72,8 +72,13 @@ are typed once on the POV.
 **Create, vault and link** is re-runnable and only does what is missing. A server that is not
 yet a Password Safe managed system, or a link Password Safe refuses, is named in the job log
 and the rest carry on. Teardown deletes the Password Safe accounts; the controller, and with it
-the domain, goes with the POV. The vendor group's PRA policy is still granted only
-`povvendor`; the domain accounts are not linked into PRA by this step.
+the domain, goes with the POV.
+
+**In PRA.** **Check** and **Link** under *Password Safe credentials in PRA* count `povadvendor`
+and the accounts you listed, matched by name and offered on the jump item of each server they
+are linked to; the vendor group's policy gets each one once, inject only. `povdomadmin` is
+never linked into PRA: like a guest's own admin it stays presenter-only. Run **Create, vault
+and link** first, then run PRA's discovery import again so PRA lists the new accounts.
 
 ### Which Gateway they route through
 

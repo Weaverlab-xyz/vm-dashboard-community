@@ -12,6 +12,9 @@ Password Safe managed system with an admin account plus the VENDOR account
     matches with vendor accounts vaulted is the signal that the integration is not
     configured yet, and the step then shows the checklist instead of a button that would do
     nothing.
+  * Domain accounts (``pov_ad_accounts``) count too: the POV's vendor domain user and any
+    account a person listed, matched by name and offered on each server it is linked to. The
+    Domain Admin is never one of them.
   * :func:`link` -- for each matched vendor account, grant it to the POV's vendor Group
     Policy (inject only) and associate it with that guest's jump item, so a session started
     from the jump item is offered the Password Safe credential. The guest's admin account is
@@ -28,7 +31,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from ..database import PovEnvironment, PovEnvironmentVM
-from . import pov_gateway, pov_vendor_credentials, pra_ps_vault_api
+from . import pov_ad_accounts, pov_gateway, pov_vendor_credentials, pra_ps_vault_api
 from .pov_wireup import ps_system_name
 from .pra_tenant_api import PRATenantError
 from ..utils.clock import utcnow
@@ -80,13 +83,19 @@ def _is_vendor_account(acct: dict) -> bool:
     return who.rsplit("\\", 1)[-1].strip().casefold() == pov_vendor_credentials.ACCOUNT
 
 
+def _sam(acct: dict) -> str:
+    who = str(acct.get("username") or acct.get("name") or "")
+    return pov_ad_accounts.sam_name(who).casefold()
+
+
 async def _match(db: Session, env: PovEnvironment):
     """(tenant, [(vm, account), ...], onboarded_count, every PS account PRA lists, the
     system names this POV's guests are expected under)."""
     if not env.pra_tenant_id:
         raise LinkError("this POV is not wired into a PRA tenant.")
     vms = _onboarded(db, env)
-    if not vms:
+    domain = pov_ad_accounts.exposed(env)
+    if not vms and not domain:
         raise LinkError("no guest of this POV has its vendor account vaulted in Password "
                         "Safe yet. Run the wire-up with a Password Safe tenant first.")
     try:
@@ -100,8 +109,24 @@ async def _match(db: Session, env: PovEnvironment):
         vm = by_name.get(acct["system"].casefold())
         if vm is not None and _is_vendor_account(acct):
             pairs.append((vm, acct))
+    onboarded = len(vms)
+    if domain:
+        # A domain account is listed under its directory, not under a guest, so it is matched
+        # on its name alone, and never when PRA lists it on one of this POV's own guests (that
+        # would be a local account that happens to share the name).
+        guests = {str(v.platform_vm_id): v for v in
+                  db.query(PovEnvironmentVM).filter(PovEnvironmentVM.environment_id == env.id)}
+        own_systems = {ps_system_name(env, v).casefold() for v in guests.values()}
+        onboarded += pov_ad_accounts.exposed_count(env)
+        for acct in seen:
+            if acct["system"].casefold() in own_systems:
+                continue
+            ids = domain.get(_sam(acct))
+            for vm_id in ids or []:
+                if vm_id in guests:
+                    pairs.append((guests[vm_id], acct))
     expected = sorted(ps_system_name(env, vm) for vm in vms)
-    return tenant, pairs, len(vms), seen, expected
+    return tenant, pairs, onboarded, seen, expected
 
 
 def _record(db: Session, env: PovEnvironment, *, matched: int,
@@ -186,6 +211,7 @@ async def link(db: Session, env: PovEnvironment) -> dict:
             if env.pra_vendor_policy_id and acct["id"] not in granted_already:
                 await pra_ps_vault_api.grant_to_policy(
                     tenant, env.pra_vendor_policy_id, acct["id"])
+                granted_already.add(acct["id"])   # one domain account spans several guests
             if result in ("added", "already"):
                 linked += 1
             lines.append(f"{vm.name}: {acct['name']} — {result}")

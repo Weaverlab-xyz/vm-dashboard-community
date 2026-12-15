@@ -221,6 +221,27 @@ def vaulted_count(env: PovEnvironment) -> int:
     return len(_ps_map(env))
 
 
+def exposed(env: PovEnvironment) -> dict[str, list[str]]:
+    """``{account (lower case): [platform VM ids]}`` the vendor may be offered through PRA.
+
+    The POV's vendor account and the accounts a person listed, each only where Password Safe
+    linked it. NEVER :data:`ADMIN`: the Domain Admin stays presenter-only, like a guest's own
+    admin account.
+    """
+    names = [VENDOR] + [e["account"] for e in (config(env).get("entries") or [])]
+    out = {}
+    for name in names:
+        ids = linked(env, name)
+        if ids:
+            out[name.casefold()] = ids
+    return out
+
+
+def exposed_count(env: PovEnvironment) -> int:
+    """How many (account, server) pairs :func:`exposed` offers."""
+    return sum(len(v) for v in exposed(env).values())
+
+
 def link_count(env: PovEnvironment) -> int:
     return sum(len((v or {}).get("linked") or []) for v in _ps_map(env).values())
 

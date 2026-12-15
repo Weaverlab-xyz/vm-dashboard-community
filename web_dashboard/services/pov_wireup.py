@@ -1561,7 +1561,8 @@ def describe(db: Session, env: PovEnvironment) -> dict:
         "entitle_count": sum(1 for r in rows if r.entitle_integration_id),
         # Guests whose vendor account is vaulted in Password Safe: the artifact, not a job
         # status, is what says the vendor half is done.
-        "vendor_account_count": pov_vendor_credentials.vaulted_count(env),
+        "vendor_account_count": (pov_vendor_credentials.vaulted_count(env)
+                                 + pov_ad_accounts.exposed_count(env)),
         "wiring_error_count": sum(1 for r in rows if r.wiring_error),
         # Demo-cell roles, per role: how many guests play it, and how many of those are
         # fully wired (the base jump item plus every item the role adds). What the cell
