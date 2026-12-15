@@ -25,7 +25,6 @@ import sys
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _OT = os.path.join(_ROOT, "web_dashboard", "services", "ot_service.py")
 _GCP_VM = os.path.join(_ROOT, "web_dashboard", "services", "gcp_vm_service.py")
-_GCP = os.path.join(_ROOT, "web_dashboard", "services", "gcp_service.py")
 
 # The standing rules the cell's own rules have to outrank, from gcp_nat_service and
 # the sandbox setup script. Repeated here so a change to either side breaks a test
@@ -87,7 +86,8 @@ def test_the_gateway_is_matched_by_tag_not_by_address():
 
 def test_the_gateway_tag_matches_what_the_gateway_vm_actually_carries():
     ot = _load()
-    gcp = open(_GCP, encoding="utf-8").read()
+    from _service_src import service_source   # the label is defined in gcp_jumpoint.py
+    gcp = service_source("gcp_service")
     assert f'_JUMPOINT_LABEL = "{ot.GATEWAY_NETWORK_TAG}"' in gcp, (
         "ot_service.GATEWAY_NETWORK_TAG and gcp_service._JUMPOINT_LABEL have drifted — "
         "the ingress allow would match no source and the cell would be unreachable")
