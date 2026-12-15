@@ -7,14 +7,13 @@ CONTRIBUTING.md, "Splitting a large service module"). This note began as the ana
 the three that remained: a proposed map for each, the risks the call graph and the tests
 exposed, and the order to do them in. It now also records how each slice went.
 
-**Status (2026-12-11):** all three are done; each section ends with its progress notes.
+**Status (2026-12-15):** all four are done; each section ends with its progress notes.
 - `cloud_database_service.py`: 5,404 → 1,216 lines, in two rounds.
 - `k8s_service.py`: 4,904 → 1,569.
 - The remote agent: `runners/agent/agent.py`, 6,936 lines, became the `dashboard_agent`
   package once its prerequisites were met. Ten slices took `__init__.py` to 2,111 lines.
-
-**Next (proposed 2026-12-14):** `gcp_service.py`, at 4,889 lines the largest module left. It had
-two sections split out earlier and has grown since. Its map is below.
+- `gcp_service.py`: 4,889 → 2,489, in six slices mapped on 2026-12-14. Each slice that
+  moved code no test ran added a test file that runs it.
 
 ## How the maps were found
 
@@ -721,7 +720,9 @@ then `client`. The run loop stays in `__init__.py`: it is the package's entry po
   times and ran an `agent_discover` job, sending a heartbeat, its logs and the result; the
   dashboard accepted all eleven requests and stored the finding.
 
-## `gcp_service.py` — split map (proposed 2026-12-14)
+## `gcp_service.py` — split (4,889 lines)
+
+### Split map (proposed 2026-12-14)
 
 4,889 lines and 209 top-level names. Two sections are already out
 (`gcp_cloud_run_runners`, `gcp_image_promote`), and the file has grown since.
@@ -923,6 +924,35 @@ fault, `ruff` and the gates.
   fails the split check and 8 of the 11 new tests; `_qualify_subnetwork`,
   `_qualify_network` or `_terminate_instance_sync`, the split check and one. The five
   other helpers tried break the import: they are defined after the re-export.
+
+**Progress (2026-12-15): `gcp_cos_compose` moved, the last slice of the map.**
+- **The slice.** 323 lines and 12 names moved to `services/gcp_cos_compose.py`, from two
+  ranges either side of the firewall and egress primitives, which stay: the on-demand TCP
+  forwarder for Entitle database reachability, and the generic Docker Compose deploy and
+  its listing. `gcp_service.py` is down to 2,489 lines, from 4,889 before the first slice.
+  What it keeps is the map's core: credentials and the shared helpers tests set, the GKE
+  fleet and impersonation gate, images, network options, Secret Manager, instance launch,
+  Windows, power, the firewall and egress primitives, the shared COS and zone helpers,
+  service-account keys and inbound rules.
+- **Every caller is in another module:** `entitle_db_proxy_service`, `dashboard_collect`
+  and `api/containers`. `list_gce_compose` is the last of the four names tests set;
+  nothing in the slice calls it.
+- **The moved code reads 10 core names through `_az`,** among them the gateway's network
+  tag, `_JUMPOINT_LABEL`, which the forwarder carries. That name now lives in
+  `gcp_jumpoint`, so the read goes through `gcp_service`'s re-export of it.
+- **Tests.** The 98 test files that touch `gcp_service`, the forwarder or compose pass
+  1,146 of 1,146, the same as main at the branch point, and the split checks pass 24 of 24.
+- **A new test file, `test_gcp_cos_compose`.** The other tests that name this code stub
+  `gcp_service` out or replace the listing whole. The new file's 8 tests run the socat
+  spec, the forwarder (fresh, reused, restarted, on a plain network, torn down), the
+  compose spec, the deploy (and its refusal of a name in use) and the listing against a
+  fake Compute client. Diff coverage of the rewritten `_az.` lines is 100%.
+- **The full suite passes 7,175 of 7,175**, the 8 new tests included.
+- **Planted faults are caught.** Binding `_gcp_creds` or `_require_compute` at import time
+  fails the split check and 5 of the 8 new tests; `_qualify_subnetwork` or
+  `_qualify_network`, the split check and two; `_terminate_instance_sync` or
+  `_JUMPOINT_LABEL`, the split check and one. Binding `_container_image_from_metadata`
+  breaks the import.
 
 ## Process commitments
 
