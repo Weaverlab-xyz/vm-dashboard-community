@@ -275,6 +275,8 @@ async def build(db: Session, env: PovEnvironment, *, ps: dict, domain: str = "",
         raise DomainBuildError("This POV names no Password Safe tenant.")
     cfg = configure(db, env, domain=domain)
     dc = controller(db, env)
+    if dc is None:  # configure() just found one; this is the type checker's guard
+        raise DomainBuildError("This POV has no domain controller.")
     problems: list[str] = []
 
     if not state(env).get("promoted"):
