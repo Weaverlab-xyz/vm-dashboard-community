@@ -6,7 +6,7 @@ users, vault) stays on the APIs.
 | Command | What it does |
 |---|---|
 | `installer` | Logs into Password Safe, downloads the Resource Broker installer, captures the installer key, uploads the installer through the dashboard's **active storage backend** |
-| `integration` | Logs into PRA and creates the Password Safe integration |
+| `integration` | Logs into PRA and creates the Password Safe integration, gives its group the Requestor role on All Managed Accounts, and imports the local accounts a Vault discovery finds |
 
 `integration` needs an account that can open PRA `/login` as an administrator, signing in as a
 local account (not SAML). With `PS_GROUP` set it makes the Password Safe credentials itself

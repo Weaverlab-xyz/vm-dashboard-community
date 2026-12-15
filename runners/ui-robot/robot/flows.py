@@ -471,6 +471,22 @@ def learn_rejected_ips(page, app, since: datetime) -> list:
     return found
 
 
+def _after_connections(page, app: str, group: str) -> None:
+    """What makes the connections USEFUL, run whether or not they were just created.
+
+    The group's role is required: its absence is the failure where PRA's connections are enabled
+    and list nothing. It stops the run if it cannot be set. The discovery import is best-effort
+    and never fails the integration: its screens are the least certain part, and a connection
+    that exists is worth keeping. Both are safe to repeat, so re-running Create integration after
+    the wire-up is how newly vaulted accounts are imported."""
+    ensure_requestor_role(page, app, group)
+    try:
+        discover_and_import(page, app)
+    except Exception as exc:  # noqa: BLE001
+        print(f"PRA discovery import did not complete ({type(exc).__name__}: {exc}). The "
+              f"integration is in place; run Vault > Discovery by hand, or run this again.")
+
+
 def integrate_pra_ps(page, url, user, password, totp_secret, ps_url, group,
                      name="Password Safe", direct_name="", ips=()):
     """The whole integration with nothing pasted in: Shadow Access + Direct User Access.
@@ -496,6 +512,7 @@ def integrate_pra_ps(page, url, user, password, totp_secret, ps_url, group,
             _delete_connection(page, app, conn)
             todo.append(conn)
     if not todo:
+        _after_connections(page, app, group)
         return []
     ips = list(ips)
     creds = provision_ps_credentials(page, app, group, ips, name in todo, direct_name in todo)
@@ -511,6 +528,7 @@ def integrate_pra_ps(page, url, user, password, totp_secret, ps_url, group,
         _connections_page(page, app)
         bad = [c for c in todo if _is_disabled(_connection_row(page, c))]
         if not bad:
+            _after_connections(page, app, group)
             return todo
         if attempt == _MAX_LEARNED_IPS:
             break
@@ -535,6 +553,119 @@ def integrate_pra_ps(page, url, user, password, totp_secret, ps_url, group,
     raise RuntimeError(
         f"PRA disabled {', '.join(bad)} and no further address could be learned from Password "
         f"Safe's User Audits. Look at the audit rows from the last few minutes.")
+
+
+# ---------------------------------------------------------------------------------------------
+# What PRA needs from the Password Safe group before it can see anything, and the discovery that
+# turns what it sees into Vault accounts.
+# ---------------------------------------------------------------------------------------------
+
+# The Smart Group the integration's group must be a Requestor on. Without it PRA's connection
+# authenticates and lists NOTHING: the Application User is authorised through its group, and a
+# group with no role on any managed account has no accounts to offer. Found 2026-12-14 on a live
+# POV: the connections were enabled and PRA showed no Password Safe accounts until this was added
+# by hand.
+INTEGRATION_SMART_GROUP = "All Managed Accounts"
+INTEGRATION_ROLE = "Requestor"
+INTEGRATION_ACCESS_POLICY = "Default Auto-Approve Access Policy"
+
+
+def _open_group(page, app: str, group: str) -> None:
+    _ps_goto(page, app, "/app/configuration/user-management?grid=groups", need(PS, "group_new"))
+    page.locator(need(PS, "grid_row")).first.wait_for(timeout=15_000)
+    row = _group_row(page, group)
+    if row is None:
+        raise RuntimeError(
+            f"Password Safe has no group named {group!r}, so it cannot be given a role on "
+            f"{INTEGRATION_SMART_GROUP}. The group is named after the tenant; create it (or fix "
+            f"PS_GROUP).")
+    row.click()
+    page.wait_for_url(re.compile(r"/group\?id=\d+"), timeout=20_000)
+
+
+def ensure_requestor_role(page, app: str, group: str) -> bool:
+    """Give the Password Safe group `group` read access to All Managed Accounts and the Requestor
+    role on it, under the Default Auto-Approve Access Policy. Returns True when it changed
+    something, False when the role was already there. Idempotent: it reads the panel first."""
+    _open_group(page, app, group)
+    page.click(need(PS, "group_tab_smart_groups"))
+    page.locator(need(PS, "smart_show")).wait_for(timeout=20_000)
+    page.wait_for_timeout(1_500)
+
+    def row():
+        return page.locator(need(PS, "grid_row")).filter(has_text=INTEGRATION_SMART_GROUP)
+
+    changed = False
+    if not row().count():
+        # The default view lists the Smart Groups the group already has; widen it, then grant.
+        page.click(need(PS, "smart_show"))
+        page.get_by_role("option", name="All Smart Groups").click()
+        try:
+            row().first.wait_for(timeout=15_000)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(
+                f"Password Safe lists no Smart Group named {INTEGRATION_SMART_GROUP!r} for "
+                f"{group!r}.") from exc
+        row().first.locator(need(PS, "row_menu")).click()
+        page.click(need(PS, "smart_assign_read"))
+        page.wait_for_timeout(1_500)
+        changed = True
+
+    row().first.locator(need(PS, "row_menu")).click()
+    page.click(need(PS, "smart_roles_menu"))
+    box = page.get_by_role("checkbox", name=INTEGRATION_ROLE, exact=True)
+    box.wait_for(timeout=15_000)
+    if box.is_checked():
+        return changed
+    box.check()
+    page.get_by_text(INTEGRATION_ACCESS_POLICY).first.wait_for(timeout=10_000)
+    page.click(need(PS, "roles_save"))
+    page.get_by_text(re.compile(r"(saved|updated|successfully)", re.I)).first.wait_for(
+        timeout=15_000)
+    print(f"Gave Password Safe group {group} the {INTEGRATION_ROLE} role on "
+          f"{INTEGRATION_SMART_GROUP}")
+    return True
+
+
+def discover_and_import(page, app: str) -> int:
+    """Run a PRA Vault discovery and import every Local Account it finds. Returns how many were
+    selected for import.
+
+    Local Accounts only. The Managed Systems tab is left alone on purpose: importing a Managed
+    System opens a settings page that sets up the asset, and the wire-up has already made the jump
+    item for every guest, so a second copy would only duplicate it. The accounts are what PRA needs
+    to offer a credential on the jump item that is already there.
+
+    Starting the job was never seen by the author, so it matches a button by its words and stops
+    with a screenshot when none fits. An empty result ("No new items are available for import") is
+    a success: everything is already in."""
+    page.goto(f"{app}/login/vault_password_safe_connection")
+    page.locator(need(PRA, "vault_discovery_tab")).first.click()
+    page.wait_for_load_state("networkidle")
+    start = page.get_by_role("button", name=re.compile(r"^(Run|Start|Add|New|Create)", re.I))
+    if start.count():
+        start.first.click()
+        confirm = page.get_by_role("button", name=re.compile(r"^(Run|Start|Save|OK|Create)", re.I))
+        if confirm.count():
+            confirm.last.click()
+    # A job takes a while, then its results page offers the import.
+    page.get_by_text("Discovery Results").first.wait_for(timeout=300_000)
+    if page.get_by_text("No new items are available for import").count():
+        print("PRA discovery found nothing new to import")
+        return 0
+    page.get_by_role("tab", name=re.compile(r"^Local Accounts", re.I)).click()
+    page.wait_for_timeout(1_000)
+    found = re.search(r"(\d+) available for import", page.inner_text("body"))
+    count = int(found.group(1)) if found else 0
+    if not count:
+        print("PRA discovery found no new local accounts to import")
+        return 0
+    # The header checkbox selects every row on every page, as the results page shows "(5 selected)".
+    page.locator(need(PRA, "discovery_select_all")).first.check()
+    page.click(need(PRA, "discovery_import"))
+    page.wait_for_load_state("networkidle")
+    print(f"PRA discovery imported {count} local account(s)")
+    return count
 
 
 # ---------------------------------------------------------------------------------------------
@@ -661,4 +792,5 @@ def onboard_tenant(page, pra_url, user, password, totp_secret, name, ips) -> dic
     _ensure_registration(page, app, name, "app", ips)
     client_id, client_secret = _create_app_user(page, app, name, name)
     print(f"Password Safe Application User {name} is ready")
+    ensure_requestor_role(page, app, name)
     return {"pra": pra, "ps": {"client_id": client_id, "client_secret": client_secret}}

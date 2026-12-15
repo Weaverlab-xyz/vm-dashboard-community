@@ -44,7 +44,17 @@ relying on it.
 > name). It makes two connections: **Password Safe** (Shadow Access, Application User) and
 > **Password Safe (Direct)** (Direct User Access, API key). In Password Safe it makes an API
 > Access Policy registration `playwright-app` with an Application User of that name in the
-> group named after the tenant, and an API Key Policy registration `playwright-key`. A secret
+> group named after the tenant, and an API Key Policy registration `playwright-key`. It then
+> gives that group read access to the **All Managed Accounts** Smart Group and the **Requestor**
+> role on it under the Default Auto-Approve Access Policy (without that the connections are
+> enabled and PRA lists no accounts), and runs a **Vault discovery** that imports every Local
+> Account it finds (not the Managed Systems: importing one opens the asset settings, and the
+> wire-up already made every jump item). The role is checked first and the step is skipped when it is
+> already there, so Create integration is safe to press again after the wire-up to import the
+> accounts vaulted since. A missing role fails the job; a discovery that cannot finish does not,
+> because the connections already exist. Neither screen set was recorded with codegen (the
+> locators were read off screenshots), so a first run may stop with a screenshot naming the
+> step. A secret
 > is only readable while it is being set, so a new user's is read off the create form and an
 > existing user's (a re-run) is recycled and read the same way. PRA calls from more than one
 > address and stops at the first Password Safe refuses, so after each failed attempt the robot
