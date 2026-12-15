@@ -81,6 +81,14 @@ def guests(db: Session, env: PovEnvironment) -> list:
             and (r.platform_vm_id or "")]
 
 
+def prepare_guests(db: Session, env: PovEnvironment) -> list:
+    """The guests that get the local vendor account: every one but the domain controller,
+    whose local accounts promotion deletes. The directory vendor account, ``povadvendor``,
+    is the domain's, made by ``services/pov_ad_accounts``. :func:`guests` still lists the
+    controller, because it is also the control node's address grant."""
+    return [r for r in guests(db, env) if (r.cell_role or "") != "domain-controller"]
+
+
 def targets(db: Session, env: PovEnvironment, family: str) -> list[str]:
     """Addresses of this POV's guests of ``family``, for the control node's grant.
 
@@ -225,7 +233,7 @@ async def ensure_prepared(db: Session, env: PovEnvironment, *, log=None,
             log(line)
 
     problems, jobs = {}, {}
-    for vm in guests(db, env):
+    for vm in prepare_guests(db, env):
         if ready(env, vm):
             continue
         try:

@@ -339,6 +339,12 @@ async def _wait(db: Session, jobs: dict, *, poll_s: float, timeout_s: float, log
     return problems
 
 
+# Public names for the two helpers the domain build (``services/pov_domain``) runs its own
+# plays through, so it does not reach for an underscore.
+queue_play = _queue
+wait_for = _wait
+
+
 # ── the run ──────────────────────────────────────────────────────────────────
 
 def _plan(db: Session, env: PovEnvironment, cfg: dict) -> tuple:
@@ -361,6 +367,40 @@ def _plan(db: Session, env: PovEnvironment, cfg: dict) -> tuple:
                 if g is not dc:
                     admins.setdefault(str(g.platform_vm_id), []).append(e["account"])
     return dc, links, admins
+
+
+async def ensure_accounts(db: Session, env: PovEnvironment, dc: PovEnvironmentVM, domain: str, *,
+                          created_by: str = "", poll_s: float = POLL_S,
+                          timeout_s: float = TIMEOUT_S, log=None) -> None:
+    """Make :data:`VENDOR` and :data:`ADMIN` in the domain, from its controller. Once: the
+    marker is set the moment the play finishes. Raises :class:`AdAccountError` when it cannot.
+
+    Its own function because the domain build (``services/pov_domain``) needs :data:`ADMIN`
+    BEFORE Password Safe has the directory, since the admin is the directory's bind account,
+    while :func:`run` needs the directory before it does anything else.
+    """
+    def _log(line: str) -> None:
+        if log:
+            log(line)
+
+    if (env.metadata_dict or {}).get(_META_ACCOUNTS_READY):
+        return
+    password(env, VENDOR), password(env, ADMIN)
+    try:
+        job = _queue(
+            db, env, dc, asset=ASSET_ACCOUNTS,
+            description=f"Create the POV domain accounts for POV {env.name}",
+            extra_vars={"pov_ad_vendor_user": VENDOR, "pov_ad_admin_user": ADMIN},
+            secret_vars={"pov_ad_vendor_password": password_config_key(env.id, VENDOR),
+                         "pov_ad_admin_password": password_config_key(env.id, ADMIN)},
+            created_by=created_by)
+    except AdAccountError as exc:
+        raise AdAccountError(f"Could not start on {dc.name}: {exc}") from None
+    _log(f"Creating {VENDOR} and {ADMIN} in {domain} from {dc.name}.")
+    res = await _wait(db, {"dc": (dc, job.id)}, poll_s=poll_s, timeout_s=timeout_s, log=_log)
+    if "dc" in res:
+        raise AdAccountError(f"The domain accounts were not created. {res['dc']}")
+    _set_meta(db, env, _META_ACCOUNTS_READY, True)
 
 
 async def run(db: Session, env: PovEnvironment, *, ps: dict, log=None, created_by: str = "",
@@ -393,23 +433,8 @@ async def run(db: Session, env: PovEnvironment, *, ps: dict, log=None, created_b
             f"accounts cannot be added to it. Check the directory in Password Safe.")
 
     # 1. The POV's own accounts, made in AD from the controller.
-    if not (env.metadata_dict or {}).get(_META_ACCOUNTS_READY):
-        password(env, VENDOR), password(env, ADMIN)
-        try:
-            job = _queue(
-                db, env, dc, asset=ASSET_ACCOUNTS,
-                description=f"Create the POV domain accounts for POV {env.name}",
-                extra_vars={"pov_ad_vendor_user": VENDOR, "pov_ad_admin_user": ADMIN},
-                secret_vars={"pov_ad_vendor_password": password_config_key(env.id, VENDOR),
-                             "pov_ad_admin_password": password_config_key(env.id, ADMIN)},
-                created_by=created_by)
-        except AdAccountError as exc:
-            raise AdAccountError(f"Could not start on {dc.name}: {exc}") from None
-        _log(f"Creating {VENDOR} and {ADMIN} in {cfg['domain']} from {dc.name}.")
-        res = await _wait(db, {"dc": (dc, job.id)}, poll_s=poll_s, timeout_s=timeout_s, log=_log)
-        if "dc" in res:
-            raise AdAccountError(f"The domain accounts were not created. {res['dc']}")
-        _set_meta(db, env, _META_ACCOUNTS_READY, True)
+    await ensure_accounts(db, env, dc, cfg["domain"], created_by=created_by, poll_s=poll_s,
+                          timeout_s=timeout_s, log=_log)
 
     # 2. Local administrators on the member servers, only what is not already done.
     done = dict((env.metadata_dict or {}).get(_META_LOCAL_ADMIN) or {})

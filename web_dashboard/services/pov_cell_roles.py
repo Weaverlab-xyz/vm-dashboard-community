@@ -26,7 +26,10 @@ What a role deliberately does NOT carry over from the demo cell, and why:
   its role (``services/pov_zones.py``). The DMZ broker is the ``ot-broker`` role plus
   the ``pov_ot_adapter`` component, which is a setup step rather than a per-VM hook.
 
-Roles are Linux-only, all of them: the OT images and VyOS are Debian-derived.
+Every role is Linux except ``domain-controller``, which is Windows-only: the OT images and
+VyOS are Debian-derived, and the domain controller is the one guest a cloud POV needs to
+give its Windows servers a domain (``services/pov_domain``). It adds no PRA items of its
+own; it is a role because the template has to say WHICH Windows guest to promote.
 """
 from __future__ import annotations
 
@@ -47,12 +50,19 @@ VYOS = "vyos"
 # agent, which must be installed on this same guest for the adapter's in-cluster address
 # to resolve.
 OT_BROKER = "ot-broker"
-VALID_CELL_ROLES = (OT_SIM, VYOS, OT_BROKER)
+# The Windows guest ``pov_domain`` promotes to a domain controller. At most one per
+# template (``pov_cloud_template_service``). Not a PRA role: it has no extra jump items.
+DOMAIN_CONTROLLER = "domain-controller"
+VALID_CELL_ROLES = (OT_SIM, VYOS, OT_BROKER, DOMAIN_CONTROLLER)
+
+# The one role that needs a Windows guest; every other role needs a Linux one.
+WINDOWS_ROLES = (DOMAIN_CONTROLLER,)
 
 LABELS = {
     OT_SIM: "OT simulator (FUXA HMI + PLC protocols)",
     VYOS: "Network device (VyOS)",
     OT_BROKER: "OT DMZ broker (k3s + Entitle agent + OpenFaaS)",
+    DOMAIN_CONTROLLER: "Domain controller (Active Directory)",
 }
 
 # The FUXA HMI's port in the ot-sim image (provisioners/ot/README.md). The demo cell
@@ -78,11 +88,15 @@ def normalize(value) -> str | None:
 
 
 def check_os(cell_role: str | None, os_family: str) -> None:
-    """Refuse a role on a guest that cannot be one. Both images are Linux."""
-    if cell_role and (os_family or "").strip().lower() != "linux":
+    """Refuse a role on a guest that cannot be one: Windows for the domain controller,
+    Linux for every other role."""
+    if not cell_role:
+        return
+    need = "windows" if cell_role in WINDOWS_ROLES else "linux"
+    if (os_family or "").strip().lower() != need:
         raise CellRoleError(
-            f"the {cell_role} role is a Linux image; a {os_family or 'unknown-OS'} guest "
-            f"cannot play it")
+            f"the {cell_role} role is a {need.capitalize()} image; a "
+            f"{os_family or 'unknown-OS'} guest cannot play it")
 
 
 def ot_protocols() -> list:

@@ -57,7 +57,9 @@ When the POV has a domain controller, **Domain accounts in Password Safe** (on t
 puts domain accounts into Password Safe's directory and links them to the Windows guests. It
 is a button, not part of Wire up: it needs the domain's directory set up in Password Safe
 first (the directory step under **Set up missing items**), and the domain name and controller
-are typed once on the POV.
+are typed once on the POV. On a cloud POV with a domain-controller guest, **Build the
+domain** creates the domain and its directory first and fills this in
+([a domain for a cloud POV](public-cloud.md#a-domain-for-a-cloud-pov)).
 
 - **Made for you.** `povadvendor`, an ordinary domain user, is created on the controller,
   made a local administrator on every member server and linked to each of them.
