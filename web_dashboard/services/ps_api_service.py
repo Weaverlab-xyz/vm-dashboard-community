@@ -2056,6 +2056,92 @@ async def create_managed_account(system_id: int, account_name: str, password: st
             await _sign_out(client)
 
 
+async def get_directory(domain: str, tenant=None) -> dict:
+    """The directory managed system for ``domain``, or ``{}`` when the tenant has none.
+
+    ``GET Directories``. Returns ``{"id", "managed_system_id", "domain"}``. The managed system
+    id is what domain accounts are created on, and it is NOT the directory's own id; the field
+    name (``ManagedSystemID``) is unverified live, so a row without one is returned with
+    ``managed_system_id`` 0 and the caller refuses with a sentence about it.
+    """
+    dom = str(domain or "").strip()
+    if not dom:
+        raise PSApiError("a directory lookup needs a domain name")
+    async with _list_client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            for d in await _get_all(client, "Directories"):
+                if isinstance(d, dict) and _norm(d.get("DomainName") or d.get("Name")) \
+                        == _norm(dom):
+                    try:
+                        sys_id = int(_row_key(d, ("ManagedSystemID", "ManagedSystemId")) or 0)
+                    except ValueError:
+                        sys_id = 0
+                    return {"id": _row_key(d, ("DirectoryID", "ID")), "domain": dom,
+                            "managed_system_id": sys_id}
+            return {}
+        finally:
+            await _sign_out(client)
+
+
+async def create_directory_account(system_id: int, account_name: str, tenant=None) -> int:
+    """Add a domain account to a directory managed system. Returns its managed account id.
+
+    ``POST ManagedSystems/{id}/ManagedAccounts`` with no password: a domain account's password
+    is the directory's, and Password Safe resets it through the directory's functional account.
+    **Body unverified live.** Auto-management is off, so adding an account a customer already
+    uses never changes its password on its own.
+    """
+    name = (account_name or "").strip()
+    if not name:
+        raise PSApiError("a directory account needs a name")
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.post(
+                f"ManagedSystems/{int(system_id)}/ManagedAccounts",
+                json={"AccountName": name, "AutoManagementFlag": False,
+                      "Description": "Domain account vaulted by the VM dashboard"})
+            if resp.status_code not in (200, 201):
+                raise PSApiError(
+                    f"POST ManagedSystems/{system_id}/ManagedAccounts failed "
+                    f"({resp.status_code}): {resp.text[:400]}")
+            body = resp.json()
+            new_id = _row_key(body if isinstance(body, dict) else {},
+                              ("ManagedAccountID", "ManagedAccountId", "AccountId",
+                               "AccountID"))
+            if new_id is None:
+                raise PSApiError(
+                    f"Password Safe created the domain account {name!r} and returned no id "
+                    f"for it, so it cannot be removed from here. Remove it in Password Safe "
+                    f"before trying again.")
+            return int(new_id)
+        finally:
+            await _sign_out(client)
+
+
+async def link_account_to_system(account_id: int, system_id: int, tenant=None) -> str:
+    """Link a managed account to a managed system, so it can be used on that server.
+
+    ``POST ManagedAccounts/{id}/ManagedSystems/{systemID}``. **Unverified live.** An account
+    already linked answers 409 or 400 "already", which is success: returns ``"already"``.
+    """
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.post(
+                f"ManagedAccounts/{int(account_id)}/ManagedSystems/{int(system_id)}")
+            if resp.status_code in (200, 201, 204):
+                return "linked"
+            if resp.status_code in (400, 409) and "already" in resp.text.lower():
+                return "already"
+            raise PSApiError(
+                f"POST ManagedAccounts/{account_id}/ManagedSystems/{system_id} failed "
+                f"({resp.status_code}): {resp.text[:400]}")
+        finally:
+            await _sign_out(client)
+
+
 async def delete_managed_account(account_id: int, tenant=None) -> None:
     """Delete one managed account. 404 means it is already gone — fine."""
     async with _client(tenant) as client:

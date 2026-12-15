@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
-from ..services import (bt_tenant_service, job_service, lab_platforms, pov_broker,
+from ..services import (pov_ad_accounts, bt_tenant_service, job_service, lab_platforms, pov_broker,
                         pov_entitle_agent, pov_env_service, pov_gateway, pov_guest_step,
                         pov_ot_adapter, pov_pra_ps_link, pov_ps_bootstrap,
                         pov_ps_config, pov_ps_setup_steps, pov_resource_broker, pov_ui_robot,
@@ -485,6 +485,52 @@ async def pra_ps_link(env_id: str, db: Session = Depends(get_db),
     except pov_pra_ps_link.LinkError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {**result, "environment": _serialize(env, broker=pov_broker.describe(db, env))}
+
+
+class AdAccountsConfig(BaseModel):
+    """The domain, its controller and the accounts a person wants vaulted, typed once."""
+    domain: str = ""
+    dc_vm: str = ""
+    entries: str = ""
+
+
+@router.put("/managed/{env_id}/ad-accounts", dependencies=_POV_WRITE_OWN)
+def ad_accounts_save(env_id: str, payload: AdAccountsConfig, db: Session = Depends(get_db),
+                     current_user: User = Depends(get_current_user)):
+    """Save the AD domain, its controller and the extra accounts. Reads nothing remote."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    try:
+        pov_ad_accounts.configure(db, env, domain=payload.domain, dc_vm=payload.dc_vm,
+                                  entries=pov_ad_accounts.parse_entries(payload.entries))
+    except pov_ad_accounts.AdAccountError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"environment": _serialize(env, broker=pov_broker.describe(db, env))}
+
+
+@router.post("/managed/{env_id}/ad-accounts/run", status_code=202, dependencies=_POV_WRITE_OWN)
+def ad_accounts_run(env_id: str, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_user)):
+    """Create the POV's domain accounts, vault every account in Password Safe and link each to
+    its servers. A job; re-runnable, and only does what is missing."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    ok, why = pov_env_service.may_act_on(env)
+    if not ok:
+        raise HTTPException(status_code=409, detail=why)
+    if not pov_ad_accounts.config(env):
+        raise HTTPException(status_code=409,
+                            detail="Save the domain, the domain controller and the accounts first.")
+    if not env.ps_tenant_id:
+        raise HTTPException(status_code=409, detail="This POV names no Password Safe tenant.")
+    job = job_service.create_job(
+        db, job_type="pov_env_ad_accounts",
+        created_by=getattr(current_user, "username", None),
+        workgroup=env.workgroup, metadata={"environment_id": env.id,
+                                           "created_by": getattr(current_user, "username", "")})
+    return {"job_id": job.id}
 
 
 @router.post("/managed/{env_id}/ps-config/plan", dependencies=_POV_WRITE_OWN)

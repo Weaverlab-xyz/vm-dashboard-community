@@ -51,6 +51,30 @@ The setup needs the guest login the control node already uses (the lab platform'
 credential, or the one typed on the VM). On Linux that login must be root or have
 passwordless sudo.
 
+### Domain accounts: vaulted in Password Safe and linked to the Windows servers
+
+When the POV has a domain controller, **Domain accounts in Password Safe** (on the POV page)
+puts domain accounts into Password Safe's directory and links them to the Windows guests. It
+is a button, not part of Wire up: it needs the domain's directory set up in Password Safe
+first (the directory step under **Set up missing items**), and the domain name and controller
+are typed once on the POV.
+
+- **Made for you.** `povadvendor`, an ordinary domain user, is created on the controller,
+  made a local administrator on every member server and linked to each of them.
+  `povdomadmin`, a Domain Admin, is linked to the controller only. One generated password each,
+  kept encrypted; the job row carries only the variable names.
+- **Accounts you name.** One per line, `account | server, server | admin`. They must already
+  exist in the domain: the dashboard never creates, resets or deletes one. Each is vaulted and
+  linked to only the servers named. The optional `admin` adds it to those servers' local
+  Administrators; it is refused for the controller, where it would make the account a domain
+  administrator. Servers must be this POV's Windows guests, at most 20 accounts.
+
+**Create, vault and link** is re-runnable and only does what is missing. A server that is not
+yet a Password Safe managed system, or a link Password Safe refuses, is named in the job log
+and the rest carry on. Teardown deletes the Password Safe accounts; the controller, and with it
+the domain, goes with the POV. The vendor group's PRA policy is still granted only
+`povvendor`; the domain accounts are not linked into PRA by this step.
+
 ### Which Gateway they route through
 
 Every jump item routes through **this POV's own Gateway** — the one

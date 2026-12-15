@@ -73,7 +73,7 @@ from sqlalchemy.orm import Session
 from ..database import PovEnvironment, PovEnvironmentVM
 from .pra_tenant_api import PRATenantError
 from . import (bt_tenant_service, config_service, entitle_registration_service,
-               job_service, pov_cell_roles, pov_functional_account, pov_gateway,
+               job_service, pov_ad_accounts, pov_cell_roles, pov_functional_account, pov_gateway,
                pov_vendor_access, pov_vendor_credentials, pov_windows_functional,
                pra_vendor_api, ps_api_service,
                ps_resource_service, terraform_pra_service)
@@ -1447,6 +1447,7 @@ async def _teardown_password_safe(db: Session, env: PovEnvironment, rows: list) 
     if not onboarded and not minted:
         _forget_windows_functional(db, env)
         await pov_vendor_credentials.cleanup(db, env, ps=None)
+        await pov_ad_accounts.cleanup(db, env, ps=None)
         return ""
     try:
         # `mint=False`: this is a teardown. A creating read here would mint an account
@@ -1464,6 +1465,7 @@ async def _teardown_password_safe(db: Session, env: PovEnvironment, rows: list) 
     # The vendor accounts first: they sit on the managed systems about to come off, and
     # `cleanup` never raises, so a failure here cannot stop the off-boarding below.
     vendor_line = await pov_vendor_credentials.cleanup(db, env, ps=ps)
+    await pov_ad_accounts.cleanup(db, env, ps=ps)
 
     removed = problems = 0
     for vm in onboarded:

@@ -1,0 +1,55 @@
+# Create the POV's two domain accounts on its domain controller.
+# Target: the POV's domain controller, over WinRM HTTP (5985), from the POV's control-node
+# agent. Queued by services/pov_ad_accounts.py, never by hand.
+#
+# Logs on as the DC's own Administrator, which IS a domain administrator on a DC, so the
+# microsoft.ad modules need no separate domain credential.
+# Required (bound by the job, never typed):
+#   pov_ad_vendor_user / pov_ad_vendor_password:  an ordinary domain user for a vendor
+#   pov_ad_admin_user  / pov_ad_admin_password:   a member of Domain Admins
+#
+# Deliberately names only these two accounts and the one built-in group. It cannot be pointed at
+# another user, never removes anything, and never touches a customer's accounts: the accounts a
+# person asks to vault from their own domain are only READ by Password Safe, never created here.
+# Idempotent: re-running resets the same passwords.
+- name: Ensure the POV's domain accounts exist
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: winrm
+  tasks:
+    - name: Fail early on a missing name or password
+      ansible.builtin.assert:
+        that:
+          - pov_ad_vendor_user is defined and pov_ad_vendor_user | length > 0
+          - pov_ad_vendor_password is defined and pov_ad_vendor_password | length > 0
+          - pov_ad_admin_user is defined and pov_ad_admin_user | length > 0
+          - pov_ad_admin_password is defined and pov_ad_admin_password | length > 0
+        fail_msg: The job must bind both account names and both passwords.
+
+    - name: Create or update the vendor domain user
+      microsoft.ad.user:
+        name: "{{ pov_ad_vendor_user }}"
+        sam_account_name: "{{ pov_ad_vendor_user }}"
+        password: "{{ pov_ad_vendor_password }}"
+        update_password: always
+        password_never_expires: true
+        enabled: true
+        description: Vendor access account for this POV (vm-dashboard)
+        state: present
+      no_log: true              # module args carry the password
+
+    - name: Create or update the domain admin user
+      microsoft.ad.user:
+        name: "{{ pov_ad_admin_user }}"
+        sam_account_name: "{{ pov_ad_admin_user }}"
+        password: "{{ pov_ad_admin_password }}"
+        update_password: always
+        password_never_expires: true
+        enabled: true
+        groups:
+          add:
+            - Domain Admins
+        description: Domain admin access account for this POV (vm-dashboard)
+        state: present
+      no_log: true
