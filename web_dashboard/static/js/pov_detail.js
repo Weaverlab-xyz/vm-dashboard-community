@@ -37,6 +37,8 @@
       praPsResult: null,
       adForm: { domain: '', dc_vm: '', entries: '', loaded: false },
       adBusy: false,
+      dbDomain: '',
+      dbBusy: false,
       busy: '',
       notice: '',
       env: null,
@@ -959,6 +961,27 @@
           this.error = 'Could not reach the dashboard API.';
         } finally {
           this.adBusy = false;
+        }
+      },
+
+      // Build this POV's own domain on its domain-controller guest. A job; blank domain
+      // means the default name. Re-runnable: it only does what is missing.
+      async domainBuild() {
+        this.error = ''; this.notice = ''; this.dbBusy = true;
+        try {
+          const res = await this.apiFetch(`/api/pov/managed/${this.envId}/domain/build`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ domain: this.dbDomain }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) { this.error = data.detail || `Could not build the domain (${res.status}).`; return; }
+          this.notice = `Building ${data.domain} — job ${data.job_id}. It takes several minutes; `
+            + 'the controller reboots.';
+        } catch (e) {
+          this.error = 'Could not reach the dashboard API.';
+        } finally {
+          this.dbBusy = false;
         }
       },
 

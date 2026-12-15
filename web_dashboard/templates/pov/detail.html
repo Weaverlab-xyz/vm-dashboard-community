@@ -868,6 +868,35 @@
           </template>
         </div>
 
+        <!-- ── Build the domain ─────────────────────────────────────────────
+             A cloud POV has no domain, so its template marks one Windows VM as the domain
+             controller and this promotes it, joins the other Windows servers and adds the
+             directory to Password Safe. The accounts panel below picks up from there. -->
+        <div x-show="env.ps_tenant_id && (env.vms || []).some(v => v.cell_role === 'domain-controller')"
+             class="border-t border-gray-100 p-4 space-y-2">
+          <div class="flex items-baseline justify-between">
+            <h3 class="text-sm font-medium text-gray-900">Domain for this POV</h3>
+            <button @click="domainBuild()" :disabled="dbBusy"
+                    class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline">
+              <span x-text="(env.domain_build && env.domain_build.promoted) ? 'Build again' : 'Build the domain'"></span>
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-2 items-center">
+            <input x-model="dbDomain"
+                   :placeholder="(env.domain_build && (env.domain_build.domain || env.domain_build.default_domain)) || 'pov1a2b3c4d.lab'"
+                   :disabled="env.domain_build && env.domain_build.promoted"
+                   class="text-xs border border-gray-300 rounded px-2 py-1 w-56 disabled:bg-gray-50">
+          </div>
+          <p class="text-xs text-gray-500">
+            Promotes the domain-controller guest (it reboots), joins the other Windows servers,
+            adds the domain's directory to Password Safe and vaults the accounts below. Leave the
+            name blank for the default. Safe to run again; it only does what is missing.
+          </p>
+          <p class="text-xs text-gray-500"
+             x-show="env.domain_build && env.domain_build.promoted"
+             x-text="env.domain_build.domain + ' · ' + env.domain_build.joined + ' server(s) joined · directory ' + (env.domain_build.directory ? 'in Password Safe' : 'not yet added')"></p>
+        </div>
+
         <!-- ── Domain accounts in Password Safe ────────────────────────────
              The POV's own domain vendor and domain admin accounts, plus any accounts that
              already exist in the domain, vaulted in Password Safe and linked to the servers

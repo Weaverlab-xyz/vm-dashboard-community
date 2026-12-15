@@ -2157,3 +2157,25 @@ async def delete_managed_account(account_id: int, tenant=None) -> None:
                     f"({resp.status_code}): {resp.text[:400]}")
         finally:
             await _sign_out(client)
+
+
+async def delete_directory(directory_id: int, tenant=None) -> None:
+    """Delete a directory managed system. 404 means it is already gone — fine.
+
+    ``DELETE Directories/{id}``. **Unverified live.** A 400/409 usually means a managed
+    account or a functional account still references it, so the caller deletes the
+    accounts first and reports a refusal rather than raising it past a teardown.
+    """
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.delete(f"Directories/{int(directory_id)}")
+            if resp.status_code == 404:
+                logger.info("Password Safe directory %s already gone", directory_id)
+                return
+            if resp.status_code not in (200, 204):
+                raise PSApiError(
+                    f"DELETE Directories/{directory_id} failed "
+                    f"({resp.status_code}): {resp.text[:400]}")
+        finally:
+            await _sign_out(client)

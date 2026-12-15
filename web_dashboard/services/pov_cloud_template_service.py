@@ -133,7 +133,7 @@ def _validate_vms(vms: list) -> list:
         raise CloudTemplateError(
             f"{len(vms)} VMs is past the {MAX_VMS} this supports in one POV")
 
-    clean, seen, brokers = [], set(), 0
+    clean, seen, brokers, controllers = [], set(), 0, 0
     for index, raw in enumerate(vms):
         name = (raw.get("name") or "").strip().lower()
         if not _VM_NAME_RE.match(name):
@@ -166,6 +166,8 @@ def _validate_vms(vms: list) -> list:
             pov_cell_roles.check_os(cell_role, os_family)
         except pov_cell_roles.CellRoleError as exc:
             raise CloudTemplateError(f"VM {name!r}: {exc}") from exc
+        if cell_role == pov_cell_roles.DOMAIN_CONTROLLER:
+            controllers += 1
         if cell_role and role == "broker":
             raise CloudTemplateError(
                 f"VM {name!r} is the control node and a {cell_role}; the control node carries the "
@@ -197,6 +199,10 @@ def _validate_vms(vms: list) -> list:
             "sort_order": index,
         })
 
+    if controllers > 1:
+        raise CloudTemplateError(
+            f"{controllers} VMs are marked as the domain controller. A POV builds one "
+            f"domain, on one controller; mark the one to promote.")
     if brokers > 1:
         raise CloudTemplateError(
             f"{brokers} VMs are marked as the control node. Exactly one VM carries the "

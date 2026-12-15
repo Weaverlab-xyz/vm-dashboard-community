@@ -285,6 +285,48 @@ hardcoded price table goes stale silently and reports a number somebody plans ar
 The figure worth reading is **per month at the current power state**, which includes
 storage. It is the answer to "can I leave this up for the evaluation?".
 
+### A domain for a cloud POV
+
+A Skytap template ships a finished domain. A cloud POV is separate VMs, so its domain is **built**
+on a small domain controller that belongs to the POV and is destroyed with it. Managed AD is not
+used: it takes half an hour to create, costs more than a small VM, and gives no controller to sign
+in to and no real Domain Admin.
+
+1. **In the template**, give one Windows VM the **domain-controller** cell role (the role dropdown
+   on that VM's row in the template editor: *Domain controller (Windows)*). A 2 vCPU, 4 GB Windows Server is enough for a handful of
+   accounts. A template takes at most one, and only a Windows VM can have it.
+2. **On the POV**, press **Build the domain** under *Domain for this POV*. Leave the name blank
+   for the default (`pov` plus a few characters of the POV id, ending `.lab`), or type one.
+
+The build runs as one job and is safe to run again, because it only does what is missing:
+
+1. promotes the controller to the first controller of a new domain, with DNS (the guest reboots);
+2. creates `povdomadmin` and `povadvendor` on it;
+3. points every other Windows server at the controller for DNS and joins it to the domain (each
+   reboots);
+4. adds the domain's **directory** to Password Safe, with `povdomadmin` as its account;
+5. hands over to [Domain accounts](wiring.md#domain-accounts-vaulted-in-password-safe-and-linked-to-the-windows-servers),
+   which vaults and links the accounts.
+
+What to know before relying on it:
+
+- **The controller keeps no local accounts.** Promotion deletes them, so it never gets the
+  functional or vendor account, and Wire up does not onboard it as a local-account system. Its
+  jump item in PRA is still built. It is reached as `povdomadmin`, through the directory.
+- **Never restore a controller from a snapshot or an image taken after promotion.** AWS, Azure
+  and GCP do not all give a domain controller the generation protection a hypervisor does, and a
+  restored one can split the domain. The build starts from an ordinary Windows server and
+  promotes it, so there is nothing to restore.
+- **Stopping and starting the POV is fine.** The domain survives a power cycle.
+- **Password Safe has to reach the controller** to read the directory, through the Resource Broker
+  zone mapped to the workgroup, the same way it reaches the guests.
+- **Cost.** One more Windows VM for as long as the POV exists. Stop the POV and only its disk
+  is billed.
+- **AWS first.** The Windows image the build starts from is the Standard Windows catalog image,
+  which exists for AWS only. On another cloud name a Windows image id in the template yourself.
+
+---
+
 ### What a cloud POV does not have
 
 Read these off the platform's capability row rather than discovering them:

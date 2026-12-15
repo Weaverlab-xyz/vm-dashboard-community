@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
-from ..services import (pov_ad_accounts, bt_tenant_service, job_service, lab_platforms, pov_broker,
+from ..services import (pov_ad_accounts, pov_domain, bt_tenant_service, job_service, lab_platforms, pov_broker,
                         pov_entitle_agent, pov_env_service, pov_gateway, pov_guest_step,
                         pov_ot_adapter, pov_pra_ps_link, pov_ps_bootstrap,
                         pov_ps_config, pov_ps_setup_steps, pov_resource_broker, pov_ui_robot,
@@ -531,6 +531,37 @@ def ad_accounts_run(env_id: str, db: Session = Depends(get_db),
         workgroup=env.workgroup, metadata={"environment_id": env.id,
                                            "created_by": getattr(current_user, "username", "")})
     return {"job_id": job.id}
+
+
+class DomainBuild(BaseModel):
+    """Blank means the default per-POV domain name."""
+    domain: str = ""
+
+
+@router.post("/managed/{env_id}/domain/build", status_code=202, dependencies=_POV_WRITE_OWN)
+def domain_build(env_id: str, payload: DomainBuild, db: Session = Depends(get_db),
+                 current_user: User = Depends(get_current_user)):
+    """Build this POV's own domain: promote its domain-controller guest, join the other Windows
+    servers, add the directory to Password Safe and vault the accounts. A job; re-runnable, and
+    only does what is missing."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    ok, why = pov_env_service.may_act_on(env)
+    if not ok:
+        raise HTTPException(status_code=409, detail=why)
+    if not env.ps_tenant_id:
+        raise HTTPException(status_code=409, detail="This POV names no Password Safe tenant.")
+    try:
+        cfg = pov_domain.configure(db, env, domain=payload.domain)
+    except pov_domain.DomainBuildError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    job = job_service.create_job(
+        db, job_type="pov_env_domain",
+        created_by=getattr(current_user, "username", None),
+        workgroup=env.workgroup, metadata={"environment_id": env.id, "domain": cfg["domain"],
+                                           "created_by": getattr(current_user, "username", "")})
+    return {"job_id": job.id, "domain": cfg["domain"]}
 
 
 @router.post("/managed/{env_id}/ps-config/plan", dependencies=_POV_WRITE_OWN)

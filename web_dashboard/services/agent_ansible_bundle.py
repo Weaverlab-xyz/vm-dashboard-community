@@ -253,7 +253,8 @@ _BUILTIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin
 BUILTIN_PLAYBOOKS = ("ad-join-computer", "ad-ensure-groups", "ad-dc-health",
                      "pov-windows-functional-account",
                      "pov-vendor-account-windows", "pov-vendor-account-linux",
-                     "pov-ad-accounts", "pov-ad-local-admin")
+                     "pov-ad-accounts", "pov-ad-local-admin",
+                     "pov-dc-promote", "pov-domain-join")
 
 
 def builtin_playbook(asset: str) -> str:

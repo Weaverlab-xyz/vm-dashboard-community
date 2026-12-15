@@ -73,7 +73,8 @@ from sqlalchemy.orm import Session
 from ..database import PovEnvironment, PovEnvironmentVM
 from .pra_tenant_api import PRATenantError
 from . import (bt_tenant_service, config_service, entitle_registration_service,
-               job_service, pov_ad_accounts, pov_cell_roles, pov_functional_account, pov_gateway,
+               job_service, pov_ad_accounts, pov_cell_roles, pov_domain, pov_functional_account,
+               pov_gateway,
                pov_vendor_access, pov_vendor_credentials, pov_windows_functional,
                pra_vendor_api, ps_api_service,
                ps_resource_service, terraform_pra_service)
@@ -407,7 +408,7 @@ async def ps_context(db: Session, env: PovEnvironment, *, mint: bool = True) -> 
         # credential that works nowhere.
         if (family == "windows" and pov_windows_functional.applies(env)
                 and not any(pov_windows_functional.prepared(env, vm)
-                            for vm in pov_windows_functional.windows_guests(db, env))):
+                            for vm in pov_windows_functional.prepare_guests(db, env))):
             problems[family] = (f"no Windows guest has the {pov_windows_functional.ACCOUNT} "
                                 f"account yet, so there is no functional account to create.")
             continue
@@ -715,6 +716,13 @@ async def onboard_vm(db: Session, env: PovEnvironment, vm: PovEnvironmentVM, *,
     is invisible here.
     """
     family = vm.guest_os
+    if pov_windows_functional.is_domain_controller(vm):
+        # Not a SKIP-by-accident: a domain controller has no local accounts to manage, and
+        # onboarding it would rotate the Administrator that IS the domain's. It is reached
+        # as the domain admin the domain build makes, vaulted through the directory.
+        return (f"{vm.name}: skipped Password Safe as a local-account system — it is this "
+                f"POV's domain controller, reached as the domain admin "
+                f"povdomadmin through the directory instead.")
     own_account = family == "windows" and pov_windows_functional.applies(env)
     if vm.ps_managed_system_id:
         line = f"{vm.name}: already in Password Safe (system {vm.ps_managed_system_id})."
@@ -955,7 +963,7 @@ async def run_env_wireup(job_id: str, meta: dict) -> None:
         # whole run.
         prep_problems = {}
         if (pov_windows_functional.wanted(env)
-                and pov_windows_functional.windows_guests(db, env)):
+                and pov_windows_functional.prepare_guests(db, env)):
             prep_problems = await pov_windows_functional.ensure_prepared(
                 db, env, created_by=str(meta.get("created_by") or ""),
                 log=lambda line: job_service.append_job_log(db, job_id, line))
@@ -977,7 +985,7 @@ async def run_env_wireup(job_id: str, meta: dict) -> None:
         # is a problem RETURNED, and its vault line says why.
         vendor_problems = {}
         if (ps and pov_vendor_credentials.wanted(env)
-                and pov_vendor_credentials.guests(db, env)):
+                and pov_vendor_credentials.prepare_guests(db, env)):
             vendor_problems = await pov_vendor_credentials.ensure_prepared(
                 db, env, created_by=str(meta.get("created_by") or ""),
                 log=lambda line: job_service.append_job_log(db, job_id, line))
@@ -1448,6 +1456,7 @@ async def _teardown_password_safe(db: Session, env: PovEnvironment, rows: list) 
         _forget_windows_functional(db, env)
         await pov_vendor_credentials.cleanup(db, env, ps=None)
         await pov_ad_accounts.cleanup(db, env, ps=None)
+        await pov_domain.cleanup(db, env, ps=None)
         return ""
     try:
         # `mint=False`: this is a teardown. A creating read here would mint an account
@@ -1466,6 +1475,8 @@ async def _teardown_password_safe(db: Session, env: PovEnvironment, rows: list) 
     # `cleanup` never raises, so a failure here cannot stop the off-boarding below.
     vendor_line = await pov_vendor_credentials.cleanup(db, env, ps=ps)
     await pov_ad_accounts.cleanup(db, env, ps=ps)
+    # After the accounts: Password Safe refuses to delete a directory that still holds some.
+    domain_line = await pov_domain.cleanup(db, env, ps=ps)
 
     removed = problems = 0
     for vm in onboarded:
@@ -1510,7 +1521,7 @@ async def _teardown_password_safe(db: Session, env: PovEnvironment, rows: list) 
         # survived the cleanup above still needs its password.
         if not pov_functional_account.recorded_id(env, "windows"):
             _forget_windows_functional(db, env)
-    return f"{line} {vendor_line} {fa_line}".replace("  ", " ").strip()
+    return f"{line} {vendor_line} {domain_line} {fa_line}".replace("  ", " ").strip()
 
 
 def _forget_windows_functional(db: Session, env: PovEnvironment) -> None:
