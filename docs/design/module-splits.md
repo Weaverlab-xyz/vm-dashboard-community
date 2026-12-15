@@ -892,6 +892,38 @@ fault, `ruff` and the gates.
   `_rancher_candidate_zones`, `_should_try_next_zone` or `_external_ip_of` breaks the
   import: they are defined after the re-export.
 
+**Progress (2026-12-15): `gcp_jumpoint` moved.**
+- **The slice.** 335 lines and 7 names moved to `services/gcp_jumpoint.py`, from three
+  ranges: the gateway's container spec and network tag (`_JUMPOINT_LABEL`), the launcher
+  and teardown, and the listing. The subnetwork helpers between the first two ranges stay
+  (`agent_host_service` uses them). `gcp_service.py` is down to 2,796 lines and
+  re-exports every moved name.
+- **Every caller is in another module,** `jumpoint_host_service`, `gcp_vm_service`,
+  `ot_service`, `dashboard_collect` and `api/containers` among them.
+  `list_gce_jumpoints` is one of the four names tests set; nothing in the slice calls it.
+  The TCP forwarder still in the core reads `_JUMPOINT_LABEL` at call time, through the
+  re-export.
+- **The moved code reads 14 core names through `_az`,** the most of any slice: the
+  regional instance lookup, the zone fallback, both network qualifiers and the subnetwork
+  CIDR lookup on top of the set the Portainer and Rancher launchers share.
+- **Three source readers switched to `service_source("gcp_service")`:**
+  `test_gateway_registry` and `test_gcp_jumpoint_tunnel_pool`, which read the launcher,
+  and `test_ot_purdue_firewall`, which checks the network tag against `ot_service`'s.
+- **Tests.** The 183 test files that touch `gcp_service` or the gateway pass 2,394 of
+  2,394, the same as main at the branch point, and the split checks pass 24 of 24.
+- **A new test file, `test_gcp_gateway_launch`.** The existing gateway tests read the
+  launcher as text, so none ran it. The new file's 11 tests run the container spec, the
+  launcher (a fresh launch with the derived tunnel pool, a paired gateway with the pool
+  off, a capacity fallback, a lost create race, a stopped gateway found elsewhere in the
+  region and restarted, an old gateway reported without a tunnel pool), the teardown and
+  the listing against a fake Compute client. Diff coverage of the rewritten `_az.` lines
+  is 97%.
+- **The full suite passes 7,167 of 7,167**, the 11 new tests included.
+- **Planted faults are caught.** Binding `_gcp_creds` or `_require_compute` at import time
+  fails the split check and 8 of the 11 new tests; `_qualify_subnetwork`,
+  `_qualify_network` or `_terminate_instance_sync`, the split check and one. The five
+  other helpers tried break the import: they are defined after the re-export.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
