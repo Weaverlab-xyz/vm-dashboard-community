@@ -1052,6 +1052,45 @@ the same planted-fault check.
 the last two have the most callers and readers. One PR each, the same protocol as the
 `gcp_service` slices.
 
+**Progress (2026-12-16): `aws_jumpoint` moved.**
+- **The slice.** 304 lines and 11 names moved to `services/aws_jumpoint.py`, from two
+  ranges: the gateway's ECS container instance, and the task definition, task run, stop and
+  listings. `aws_service.py` is down to 3,570 lines and re-exports every moved name. The
+  ECS client, `_get_ecs`, stays in the core: `aws_ecs_runners` and `aws_image_promote`
+  use it too. Its banner now says so.
+- **Every caller is in another module:** `jumpoint_host_service`, `clouddb_provision`,
+  `dashboard_collect` and `api/containers`. `list_ecs_tasks` is one of the six names tests
+  set that move; nothing in the slice calls it.
+- **The moved code reads 10 core names through `_az`:** the EC2 and ECS clients,
+  `aws_client`, the root-volume helpers, `_to_thread`, `AWSError` and the three botocore
+  errors.
+- **Tests.** The 97 test files that touch `aws_service` or the slice's callers pass the
+  same before and after (1,194 of 1,194 in the files that print a tally), and the split
+  checks pass 24 of 24.
+- **A new test file, `test_aws_jumpoint`.** The existing tests replace this code whole.
+  The new file's 12 tests run it against fake EC2, ECS and IAM clients patched on
+  `aws_service`:
+  - the container instance's public IP, instance profile and tagged volumes;
+  - the EC2 task definition with its tunnel capabilities, pinned to its host, and the
+    Fargate one;
+  - reuse and replacement of an existing definition;
+  - a task that does not start, and an IAM refusal;
+  - stop, the listings and their errors.
+
+  Diff coverage of the rewritten `_az.` lines is 76%.
+- **A dead branch, left as it is.** `NoCredentialsError` subclasses `BotoCoreError`. Every
+  `except (ClientError, BotoCoreError)` followed by `except NoCredentialsError` therefore
+  takes missing credentials in the first clause, and the "AWS credentials not configured."
+  message never appears. The error still names the cause ("Unable to locate
+  credentials"). `aws_service.py` has 56 such pairs. The unrun lines are those branches;
+  a move does not change them.
+- **The full suite passes 7,199 of 7,199**, the 12 new tests included.
+- **Planted faults are caught.** Binding `_get_ec2`, `aws_client` or `_to_thread` at
+  import time fails the split check and one to four of the new tests. `_get_ecs` and the
+  root-volume helpers break the import: they are defined after the re-export. `AWSError`
+  and `ClientError` bound early are the same objects, so only the split check catches
+  them.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
