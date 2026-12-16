@@ -117,6 +117,31 @@ See slice 3.
 | 3. Onboarding | Offer to register a discovered key as a managed account in Password Safe | See below. Do not start it before the open question is answered |
 | 4. Cards | One demo card, one POV card | Slices 1 and 2 merged, run once for real |
 
+### Slices 1 and 2 as built
+
+Slice 1 (AWS) is merged. Slice 2 adds `GET /api/azure/identities` and `GET /api/gcp/identities`
+on the same flag, admin gate and 60-second cache. What differs from AWS, and was decided
+rather than discovered:
+
+- **No last-use date.** Graph application credentials and GCP service-account keys carry
+  none in their listing APIs. Those rows set `last_use_known` false, so the risk word is
+  judged on age alone. Saying "unused" about them would be a claim nobody checked.
+- **Expiry is a column.** Azure secrets, certificates and GCP keys have an end date, so a
+  row gains `expires`; AWS rows leave it empty.
+- **Azure is the application registration**, not the service principal, and covers client
+  secrets and certificates. Refusal (401/403) is `no_permission` and names
+  `Application.Read.All`.
+- **GCP covers the one configured project** (`gcp_project_id`) and `USER_MANAGED` keys.
+  A wider scope has to be a setting; it is not "whatever the identity can reach".
+- **Managed is mostly "no".** Nothing here writes a tag onto an Azure app registration, and
+  the dashboard mints GCP keys on existing accounts without marking them, so those rows read
+  as unmanaged. That includes the keys it mints for Cloud SQL functional accounts, which will
+  show as findings until the mint is changed to leave a marker. Failing towards unmanaged is
+  the safe direction, but it is a known false positive.
+
+None of this has run against a real tenant. The Graph and IAM calls follow the providers'
+documentation and are tested on dicts only.
+
 Slice 1 alone makes a showable AWS demo. Ship it before designing the rest against listing
 code that may change.
 
