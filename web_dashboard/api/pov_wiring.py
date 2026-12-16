@@ -430,10 +430,36 @@ async def ps_config(env_id: str, db: Session = Depends(get_db),
     env = pov_env_service.get(db, env_id)
     if env is None:
         raise HTTPException(status_code=404, detail="No such POV environment")
+    # The Setup ladder rides along so the readiness list can say which Setup step fills each
+    # row and take that step's word where the tenant cannot be asked.
+    setup = _serialize(env, broker=pov_broker.describe(db, env)).get("setup")
     try:
-        return await pov_ps_config.read(db, env)
+        return await pov_ps_config.read(db, env, setup)
     except pov_ps_config.PsConfigError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+class StepNeeded(BaseModel):
+    needed: bool = True
+
+
+@router.post("/managed/{env_id}/setup/{step_key}/needed", dependencies=_POV_WRITE_OWN)
+def setup_step_needed(env_id: str, step_key: str, payload: StepNeeded,
+                      db: Session = Depends(get_db),
+                      current_user: User = Depends(get_current_user)):
+    """Tell a POV it does (or does not) need an optional Setup step, such as the domain.
+
+    A POV with no Active Directory says so once and the domain steps leave both the Setup tab
+    and the Password Safe readiness list's count. Undoable: ``needed`` brings them back.
+    """
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    try:
+        pov_ps_bootstrap.set_needed(db, env, step_key, payload.needed)
+    except pov_ps_config.PsConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"environment": _serialize(env, broker=pov_broker.describe(db, env))}
 
 
 @router.post("/managed/{env_id}/ps-setup/{step_key}/tick", dependencies=_POV_WRITE_OWN)

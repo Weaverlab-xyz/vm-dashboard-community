@@ -149,11 +149,24 @@ leaving them out: the Resource Broker and its zone (step 5), discovery credentia
 the discovery scan (step 10) and directory queries (step 11). A step absent from a checklist
 reads as a step nobody thought about.
 
+### Setting the tenant up from the Setup tab
+
+The Setup tab and the readiness list are one flow, not two. The **Password Safe tenant set up**
+step creates the functional accounts and user groups the API allows; **Domain for this POV**
+registers the directory; **VMs wired** creates the managed systems. When a step finishes, the
+matching readiness rows tick themselves and read **done by Setup**, and each row names the Setup
+step that owns it with a link to the tab. Rows that only the console can do stay in a second group
+and keep their checkboxes.
+
+The domain rows are optional. When the Setup tab skips them, or you press **Not needed**, the
+readiness rows read **not needed**, show greyed, and are left out of the "N of M done" count.
+
 ### The numbered setup ladder
 
-The same panel opens with a numbered list of the setup steps, in the order an SE works
-through them, with a "N of M steps done — next: step K" line. It is built from the same
-read, so it adds no calls.
+The same panel opens with a progress bar and a numbered list of the setup steps, in the order an
+SE works through them, with a "N of M done · K skipped · next: step K" line. It is built from the
+same read, so it adds no calls. The old flat list of counts is folded into it, and **Set up
+missing items** now sits under **Advanced**.
 
 | Shown | Meaning |
 | --- | --- |

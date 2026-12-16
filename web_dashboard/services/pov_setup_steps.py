@@ -126,6 +126,30 @@ def _out(p: dict, *products: str) -> str:
     return ""
 
 
+# Lab platforms whose guests are separate VMs with no domain of their own (the cloud ones).
+# Spelled here because this module imports nothing; `lab_platforms.CLOUD_PLATFORMS` is the
+# source and tests/test_pov_setup_steps.py holds the two together.
+_CLOUD_PLATFORMS = ("aws", "azure", "gcp", "oci")
+DOMAIN_CONTROLLER_ROLE = "domain-controller"
+
+# Steps a POV can be told it does not need (a POV with no Active Directory). The list the
+# page sends back in `setup_optout`; `pov_ps_bootstrap.OPTIONAL_STEPS` is what accepts it.
+OPTIONAL = ("domain", "domain_accounts")
+
+
+def _ps_off(p: dict) -> str:
+    """Why this POV's Password Safe steps are grey, or ``""`` when they apply."""
+    if _out(p, "password_safe"):
+        return _not_chosen("Password Safe")
+    if not p.get("ps_tenant_id"):
+        return _no_tenant("Password Safe")
+    return ""
+
+
+def _opted_out(p: dict, key: str) -> bool:
+    return key in (p.get("setup_optout") or [])
+
+
 # ── one resolver per step: (state, detail, action) ───────────────────────────
 #
 # `action` names what the page should offer, never a URL — the row already owns the
@@ -256,6 +280,79 @@ def _resource_broker(p: dict):
     if not p.get("broker_agent_id"):
         missing.append("an enrolled control node agent")
     return BLOCKED, "needs " + _join(missing), "resource_broker"
+
+
+def _ps_tenant(p: dict):
+    """The tenant items the API lets this dashboard create: functional accounts and groups.
+
+    Judged on the marks ``pov_ps_bootstrap`` records (and on the account ids a wire-up
+    mints), never on a call returning. The readiness list on the Wired tab judges the same
+    items by reading the tenant, so the two agree once this has run.
+    """
+    why = _ps_off(p)
+    if why:
+        return SKIPPED, why, ""
+    done = p.get("ps_setup") or {}
+    missing = [label for key, label in (("functional_accounts", "functional accounts"),
+                                        ("user_groups", "user groups")) if not done.get(key)]
+    if not missing:
+        return DONE, "functional accounts and user groups are in the tenant", ""
+    return (READY, f"Creates the {_join(missing)} this POV uses in Password Safe. Safe to "
+                   f"press again: what exists is left alone.", "ps_tenant")
+
+
+def _domain(p: dict):
+    """A domain for the Windows servers, and the directory that lets Password Safe use it.
+
+    The one step a POV can simply not need, so it has three ways to be grey: no Password Safe,
+    no Windows server (or no domain controller in a cloud template), and the operator saying
+    so. Only a cloud template with a ``domain-controller`` guest can have the domain BUILT
+    here; any other POV brings its own and only needs its directory added.
+    """
+    why = _ps_off(p)
+    if why:
+        return SKIPPED, why, ""
+    if _opted_out(p, "domain"):
+        return SKIPPED, "marked not needed for this POV", ""
+    if not _int(p.get("windows_count")):
+        return SKIPPED, "this POV has no Windows server, so there is no domain to set up", ""
+    done = p.get("ps_setup") or {}
+    if done.get("directories"):
+        name = str(p.get("ps_setup_domain") or "")
+        return DONE, (f"{name} is a directory in Password Safe" if name
+                      else "the domain's directory is in Password Safe"), ""
+    roles = p.get("cell_role_counts") or {}
+    if roles.get(DOMAIN_CONTROLLER_ROLE):
+        if not p.get("broker_agent_id"):
+            return BLOCKED, "needs an enrolled control node agent", "domain_build"
+        return (READY, "Promotes the domain controller, joins the other Windows servers and "
+                       "adds the directory to Password Safe. Takes several minutes.",
+                "domain_build")
+    if str(p.get("platform") or "") in _CLOUD_PLATFORMS:
+        return (SKIPPED, "this cloud template has no domain-controller VM. Give one Windows VM "
+                         "the domain-controller role to build a domain here, or leave it", "")
+    return (READY, "Name the domain and an admin login on the Wired tab to add its directory "
+                   "to Password Safe", "domain_register")
+
+
+def _domain_accounts(p: dict):
+    """The POV's domain accounts vaulted and linked — optional, and only after a domain."""
+    state, detail, _action = _domain(p)
+    if state == SKIPPED:
+        return SKIPPED, detail, ""
+    if _opted_out(p, "domain_accounts"):
+        return SKIPPED, "marked not needed for this POV", ""
+    accounts = p.get("ad_accounts") if isinstance(p.get("ad_accounts"), dict) else {}
+    vaulted = _int(accounts.get("vaulted"))
+    if vaulted:
+        return DONE, (f"{vaulted} account(s) vaulted, {_int(accounts.get('links'))} "
+                      f"link(s) to servers"), ""
+    if state != DONE:
+        return BLOCKED, "needs the domain's directory in Password Safe first", ""
+    if not accounts.get("configured"):
+        return (READY, "Name the domain controller on the Wired tab, then create, vault and "
+                       "link the accounts", "ad_accounts")
+    return READY, "Create, vault and link the domain's accounts", "ad_accounts"
 
 
 def _rb_installer(p: dict):
@@ -416,10 +513,13 @@ STEPS = (
     ("guest_os",        "Every guest's OS known",            _guest_os),
     ("broker",          "Control node agent enrolled",       _broker),
     ("gateway",         "PRA Gateway",                       _gateway),
+    ("ps_tenant",       "Password Safe tenant set up",       _ps_tenant),
     ("rb_installer",    "Resource Broker installer fetched", _rb_installer),
     ("resource_broker", "Resource Broker",                   _resource_broker),
     ("entitle_agent",   "Entitle agent",                     _entitle_agent),
     ("wireup",          "VMs wired into PRA / PS / Entitle", _wireup),
+    ("domain",          "Domain for this POV",               _domain),
+    ("domain_accounts", "Domain accounts in Password Safe",  _domain_accounts),
     ("pra_ps",          "Password Safe credentials in PRA",  _pra_ps),
     ("ot_adapter",      "OT HMI access through Entitle",     _ot_adapter),
     ("share",           "Customer share link",               _share),
@@ -438,10 +538,14 @@ NEEDS = {
     "guest_os":        ("environment",),
     "broker":          ("environment", "guest_os"),
     "gateway":         ("broker",),
+    "ps_tenant":       ("guest_os",),
     "rb_installer":    ("broker",),
     "resource_broker": ("environment",),
     "entitle_agent":   ("broker",),
     "wireup":          ("gateway", "guest_os"),
+    # The wire-up first, because the accounts link to each server's managed system.
+    "domain":          ("broker", "ps_tenant", "wireup"),
+    "domain_accounts": ("domain", "wireup"),
     "pra_ps":          ("wireup",),
     "ot_adapter":      ("entitle_agent", "wireup"),
     "share":           ("environment",),
@@ -465,10 +569,13 @@ _STEP_DOCS = {
     "guest_os":        "profiles/pov/gateway-and-broker#telling-the-dashboard-what-a-guest-runs",
     "broker":          "profiles/pov/first-pov#enrol-the-control-node-agent",
     "gateway":         "profiles/pov/gateway-and-broker#the-pov-gateway",
+    "ps_tenant":       "profiles/pov/ps-runbook#setting-the-tenant-up-from-the-setup-tab",
     "rb_installer":    "profiles/pov/gateway-and-broker#the-resource-broker",
     "resource_broker": "profiles/pov/gateway-and-broker#the-resource-broker",
     "entitle_agent":   "profiles/pov/wiring#the-entitle-agent",
     "wireup":          "profiles/pov/wiring",
+    "domain":          "profiles/pov/public-cloud#a-domain-for-a-cloud-pov",
+    "domain_accounts": "profiles/pov/wiring#domain-accounts-vaulted-in-password-safe-and-linked-to-the-windows-servers",
     "pra_ps":          "profiles/pov/ps-runbook#password-safe-credentials-in-pra",
     "ot_adapter":      "profiles/pov/demo-cells#just-in-time-hmi-access-through-entitle",
     "share":           "profiles/pov/customer-access/share-link",
@@ -494,6 +601,10 @@ def describe(parts: dict) -> dict:
         state, detail, action = resolve(parts)
         step = {"key": key, "label": label, "state": state,
                 "detail": detail, "action": action, "job_id": "",
+                # An optional step can be told "not needed" and told back; the page shows the
+                # toggle. `opted_out` is the operator's word, apart from a step that is grey
+                # because the POV has no Windows server.
+                "optional": key in OPTIONAL, "opted_out": _opted_out(parts, key),
                 # `.get` so a step added without a guide serves "" and the row still
                 # renders; tests/test_pov_setup_step_docs is what keeps the map complete.
                 "docs": f"/docs/{_STEP_DOCS[key]}" if _STEP_DOCS.get(key) else ""}

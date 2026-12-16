@@ -21,6 +21,12 @@ serve. It is not ``todo``: telling an SE to do work that may already be finished
 failure this exists to prevent.
 
 Ticks live in ``PovEnvironment.extra_data["ps_manual"]`` as ``{key: iso-time}``.
+
+**One list with the Setup tab, not two.** Each step names the Setup step (``setup_step``) whose
+button produces it, and takes that step's word when the tenant cannot say: the Setup tab sees a
+POV's own state with no network call, this ladder sees the tenant. So a step the Setup tab
+finishes reads ``done`` here, a step the Setup tab skips (a POV with no domain) reads ``skipped``
+here, and a step only the console can do stays ``console``. ``group`` splits the two for the page.
 """
 from __future__ import annotations
 
@@ -30,30 +36,38 @@ DONE = "done"
 READY = "ready"      # this dashboard can create it: Re-run does
 TODO = "todo"        # console only
 UNKNOWN = "unknown"  # the read failed or is not served
+SKIPPED = "skipped"  # this POV does not need it (no domain): neither done nor owed
+
+# Where the work happens. ``setup`` rows are done by a button on the Setup tab; ``console`` rows
+# only in Password Safe's own console, so the page tells the two apart.
+SETUP = "setup"
+CONSOLE = "console"
 
 META_KEY = "ps_manual"
 
-# (key, label, kind, source, rerun)
-#   kind    "probe" -> source is a pov_ps_config item key; "manual" -> ticked by hand
-#   rerun   the pov_ps_bootstrap.apply key, or "" when the console is the only way
+# (key, label, kind, source, rerun, group, setup_step)
+#   kind        "probe" -> source is a pov_ps_config item key; "manual" -> ticked by hand
+#   rerun       the pov_ps_bootstrap.apply key, or "" when the console is the only way
+#   group       SETUP (a Setup-tab button does it) or CONSOLE (only Password Safe's console)
+#   setup_step  the pov_setup_steps key whose button produces this, or ""
 # Order follows the SE's own first-call checklist.
 STEPS = (
-    ("resource_zone",   "Create resource zone",                       "probe",  "workgroups",          ""),
-    ("resource_broker", "Install Resource Broker",                    "manual", "",                    ""),
-    ("functional",      "Functional accounts",                        "probe",  "functional_accounts", "functional_accounts"),
-    ("directory",       "Directory account + AD managed system",      "probe",  "directories",         "directories"),
-    ("discovery_creds", "Discovery / scan accounts",                  "manual", "",                    ""),
-    ("discovery_scan",  "Initiate discovery scan",                    "manual", "",                    ""),
-    ("password_policy", "Password policies",                          "probe",  "password_policies",   ""),
-    ("access_policy",   "Access policies",                            "probe",  "access_policies",     ""),
-    ("managed_systems", "Managed systems",                            "probe",  "managed_systems",     ""),
-    ("groups",          "User groups",                                "probe",  "user_groups",         "user_groups"),
-    ("roles",           "Configure roles",                            "manual", "",                    ""),
-    ("dir_query",       "Directory query",                            "manual", "",                    ""),
-    ("smart_rules",     "Smart Rules",                                "probe",  "smart_rules",         ""),
+    ("resource_zone",   "Create resource zone",                  "probe",  "workgroups",          "",                    CONSOLE, ""),
+    ("resource_broker", "Install Resource Broker",               "manual", "",                    "",                    SETUP,   "resource_broker"),
+    ("functional",      "Functional accounts",                   "probe",  "functional_accounts", "functional_accounts", SETUP,   "ps_tenant"),
+    ("directory",       "Directory account + AD managed system", "probe",  "directories",         "directories",         SETUP,   "domain"),
+    ("discovery_creds", "Discovery / scan accounts",             "manual", "",                    "",                    CONSOLE, ""),
+    ("discovery_scan",  "Initiate discovery scan",               "manual", "",                    "",                    CONSOLE, ""),
+    ("password_policy", "Password policies",                     "probe",  "password_policies",   "",                    CONSOLE, ""),
+    ("access_policy",   "Access policies",                       "probe",  "access_policies",     "",                    CONSOLE, ""),
+    ("managed_systems", "Managed systems",                       "probe",  "managed_systems",     "",                    SETUP,   "wireup"),
+    ("groups",          "User groups",                           "probe",  "user_groups",         "user_groups",         SETUP,   "ps_tenant"),
+    ("roles",           "Configure roles",                       "manual", "",                    "",                    CONSOLE, ""),
+    ("dir_query",       "Directory query",                       "manual", "",                    "",                    CONSOLE, "domain"),
+    ("smart_rules",     "Smart Rules",                           "probe",  "smart_rules",         "",                    CONSOLE, ""),
 )
 
-MANUAL_KEYS = tuple(k for k, _l, kind, _s, _r in STEPS if kind == "manual")
+MANUAL_KEYS = tuple(k for k, _l, kind, *_rest in STEPS if kind == "manual")
 
 
 class SetupStepError(ValueError):
@@ -83,13 +97,28 @@ def set_tick(db, env, key: str, done: bool) -> dict:
     return marks
 
 
-def describe(items: list, marks: dict) -> dict:
-    """The ladder. ``items`` is ``pov_ps_config.read``'s ``items``; ``marks`` is :func:`ticks`."""
+def describe(items: list, marks: dict, setup: dict | None = None) -> dict:
+    """The ladder. ``items`` is ``pov_ps_config.read``'s ``items``; ``marks`` is :func:`ticks`;
+    ``setup`` is the POV's Setup ladder (``pov_setup_steps.describe``), when the caller has it."""
     by_key = {i["key"]: i for i in (items or [])}
+    setup_by_key = {s["key"]: s for s in ((setup or {}).get("steps") or [])}
     steps = []
-    for n, (key, label, kind, source, rerun) in enumerate(STEPS, start=1):
+    for n, (key, label, kind, source, rerun, group, setup_key) in enumerate(STEPS, start=1):
+        owner = setup_by_key.get(setup_key) or {}
         step = {"n": n, "key": key, "label": label, "kind": kind, "rerun": "",
-                "by_hand": False, "ticked_at": "", "detail": ""}
+                "by_hand": False, "ticked_at": "", "detail": "", "group": group,
+                # The Setup step that does this, so the page can say which button to press and
+                # whether it has been pressed. Blank for a console-only row.
+                "setup_step": setup_key if owner else "",
+                "setup_label": owner.get("label", ""), "setup_state": owner.get("state", ""),
+                "by_setup": False, "optional": bool(owner.get("optional"))}
+        if owner.get("state") == "skipped" and owner.get("optional"):
+            # The POV does not need it (no domain). Neither done nor owed, and it must not
+            # hold the count down or become the "next" step.
+            step["state"] = SKIPPED
+            step["detail"] = owner.get("detail") or "not needed for this POV"
+            steps.append(step)
+            continue
         if kind == "manual":
             at = marks.get(key)
             step["state"] = DONE if at else TODO
@@ -97,6 +126,14 @@ def describe(items: list, marks: dict) -> dict:
             step["ticked_at"] = str(at or "")
             step["detail"] = ("marked done by hand" if at else
                               "no API to check this; do it in the console, then tick it")
+            if not at and setup_key == "resource_broker" and owner.get("state") in (
+                    "configured", "done"):
+                # The install is run by the Resource Broker step. This dashboard cannot read
+                # back that it took, so say what is true: it was set up and run from Setup.
+                step["state"] = DONE
+                step["by_setup"] = True
+                step["detail"] = ("set up and run from the Setup tab; Password Safe cannot "
+                                  "confirm the install, so check the broker shows online")
         else:
             item = by_key.get(source) or {}
             state = item.get("state")
@@ -115,12 +152,16 @@ def describe(items: list, marks: dict) -> dict:
                 step["detail"] = item.get("detail") or "could not be read"
         steps.append(step)
 
-    pending = [s for s in steps if s["state"] != DONE]
+    pending = [s for s in steps if s["state"] not in (DONE, SKIPPED)]
     nxt = pending[0] if pending else {}
+    skipped = sum(1 for s in steps if s["state"] == SKIPPED)
     return {
         "steps": steps,
-        "done": len(steps) - len(pending),
-        "total": len(steps),
+        "done": sum(1 for s in steps if s["state"] == DONE),
+        # Skipped rows are out of the count, like the Setup tab's grey steps: a POV with no
+        # domain is complete without one, and a denominator that included it would not be.
+        "skipped": skipped,
+        "total": len(steps) - skipped,
         "next": nxt.get("key", ""),
         "next_n": nxt.get("n", 0),
         "complete": not pending,

@@ -259,6 +259,9 @@ async def _register_directory(db, env, cfg, *, ps, log) -> None:
             f"The directory for {cfg['domain']} could not be added to Password Safe: {exc}") from None
     saved["id"] = out.get("id")
     _mark(db, env, directory=saved)
+    # The Setup tab and the readiness list read this one, so the directory is checked off in
+    # both the moment it exists. Recorded after the ids above, which are the ones teardown needs.
+    pov_ps_bootstrap.record(db, env, "directories", domain=cfg["domain"])
     log(f"Password Safe directory for {cfg['domain']} "
         f"{'created' if out.get('created') else 'already there'}.")
 
@@ -382,6 +385,7 @@ async def cleanup(db: Session, env: PovEnvironment, *, ps: dict | None) -> str:
         meta.pop(key, None)
     env.metadata_dict = meta
     db.commit()
+    pov_ps_bootstrap.forget(db, env, "directories")
     try:
         config_service.delete(safemode_key(env.id))
     except Exception:  # noqa: BLE001 - never fail a teardown over housekeeping

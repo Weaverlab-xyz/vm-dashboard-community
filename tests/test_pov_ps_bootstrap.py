@@ -400,6 +400,69 @@ def test_routes_plan_apply_and_refusals():
         ps_api_service.read_config_inventory, ps_api_service.ensure_user_group = orig
 
 
+def test_a_created_or_existing_directory_is_marked_and_a_failure_is_not():
+    db = d.SessionLocal()
+    env = _env(db)
+    orig = ps_api_service.ensure_directory
+    state = {"fail": True}
+
+    async def _dir(**kw):
+        if state["fail"]:
+            raise ps_api_service.PSApiError("POST failed (400)")
+        return {"id": 1, "domain": kw["domain"], "created": True}
+
+    ps_api_service.ensure_directory = _dir
+    opts = {"domain": "a.test", "workgroup": "POV", "functional_account_id": 4}
+    try:
+        _run(b.apply(db, env, ["directories"], opts))
+        assert b.describe(env)["ps_setup"]["directories"] is False
+        state["fail"] = False
+        _run(b.apply(db, env, ["directories"], opts))
+    finally:
+        ps_api_service.ensure_directory = orig
+    got = b.describe(env)
+    assert got["ps_setup"]["directories"] is True
+    assert got["ps_setup_domain"] == "a.test"
+    b.forget(db, env, "directories")
+    assert b.describe(env)["ps_setup"]["directories"] is False
+    db.close()
+
+
+def test_only_the_optional_steps_can_be_told_not_needed_and_it_undoes():
+    db = d.SessionLocal()
+    env = _env(db)
+    b.set_needed(db, env, "domain", False)
+    assert b.optouts(env) == ["domain"]
+    assert b.describe(env)["setup_optout"] == ["domain"]
+    b.set_needed(db, env, "domain", False)
+    assert b.optouts(env) == ["domain"], "repeating it must not duplicate"
+    b.set_needed(db, env, "domain", True)
+    assert b.optouts(env) == []
+    try:
+        b.set_needed(db, env, "wireup", False)
+    except Exception as e:  # noqa: BLE001
+        assert "optional" in str(e).lower() or "wireup" in str(e)
+    else:
+        raise AssertionError("a required step must not be skippable")
+    db.close()
+
+
+def test_the_needed_route_toggles_and_refuses_a_required_step():
+    db = d.SessionLocal()
+    env = _env(db)
+    client = _api(db, env)
+    url = f"/api/pov/managed/{env.id}/setup"
+    res = client.post(f"{url}/domain_accounts/needed", json={"needed": False})
+    assert res.status_code == 200, res.text
+    assert "domain_accounts" in res.json()["environment"]["setup_optout"]
+    res = client.post(f"{url}/domain_accounts/needed", json={"needed": True})
+    assert res.json()["environment"]["setup_optout"] == []
+    assert client.post(f"{url}/wireup/needed", json={"needed": False}).status_code == 422
+    assert client.post("/api/pov/managed/nope/setup/domain/needed",
+                       json={"needed": False}).status_code == 404
+    db.close()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

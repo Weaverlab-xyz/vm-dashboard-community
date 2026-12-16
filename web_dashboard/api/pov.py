@@ -78,7 +78,7 @@ bt_tenant_service, config_service, expiry_policy,
                         pov_cloud_cost, pov_engagement, pov_entitle_agent,
                         pov_guest_step,
                         pov_ot_adapter,
-                        pov_pra_ps_link, pov_ps_config, pov_ready,
+                        pov_pra_ps_link, pov_ps_bootstrap, pov_ps_config, pov_ready,
                         pov_resource_broker,
                         pov_setup_steps, pov_ui_robot,
                         pov_share, spend_policy,
@@ -271,6 +271,7 @@ def _serialize(env: PovEnvironment, vms: list | None = None,
     out.update(pov_pra_ps_link.describe(env))
     out.update(pov_ad_accounts.describe(env))
     out.update(pov_domain.describe(env))
+    out.update(pov_ps_bootstrap.describe(env))
     # Kept rather than only spread, so the use-case summary below can be resolved from the
     # numbers this row already paid for. Recomputing it would put a second per-VM query on
     # the list endpoint for counts it is holding in a local variable.

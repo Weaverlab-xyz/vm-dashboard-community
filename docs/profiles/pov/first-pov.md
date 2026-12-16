@@ -76,24 +76,33 @@ and a correctly scoped evaluation finishes without them.
 | 3 | Every guest's OS known | The dashboard knows what each guest runs, so the wire-up builds the right kind of session. | no |
 | 4 | Control node agent enrolled | The agent inside the environment that every later install is leased by. | no |
 | 5 | PRA Gateway | The outbound-dialling Gateway that brokers sessions into the environment. | no |
-| 6 | Resource Broker installer fetched | The installer and its key, pulled out of Password Safe for the next step. | no |
-| 7 | Resource Broker | Lets Password Safe reach the guests to rotate and inject credentials. | no |
-| 8 | Entitle agent | Runs in the environment so Entitle can grant just-in-time access. | no |
-| 9 | VMs wired into PRA / PS / Entitle | Jump items, vaulted accounts and JIT grants, per guest. | no |
-| 10 | Password Safe credentials in PRA | PRA can inject this POV's vaulted accounts into its jump items. | no |
-| 11 | OT HMI access through Entitle | Only on a POV carrying an OT simulator guest. | no |
-| 12 | Customer share link | The password-protected link you give the customer. | — |
+| 6 | Password Safe tenant set up | Creates what the API allows in the tenant: the functional accounts and user groups. Ticks those items off in the Wired tab's readiness list. | no |
+| 7 | Resource Broker installer fetched | The installer and its key, pulled out of Password Safe for the next step. | no |
+| 8 | Resource Broker | Lets Password Safe reach the guests to rotate and inject credentials. | no |
+| 9 | Entitle agent | Runs in the environment so Entitle can grant just-in-time access. | no |
+| 10 | VMs wired into PRA / PS / Entitle | Jump items, vaulted accounts and JIT grants, per guest. | no |
+| 11 | Domain for this POV | **Optional.** Builds a small domain controller on a cloud POV, or registers the domain a lab POV already has, as a Password Safe directory. | no |
+| 12 | Domain accounts in Password Safe | **Optional.** Creates the named domain accounts, vaults them and links them to the Windows servers. | no |
+| 13 | Password Safe credentials in PRA | PRA can inject this POV's vaulted accounts into its jump items. | no |
+| 14 | OT HMI access through Entitle | Only on a POV carrying an OT simulator guest. | no |
+| 15 | Customer share link | The password-protected link you give the customer. | — |
+
+Steps 11 and 12 are **optional**. They skip themselves when the POV has no Windows guest, when
+Password Safe was not chosen, or on a cloud template with no domain controller role. A POV that
+simply does not need a domain can press **Not needed** on either row; the step greys out, stops
+counting toward the ladder and the readiness list, and **Needed after all** brings it back.
+Nothing is deleted either way.
 
 A step reading **Not part of this POV** in grey is not a problem: the products you did not tick,
 and the steps a platform cannot do, settle that way and count as finished.
 
-Two of the twelve are judged on an artifact rather than on a job finishing, and both are worth
+Two of the fifteen are judged on an artifact rather than on a job finishing, and both are worth
 knowing before they bite — see [What "done" means here](#what-done-means-here).
 
-### Steps 6 and 10 are done by the UI robot
+### Steps 7 and 13 are done by the UI robot
 
 Two steps cannot be done through an API: fetching the Resource Broker installer and its key out of
-Password Safe (step 6), and creating PRA's Password Safe integration (step 10). A browser robot on
+Password Safe (step 7), and creating PRA's Password Safe integration (step 13). A browser robot on
 the control node does both, signed in as **one shared account**.
 
 You never type that account. A dashboard administrator sets it once in **Settings → POV UI robot

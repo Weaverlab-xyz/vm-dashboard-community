@@ -426,6 +426,22 @@ def test_a_paged_read_can_be_aimed_at_a_povs_own_tenant():
     assert "tenant=None" in src and "_base_url(tenant)" in src
 
 
+def test_the_setup_ladder_passed_in_reaches_the_readiness_rows():
+    db = d.SessionLocal()
+    env = _env(db)
+    original = _install()
+    setup = {"steps": [{"key": "domain", "label": "Domain for this POV", "state": "skipped",
+                        "detail": "no domain", "optional": True}]}
+    try:
+        report = asyncio.run(c.read(db, env, setup))
+    finally:
+        _restore(original)
+    by = {st["key"]: st for st in report["ladder"]["steps"]}
+    assert by["directory"]["state"] == "skipped"
+    assert report["ladder"]["skipped"] >= 1
+    db.close()
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0

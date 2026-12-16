@@ -202,6 +202,15 @@
                      tests/test_pov_setup_step_docs.py is what keeps it resolving. -->
                 <a x-show="s.docs" :href="s.docs" target="_blank" rel="noopener noreferrer"
                    class="inline-block mt-1 text-[11px] text-blue-600 hover:underline">Guide →</a>
+                <!-- An optional step can be told it is not needed, and told back. The server
+                     greys it and takes it out of the settled count; nothing is deleted. -->
+                <template x-if="s.optional">
+                  <span class="inline-block mt-1 ml-3 text-[11px] text-gray-500">
+                    Optional ·
+                    <button type="button" @click="stepNeeded(s, s.opted_out)"
+                            class="text-blue-600 underline" x-text="s.opted_out ? 'Needed after all' : 'Not needed'"></button>
+                  </span>
+                </template>
                 <!-- The UI robot: logs into Password Safe / PRA in a browser on the control
                      node for the two things their APIs cannot do. Its logins are write-only:
                      the page learns only which are stored, never their values. -->
@@ -719,66 +728,79 @@
           <p x-show="psConfig && !psConfig.reachable" class="text-xs text-amber-700"
              x-text="psConfig ? psConfig.detail : ''"></p>
 
-          <!-- Numbered setup ladder: the same read, in the order an SE works through it.
-               Steps with no API are ticked by hand; creatable ones can be re-run. -->
-          <div x-show="psConfig && psConfig.ladder" class="space-y-1 pb-2 border-b border-gray-100">
-            <p class="text-xs text-gray-500"
-               x-text="psConfig && psConfig.ladder
-                 ? psConfig.ladder.done + ' of ' + psConfig.ladder.total + ' steps done'
-                   + (psConfig.ladder.next_n ? ' — next: step ' + psConfig.ladder.next_n : '')
-                 : ''"></p>
-            <template x-for="s in (psConfig && psConfig.ladder ? psConfig.ladder.steps : [])" :key="'l-' + s.key">
-              <div class="flex items-baseline gap-2 text-xs">
-                <span class="w-5 text-right text-gray-400" x-text="s.n + '.'"></span>
-                <template x-if="s.kind === 'manual'">
-                  <input type="checkbox" :checked="s.by_hand"
-                         @change="tickPsStep(s, $event.target.checked)">
-                </template>
-                <span class="flex-1"
-                      :class="s.state === 'done' ? 'text-green-700' : 'text-gray-700'"
-                      x-text="s.label"></span>
-                <span class="text-[11px]"
-                      :class="{
-                        'text-green-700': s.state === 'done',
-                        'text-amber-700': s.state === 'ready' || s.state === 'todo',
-                        'text-gray-400': s.state === 'unknown'
-                      }"
-                      :title="s.detail"
-                      x-text="s.state === 'done' ? (s.by_hand ? 'ticked' : 'done')
-                            : s.state === 'ready' ? 'can create'
-                            : s.state === 'todo' ? 'console' : 'unknown'"></span>
-                <button x-show="s.rerun" @click="rerunPsStep(s)" :disabled="psBusy"
-                        class="text-[11px] text-blue-600 underline disabled:opacity-40">Re-run</button>
+          <!-- One list, in runbook order, in two groups: what a Setup-tab step does (and
+               ticks off here when it completes) and what only Password Safe's console can
+               do (ticked by hand, or read back when there is an API to read). -->
+          <div x-show="psConfig && psConfig.ladder" class="space-y-3">
+            <div class="space-y-1">
+              <div class="flex items-baseline justify-between text-xs text-gray-600">
+                <span x-text="psConfig && psConfig.ladder
+                  ? psConfig.ladder.done + ' of ' + psConfig.ladder.total + ' done'
+                    + (psConfig.ladder.skipped ? ' · ' + psConfig.ladder.skipped + ' skipped' : '')
+                    + (psConfig.ladder.next_n ? ' · next: step ' + psConfig.ladder.next_n : '')
+                  : ''"></span>
               </div>
-            </template>
-          </div>
+              <div class="h-1.5 rounded bg-gray-100 overflow-hidden">
+                <div class="h-1.5 bg-green-500"
+                     :style="'width:' + (psConfig && psConfig.ladder && psConfig.ladder.total
+                        ? Math.round(100 * psConfig.ladder.done / psConfig.ladder.total) : 0) + '%'"></div>
+              </div>
+            </div>
 
-          <div x-show="psConfig && psConfig.reachable" class="space-y-1">
-            <template x-for="i in (psConfig ? psConfig.items : [])" :key="i.key">
-              <div class="flex items-baseline justify-between gap-3 text-xs">
-                <span class="text-gray-700" x-text="i.step"></span>
-                <span class="whitespace-nowrap"
-                      :class="{
-                        'text-green-700': i.state === 'ok',
-                        'text-amber-700': i.state === 'short' || i.state === 'missing',
-                        'text-gray-400': i.state === 'unavailable',
-                        'text-red-700': i.state === 'error'
-                      }"
-                      x-text="i.state === 'ok' ? i.found + ' found'
-                            : i.state === 'short' ? i.found + ' of ' + i.expected
-                            : i.state === 'missing' ? 'none'
-                            : i.state === 'unavailable' ? 'no API' : 'unreadable'"></span>
+            <template x-for="grp in [
+                {id: 'setup', title: 'Done by the Setup tab', hint: 'These tick themselves when the Setup step finishes.'},
+                {id: 'console', title: 'Done in the Password Safe console', hint: 'No API for these. Tick them as you go; the ones with a check read back.'}]"
+                      :key="'g-' + grp.id">
+              <div class="space-y-1">
+                <p class="text-[11px] font-medium uppercase tracking-wide text-gray-500" x-text="grp.title"></p>
+                <p class="text-[11px] text-gray-400" x-text="grp.hint"></p>
+                <template x-for="s in (psConfig.ladder.steps || []).filter(x => x.group === grp.id)" :key="'l-' + s.key">
+                  <div class="rounded border px-2 py-1.5 text-xs"
+                       :class="s.state === 'done' ? 'border-green-200 bg-green-50'
+                             : s.state === 'skipped' ? 'border-gray-100 bg-gray-50 opacity-60'
+                             : 'border-gray-200 bg-white'">
+                    <div class="flex items-baseline gap-2">
+                      <span class="w-5 text-right text-gray-400" x-text="s.n + '.'"></span>
+                      <template x-if="s.kind === 'manual' && !s.by_setup">
+                        <input type="checkbox" :checked="s.by_hand"
+                               @change="tickPsStep(s, $event.target.checked)">
+                      </template>
+                      <span class="flex-1" :class="s.state === 'done' ? 'text-green-800' : 'text-gray-800'"
+                            x-text="s.label"></span>
+                      <span class="px-1.5 rounded-full text-[11px]"
+                            :class="{
+                              'bg-green-100 text-green-800': s.state === 'done',
+                              'bg-amber-100 text-amber-800': s.state === 'ready' || s.state === 'todo',
+                              'bg-gray-100 text-gray-500': s.state === 'unknown' || s.state === 'skipped'
+                            }"
+                            :title="s.detail"
+                            x-text="s.state === 'done' ? (s.by_setup ? 'done by Setup' : s.by_hand ? 'ticked' : 'done')
+                                  : s.state === 'ready' ? 'can create'
+                                  : s.state === 'skipped' ? 'not needed'
+                                  : s.state === 'todo' ? (grp.id === 'setup' ? 'to do' : 'console') : 'unknown'"></span>
+                      <button x-show="s.rerun && s.state !== 'skipped'" @click="rerunPsStep(s)" :disabled="psBusy"
+                              class="text-[11px] text-blue-600 underline disabled:opacity-40">Re-run</button>
+                    </div>
+                    <div class="pl-7 mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[11px] text-gray-500">
+                      <span x-show="s.detail && s.state !== 'done'" x-text="s.detail"></span>
+                      <span x-show="s.setup_label && s.state !== 'done' && s.state !== 'skipped'">
+                        Setup step:
+                        <button type="button" @click="select('setup')" class="text-blue-600 underline"
+                                x-text="s.setup_label + (s.setup_state ? ' (' + s.setup_state + ')' : '')"></button>
+                      </span>
+                      <span x-show="s.state === 'skipped'" x-text="'Skipped — the Setup step “' + s.setup_label + '” is marked not needed or does not apply.'"></span>
+                    </div>
+                  </div>
+                </template>
               </div>
-            </template>
-            <!-- The remedy is shown for the states an operator acts on, not for `ok`. -->
-            <template x-for="i in psUnready" :key="'r-' + i.key">
-              <p class="text-[11px] text-gray-500 pl-2" x-text="'· ' + (i.detail || i.remedy)"></p>
             </template>
           </div>
 
           <!-- Set up missing items. Writes into the tenant, so it is two steps: Preview
                shows what would be created, and nothing happens until Create is pressed. -->
-          <div x-show="psConfig && psConfig.reachable" class="pt-1 border-t border-gray-100 space-y-2">
+          <details x-show="psConfig && psConfig.reachable" class="pt-1 border-t border-gray-100 space-y-2"
+                   x-ref="psAdvanced">
+            <summary class="text-xs text-gray-500 cursor-pointer">Advanced: create items directly</summary>
             <button @click="planPsBootstrap()" :disabled="psBusy"
                     class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline">
               Set up missing items</button>
@@ -812,17 +834,7 @@
               <p class="text-[11px] text-gray-500"
                  x-text="'· ' + r.key + ' — ' + r.status + (r.detail ? ' (' + r.detail + ')' : '')"></p>
             </template>
-          </div>
-
-          <!-- Reported even though nothing can read them, so the panel accounts for the
-               whole runbook rather than the part that happens to be visible. -->
-          <div x-show="psConfig" class="pt-1 border-t border-gray-100">
-            <p class="text-[11px] text-gray-400">No API to check these — look in the console:</p>
-            <template x-for="u in (psConfig ? psConfig.unverifiable : [])" :key="u.step">
-              <p class="text-[11px] text-gray-400 pl-2"
-                 x-text="'· ' + u.step + ' — ' + u.detail"></p>
-            </template>
-          </div>
+          </details>
         </div>
 
         <!-- ── Password Safe credentials in PRA ───────────────────────────
