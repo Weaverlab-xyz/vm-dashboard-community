@@ -2,8 +2,8 @@
 
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are deciding which privileged-access use case to build a card, cell or runbook for next, or someone asks "do we cover X?".
 
-> **Status:** Recommendation note, v1. **Nothing here is built** except the Identity
-> Security Insights work it points at. The counts come from keyword searches of the POV
+> **Status:** Recommendation note, v1. Built so far: the Identity Security Insights work it
+> points at and the discovery (#1483) and workflow and compliance (item 7) slices. The counts come from keyword searches of the POV
 > card registry, the Password Safe runbook, the demo personas and the design notes, so they
 > show where the gaps are, not exactly how big they are. Re-measure before sizing any item.
 > **Depends on:** [The demo cells we do not have](next-demo-cells.md) (item 1 is its
@@ -83,10 +83,19 @@ roles" card for both profiles.
 
 ### 7. Workflow and compliance integration
 
-No ITSM approval card, no SIEM forwarding card (syslog-type code exists), and no evidence
-export even though the Security persona is about evidence. Recommend "approval through the
-customer's ticket", "send session events to a SIEM", and a one-click "who had access,
-approved by whom, doing what" report for the POV closeout.
+**Built** (#1484, #1490, #1495); all three recommendations shipped.
+
+- **Evidence report** (#1484): a one-click "who had access, approved by whom, doing what"
+  export on the POV Summary tab (JSON, CSV or Markdown). It states what it does not hold,
+  for example the approver of an Entitle-minted grant.
+- **SIEM forwarding** (#1490): audit entries go out through the existing outbound webhooks
+  as `audit.event`, filtered by action prefix. Card `security-siem-audit-forward`.
+- **Approval through the customer's ticket** (#1490, #1495): a job needing approval emits
+  `job.awaiting_approval` to the ticket webhook, and the ticket system answers on a signed
+  callback that releases the job. Card `security-change-approval-ticket`.
+
+Remaining: nothing was run against a real ServiceNow, Jira or SIEM, and the callback route
+has no per-IP rate limit.
 
 ### 8. Smaller items
 
@@ -111,7 +120,7 @@ management (UC19), both blocked on the runbook.
 2. PRA session-control cards.
 3. ~~Discovery card.~~ Done in part (#1483); cloud identity and key enumeration remains.
 4. A2A card.
-5. Evidence-pack report.
+5. ~~Evidence-pack report.~~ Done (#1484, with the SIEM and ticket cards in #1490, #1495).
 6. Capability matrix.
 
 Items 2, 3 and 6 are mostly cards and docs.
