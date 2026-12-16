@@ -618,6 +618,24 @@ async def list_all_instances(region: str) -> list:
         raise AWSError(f"Could not list instances in {region}: {e}") from e
 
 
+async def list_iam_access_keys() -> dict:
+    """Every IAM user's access keys as ``cloud_identity_discovery.listing`` output.
+
+    Read-only. IAM is global, so no region is passed. A refused call comes back as the
+    listing's ``no_permission`` state rather than an exception or an empty success.
+    """
+    from datetime import datetime, timezone
+    from . import cloud_identity_discovery as cid
+
+    def _run():
+        return cid.list_aws_keys_sync(aws_client("iam"), datetime.now(timezone.utc))
+
+    try:
+        return await _to_thread(_run)
+    except (BotoCoreError, NoCredentialsError) as e:
+        raise AWSError(f"AWS error: {e}") from e
+
+
 async def describe_instances(region: str, instance_ids: list) -> list:
     """Return live state for a list of instance IDs."""
     try:
