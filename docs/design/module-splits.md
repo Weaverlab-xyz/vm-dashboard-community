@@ -1178,6 +1178,49 @@ the last two have the most callers and readers. One PR each, the same protocol a
   time fails the split check and 1 to 13 of the new tests. The root-volume helpers break
   the import: they are defined after the re-export. `AWSError` fails only the split check.
 
+**Progress (2026-12-16): `aws_images` moved.**
+- **The slice.** 25 names moved to `services/aws_images.py` (497 lines with its header),
+  from five ranges:
+  - the account's AMI list and its UI shape;
+  - `AMI_FAMILIES` and the Packer family lookup;
+  - community search, copy, status and describe;
+  - deregister with its snapshot clean-up;
+  - the ENA re-register and image-from-instance.
+
+  `aws_service.py` is down to 2,457 lines and re-exports every moved name.
+  `describe_instance_detail`, which sat between two ranges, stays in the core.
+- **Every caller is in another module:** the AWS and MCP routes, the Packer model and
+  build service, `aws_vm_service` and `aws_image_promote`. `aws_image_promote` reads the
+  register helpers and `_deregister_ami_sync` through the re-export. Tests set one moved
+  name, `list_amis`. Nothing in the slice calls it.
+- **A source reader.** `test_pov_image_builder` checked the Windows family in the text of
+  `aws_service.py`. It now reads `service_source("aws_service")`.
+- **The moved code reads 6 core names through `_az`:** the EC2 client, `_to_thread`,
+  `AWSError` and the three botocore errors.
+- **Tests.** The 95 test files that touch `aws_service` or the slice's callers pass the
+  same before and after (1,049 of 1,049 in the files that print a tally). The split
+  checks pass 24 of 24.
+- **A new test file, `test_aws_images`.** Its 12 tests run the moved code against a fake
+  EC2 client patched on `aws_service`:
+  - the AMI list, newest first, in the UI shape;
+  - a Packer family resolved to its newest AMI and login user, and an unknown family, an
+    empty one and a read error as `AWSError`;
+  - community search across every source or one;
+  - a copy tagged with its source, and a long name cut to fit;
+  - the status of an AMI and of one that is gone, and `describe_ami` falling back to the
+    ID without raising;
+  - deregister deleting the snapshots it may, skipping a refused one and keeping those it
+    is told to keep, and a missing AMI or a refusal as `AWSError`;
+  - the ENA re-register from the same snapshots with the root device pinned;
+  - an image from an instance with no reboot.
+
+  Diff coverage of the rewritten `_az.` lines is 73%. Every unrun line is a dead
+  credential branch.
+- **The full suite passes 7,249 of 7,249**, the 12 new tests included.
+- **Planted faults are caught.** Binding `_get_ec2` or `_to_thread` at import time fails
+  the split check and 1 to 12 of the new tests. The four error classes fail only the split
+  check.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
