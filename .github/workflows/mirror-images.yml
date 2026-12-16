@@ -62,7 +62,8 @@ jobs:
           # Hub may throttle this too; a few spaced retries ride out a short window.
           for i in 1 2 3 4; do
             if docker buildx imagetools create --tag "$TARGET" "$SOURCE"; then
-              docker buildx imagetools inspect "$TARGET" | head -8
+              # No `| head`: under pipefail an early-closed pipe fails a copy that worked.
+              docker buildx imagetools inspect "$TARGET" > /dev/null
               exit 0
             fi
             echo "attempt $i failed; backing off"
