@@ -107,6 +107,22 @@ Remote Access** on there — that step carries toggles only, so fill in the fiel
 
 ---
 
+## Session control: what the dashboard shows and what it does not
+
+The POV checklist has cards for watching a live session and ending it, and for finding a
+command in a recording. Both are **narrated in the PRA console**: the dashboard builds the
+jump item and never reads or controls a live session or a recording. The vendor-access
+card is the one backed by code: a Group Policy limited to the jump types the POV built,
+TOTP, and an account expiry (not a per-session time limit).
+
+Not covered, because the dashboard has no surface for them and nothing here can be shown
+from it: Jump Policy and Jump Item Role settings (command filtering, approval to start,
+file-transfer controls, session time limits), Jump Client access to roaming endpoints, and
+Remote Support beside PRA. The only trace of Remote Support is the jump client staged at
+first boot on sandbox virtual desktops.
+
+---
+
 ## Kubernetes tunnel identity
 
 A cluster's PRA k8s tunnel injects a ServiceAccount bearer token at session launch

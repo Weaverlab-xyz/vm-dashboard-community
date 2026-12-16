@@ -306,6 +306,39 @@ _PRA_CARDS = (
         requires_products=("pra",),
     ),
     UseCase(
+        id="pov-security-live-terminate",
+        title="Watch a session live, then end it",
+        summary="Open a session into the lab, watch it from the PRA console as it "
+                "happens, and terminate it from there. Narrated in the PRA console: "
+                "this dashboard builds the jump item and does not drive live sessions.",
+        target="#wired",
+        minutes=8,
+        docs="beyondtrust/privileged-remote-access",
+        requires_products=("pra",),
+    ),
+    UseCase(
+        id="pov-security-find-the-command",
+        title="Find the one thing that was run, in the recording",
+        summary="Start from “something changed on this guest” and work back to the "
+                "session and the moment in its recording. Narrated in the PRA console, "
+                "on a session run during this evaluation.",
+        target="#wired",
+        minutes=10,
+        docs="beyondtrust/privileged-remote-access",
+        requires_products=("pra",),
+    ),
+    UseCase(
+        id="pov-security-limit-vendor-session",
+        title="Give a third party a session that can only do so much",
+        summary="Hand a vendor a login scoped to this lab’s jump types, with TOTP "
+                "required and an expiry on the account, so it lapses on its own. The "
+                "expiry limits the account, not the length of one session.",
+        target="#wired",
+        minutes=10,
+        docs="profiles/pov/customer-access/vendor-access",
+        requires_products=("pra",),
+    ),
+    UseCase(
         id="pov-sre-private-api",
         title="Reach a private management API",
         summary="Point a normal client at a service in the lab that has no public "
