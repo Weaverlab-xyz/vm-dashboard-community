@@ -57,6 +57,23 @@ tool the team already watches rather than one somebody has to remember to open.
 
 **Guide:** [Notifications](../../../admin/notifications.md)
 
+### Send the audit trail to the SIEM
+
+Forward selected audit entries to a signed webhook as they are written. Each carries its
+sequence number and hash, so the SIEM can recheck the chain from its own copy instead of
+taking the stream on trust. Pick the families with `notify_audit_forward_prefixes` and list
+`audit.event` on the SIEM's endpoint only.
+
+**Guide:** [Sending audit entries to a SIEM](../../../admin/notifications.md#sending-audit-entries-to-a-siem)
+
+### Raise a ticket when a change needs approval
+
+A change that cannot run until a second person approves it posts to the customer's ticket
+queue, with the job and the approval call in the payload. Approval itself stays in the
+dashboard; closing the ticket does not release the change.
+
+**Guide:** [Routing change approvals to a ticket queue](../../../admin/notifications.md#routing-change-approvals-to-a-ticket-queue)
+
 ### Nothing privileged outlives its purpose
 
 Every resource carries an expiry, and the ones that pass it are removed. The antidote to an
@@ -80,6 +97,22 @@ who it affects and what to change, and the text arrives as it is generated. Need
 enabled on the Insights site; if they are off, the page says so rather than failing quietly.
 
 **Guide:** [Identity Security Insights](../../../preview/insights.md)
+
+### Watch a session live, then end it
+
+Open a session onto a machine the dashboard built, then switch to the PRA console, watch it as it
+happens and terminate it from there. This is narrated in the PRA console: the dashboard creates the
+jump item and does not read or control live sessions.
+
+**Guide:** [Privileged Remote Access](../../../beyondtrust/privileged-remote-access.md)
+
+### Find the one thing that was run, in the recording
+
+Start from a change on a machine and work back to the session and the point in its recording where
+it happened. Narrated in the PRA console, on a session run earlier in the demo. Needs **Privileged
+Remote Access** enabled.
+
+**Guide:** [Privileged Remote Access](../../../beyondtrust/privileged-remote-access.md)
 
 ## What to enable
 

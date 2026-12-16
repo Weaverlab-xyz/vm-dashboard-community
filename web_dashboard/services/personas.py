@@ -860,6 +860,28 @@ _SECURITY = Persona(
             requires_flags=("notifications_enabled",),
         ),
         UseCase(
+            id="security-siem-audit-forward",
+            title="Send the audit trail to the SIEM",
+            summary="Forward selected audit entries to a signed webhook as they are written, "
+                    "each carrying its sequence number and hash so the SIEM can recheck "
+                    "the chain from its own copy.",
+            target="/settings",
+            minutes=8,
+            docs="admin/notifications",
+            requires_flags=("notifications_enabled",),
+        ),
+        UseCase(
+            id="security-change-approval-ticket",
+            title="Raise a ticket when a change needs approval",
+            summary="A change that cannot run until a second person approves it posts to the "
+                    "customer's ticket queue, with the job and the approval link in the "
+                    "payload — the request lands where approvers already look.",
+            target="/settings",
+            minutes=8,
+            docs="admin/notifications",
+            requires_flags=("notifications_enabled",),
+        ),
+        UseCase(
             id="security-no-orphans",
             title="Nothing privileged outlives its purpose",
             summary="Every resource carries an expiry, and the ones that pass it are "
@@ -890,6 +912,29 @@ _SECURITY = Persona(
             minutes=6,
             docs="preview/insights",
             requires_flags=("insights_enabled",),
+        ),
+        UseCase(
+            id="security-live-terminate",
+            title="Watch a session live, then end it",
+            summary="Open a session onto something this dashboard built, watch it from the "
+                    "PRA console as it happens and terminate it from there. Narrated in "
+                    "the PRA console: the dashboard builds the jump item and does not "
+                    "drive live sessions.",
+            target="/inventory",
+            minutes=8,
+            docs="beyondtrust/privileged-remote-access",
+            requires_flags=("pra_enabled",),
+        ),
+        UseCase(
+            id="security-find-the-command",
+            title="Find the one thing that was run, in the recording",
+            summary="Start from a change on a machine and work back to the session and "
+                    "the moment in its recording. Narrated in the PRA console, on a "
+                    "session run earlier in the demo.",
+            target="/inventory",
+            minutes=10,
+            docs="beyondtrust/privileged-remote-access",
+            requires_flags=("pra_enabled",),
         ),
     ),
 )

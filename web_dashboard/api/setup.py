@@ -2373,6 +2373,7 @@ class NotificationsFeatureConfig(BaseModel):
     notify_max_per_flush: int = 50
     notify_max_queue: int = 500
     notify_retention_days: int = 30
+    notify_audit_forward_prefixes: str = ""
 
 
 class FeedbackFeatureConfig(BaseModel):
