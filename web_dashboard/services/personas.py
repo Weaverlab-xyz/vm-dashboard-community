@@ -125,6 +125,7 @@ _FLAG_LABELS = {
     "portainer_enabled": "Portainer",
     "cost_explorer_enabled": "Cost reporting",
     "cloud_unmanaged_discovery_enabled": "Discover unmanaged cloud VMs",
+    "cloud_identity_discovery_enabled": "Discover cloud access keys",
     "vm_spend_cap_enabled": "VM spend caps",
     "vm_suspend_schedule_enabled": "VM suspend schedules",
     "remote_agents_enabled": "Remote agents",
