@@ -316,7 +316,9 @@ def test_build_service_registers_the_ami_and_fails_loudly():
 
 
 def test_windows_family_is_known_and_checked():
-    aws = _read("web_dashboard", "services", "aws_service.py")
+    # AMI_FAMILIES moved out of aws_service.py (aws_images); read the whole split family.
+    from _service_src import service_source
+    aws = service_source("aws_service")
     assert '"windows-server-2022"' in aws and '"os_type": "Windows"' in aws
     src = _read("web_dashboard", "services", "packer_build_service.py")
     assert "is a {fam.get('os_type')} " in src
