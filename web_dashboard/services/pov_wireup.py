@@ -1564,6 +1564,8 @@ def describe(db: Session, env: PovEnvironment) -> dict:
     return {
         "vm_count": len(rows),
         "os_unknown_count": len(unknown),
+        # For the domain steps: a POV with no Windows server has no domain to speak of.
+        "windows_count": sum(1 for r in rows if r.guest_os == "windows"),
         # Capped: this rides the list endpoint once per row, and the page needs enough to
         # act on rather than the whole inventory.
         "os_unknown_names": [(r.name or r.platform_vm_id or "?") for r in unknown][:4],

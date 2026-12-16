@@ -133,8 +133,9 @@ RUN if [ "$BUILD_SKIP_DEBIAN_UPDATES" = "1" ]; then \
 # libc6 and libc-bin join it for CVE-2026-136270 (HIGH): fixed in trixie-security as
 # 2.41-12+deb13u6; the pinned base ships 2.41-12+deb13u5.
 #
-# login.defs and passwd join it for CVE-2026-150246 (HIGH): fixed in trixie-security as
-# 1:4.17.5-0+deb13u1; the pinned base ships 1:4.17.4-2.
+# login.defs and passwd (shadow) join it for CVE-2026-150246 (HIGH): fixed in trixie-security
+# as 1:4.17.5-0+deb13u1; the pinned base ships 1:4.17.4-2. login.defs is a dependency of
+# passwd, so both are named: --only-upgrade will not pull one in for the other.
 #
 # Scoped to the one package instead of a blanket `apt-get upgrade`: the whole point of a
 # digest-pinned base is that a rebuild changes only what we asked it to change.

@@ -128,7 +128,7 @@ administrator, and the twenty use cases assume it was done right. The question t
 an SE time is not "how do I do step 9" — it is **"did they finish step 9?"**, which today
 is a screen-share and a lot of "can you click Configuration for me".
 
-The POV detail page's **Wired** tab has a **Password Safe readiness** panel. Press Check
+The POV detail page's **Readiness** tab has a **Password Safe readiness** panel. Press Check
 and it reads the tenant back, one signed-in pass, and reports each collection against the
 runbook step that creates it:
 
@@ -149,11 +149,24 @@ leaving them out: the Resource Broker and its zone (step 5), discovery credentia
 the discovery scan (step 10) and directory queries (step 11). A step absent from a checklist
 reads as a step nobody thought about.
 
+### Setting the tenant up from the Setup tab
+
+The Setup tab and the readiness list are one flow, not two. The **Password Safe tenant set up**
+step creates the functional accounts and user groups the API allows; **Domain for this POV**
+registers the directory; **VMs wired** creates the managed systems. When a step finishes, the
+matching readiness rows tick themselves and read **done by Setup**, and each row names the Setup
+step that owns it with a link to the tab. Rows that only the console can do stay in a second group
+and keep their checkboxes.
+
+The domain rows are optional. When the Setup tab skips them, or you press **Not needed**, the
+readiness rows read **not needed**, show greyed, and are left out of the "N of M done" count.
+
 ### The numbered setup ladder
 
-The same panel opens with a numbered list of the setup steps, in the order an SE works
-through them, with a "N of M steps done — next: step K" line. It is built from the same
-read, so it adds no calls.
+The same panel opens with a progress bar and a numbered list of the setup steps, in the order an
+SE works through them, with a "N of M done · K skipped · next: step K" line. It is built from the
+same read, so it adds no calls. The old flat list of counts is folded into it, and **Set up
+missing items** now sits under **Advanced**.
 
 | Shown | Meaning |
 | --- | --- |
@@ -180,7 +193,7 @@ in the PRA Vault, and the guest's admin account is never offered to a vendor. **
 integration**, so the customer's PRA admin configures it in PRA `/login`. Everything after
 that, the dashboard does.
 
-The **Wired** tab has a **Password Safe credentials in PRA** panel, shown when the POV
+The **Readiness** tab has a **Password Safe credentials in PRA** panel, shown when the POV
 names both a PRA and a Password Safe tenant:
 
 1. **Check** asks PRA which Password Safe accounts it can see, and matches the **vendor

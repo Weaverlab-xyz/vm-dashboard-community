@@ -83,7 +83,7 @@
         { id: 'setup',     label: 'Setup' },
         { id: 'overview',  label: 'Overview' },
         { id: 'vms',       label: 'VMs' },
-        { id: 'wired',     label: 'Wired' },
+        { id: 'wired',     label: 'Readiness' },
         { id: 'share',     label: 'Share' },
         { id: 'use-cases', label: 'Use cases' },
         { id: 'access',    label: 'Access' },
@@ -662,6 +662,8 @@
           ui_robot_installer: 'Fetch installer',
           resource_broker: 'Configure', entitle_agent: 'Install agent', wireup: 'Wire up',
           share: 'Share', ot_adapter: 'Deploy adapter',
+          ps_tenant: 'Set up', domain_build: 'Build the domain', domain_register: 'Add directory',
+          ad_accounts: 'Create, vault and link',
         };
         if (s.state === 'configured') return s.key === 'gateway' ? 'Check' : '';
         return labels[s.action] || '';
@@ -688,6 +690,8 @@
         }
         if (s.key === 'use_cases') { await this.openScope(); return; }
         if (s.action === 'ui_robot_installer') { await this.runRobot('installer'); return; }
+        if (s.action === 'domain_register') { await this.openDomainRegister(); return; }
+        if (s.action === 'ad_accounts') { await this.adAccountsStep(); return; }
         if (s.key === 'pra_ps') { await this.praPs(this.env.pra_ps_matched_count ? 'link' : 'check'); return; }
         this.stepBusy = s.key;
         try {
@@ -717,6 +721,23 @@
                 + 'only reported what it would do.')) return;
             const data = await this.stepPost(`${base}/ot-adapter`, { dry_run: !live });
             this.notice = data.note || 'Deploying the HMI adapter.';
+          } else if (s.action === 'ps_tenant') {
+            // The tenant items the API lets this dashboard create. Goes through the same
+            // endpoint as "Set up missing items", which audits it and records what it made.
+            const data = await this.stepPost(`${base}/ps-config/bootstrap`,
+              { keys: ['functional_accounts', 'user_groups'], options: {} });
+            const rows = data.results || [];
+            const bad = rows.filter(r => r.status === 'failed');
+            if (bad.length) {
+              this.error = 'Not everything could be created: '
+                + bad.map(r => `${r.key} — ${r.detail}`).join('; ');
+            } else {
+              this.notice = `Password Safe tenant set up: ${rows.filter(r => r.status === 'created').length} created, `
+                + `${rows.filter(r => r.status === 'exists').length} already there.`;
+            }
+          } else if (s.action === 'domain_build') {
+            const data = await this.stepPost(`${base}/domain/build`, { domain: '' });
+            this.notice = `Building ${data.domain} — job ${data.job_id}. The controller reboots, so this takes several minutes.`;
           } else if (s.action === 'wireup') {
             await this.stepPost(`${base}/wireup`, null);
             this.notice = 'Wiring the VMs. A VM already wired is skipped, not doubled.';
@@ -806,6 +827,43 @@
       // Both of these are LIVE reads against a customer's tenant, so they sit behind a
       // button rather than on init: the readiness read is eight collections, and doing it
       // on page load would charge every visit for something most visits do not look at.
+
+      // The Setup tab's "Add directory": a POV that brings its own domain only needs its
+      // directory in Password Safe, which is typed on the Readiness tab. Opens that form with the
+      // one item chosen, through the usual preview-then-Create gate.
+      async openDomainRegister() {
+        this.select('wired');
+        await this.loadPsConfig();
+        await this.planPsBootstrap();
+        if (!this.psPlan) return;
+        if (this.$refs.psAdvanced) this.$refs.psAdvanced.open = true;
+        Object.keys(this.psPick).forEach(k => { this.psPick[k] = (k === 'directories'); });
+        this.notice = 'Name the domain, its workgroup and an admin login under Set up missing items, then Create.';
+      },
+
+      // The Setup tab's "Create, vault and link" for the domain's accounts. Needs the domain
+      // and its controller saved first, which is a form on the Readiness tab.
+      async adAccountsStep() {
+        this.error = ''; this.notice = '';
+        if (this.env.ad_accounts && this.env.ad_accounts.configured) {
+          await this.adAccounts('run');
+          return;
+        }
+        this.select('wired');
+        this.notice = 'Name the domain and its controller under Domain accounts, then press Create, vault and link.';
+      },
+
+      // Tell the POV it does, or does not, need an optional step (a POV with no domain).
+      async stepNeeded(s, needed) {
+        this.error = ''; this.notice = '';
+        try {
+          const data = await this.stepPost(
+            `/api/pov/managed/${this.envId}/setup/${s.key}/needed`, { needed });
+          if (data.environment) Object.assign(this.env, data.environment);
+        } catch (e) {
+          this.error = e.message;
+        }
+      },
 
       // The items an operator can act on. `ok` needs no remedy, and showing one for it
       // would bury the four that matter under eight that do not.

@@ -48,7 +48,7 @@ def _env(db):
 def test_steps_are_numbered_in_order_and_cover_every_probe():
     ladder = s.describe(_items(), {})
     assert [st["n"] for st in ladder["steps"]] == list(range(1, len(s.STEPS) + 1))
-    probed = {src for _k, _l, kind, src, _r in s.STEPS if kind == "probe"}
+    probed = {row[3] for row in s.STEPS if row[2] == "probe"}
     assert probed == {i[0] for i in c._ITEMS}
 
 
@@ -116,6 +116,44 @@ def test_ticking_keeps_the_rest_of_the_row_metadata():
     s.set_tick(db, env, "roles", True)
     assert env.metadata_dict["ready_run"] == {"x": 1}
     db.close()
+
+
+def _setup(**states):
+    keys = ("ps_tenant", "resource_broker", "domain", "wireup")
+    return {"steps": [{"key": k, "label": k.title(), "state": states.get(k, "done"),
+                       "detail": "off" if states.get(k) == "skipped" else "",
+                       "optional": k == "domain"} for k in keys]}
+
+
+def test_every_row_names_the_setup_step_that_owns_it_or_none():
+    keys = {"ps_tenant", "resource_broker", "domain", "wireup", ""}
+    assert {row[6] for row in s.STEPS} <= keys
+    assert {row[5] for row in s.STEPS} == {s.SETUP, s.CONSOLE}
+
+
+def test_a_skipped_optional_setup_step_greys_its_rows_and_drops_them_from_the_count():
+    by = _by(s.describe(_items(directories="missing"), {}, _setup(domain="skipped")))
+    assert by["directory"]["state"] == s.SKIPPED
+    assert by["dir_query"]["state"] == s.SKIPPED
+    plain = s.describe(_items(directories="missing"), {})
+    skipped = s.describe(_items(directories="missing"), {}, _setup(domain="skipped"))
+    assert skipped["skipped"] == 2
+    assert skipped["total"] == plain["total"] - 2
+    assert skipped["next"] != "directory"
+
+
+def test_the_resource_broker_row_is_ticked_by_the_setup_step():
+    by = _by(s.describe(_items(), {}, _setup(resource_broker="configured")))
+    assert by["resource_broker"]["state"] == s.DONE and by["resource_broker"]["by_setup"] is True
+    by = _by(s.describe(_items(), {}, _setup(resource_broker="ready")))
+    assert by["resource_broker"]["state"] == s.TODO
+
+
+def test_a_row_carries_the_setup_step_label_and_state_for_the_open_button():
+    by = _by(s.describe(_items(functional_accounts="missing"), {}, _setup(ps_tenant="ready")))
+    assert by["functional"]["setup_step"] == "ps_tenant"
+    assert by["functional"]["setup_state"] == "ready"
+    assert by["functional"]["setup_label"]
 
 
 if __name__ == "__main__":
