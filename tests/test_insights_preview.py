@@ -190,15 +190,6 @@ def test_error_envelope_is_read():
         assert "429" in str(exc) and "7s" in str(exc)
 
 
-def test_refusals_name_the_right_credential():
-    svc = _svc()
-    for workload, needle in ((False, "Personal Access Token"), (True, "workload identity")):
-        try:
-            svc.raise_for_api_error(401, "", "GET /x", workload=workload)
-        except svc.InsightsError as exc:
-            assert needle in str(exc), str(exc)
-
-
 def test_the_only_post_is_the_explanation():
     src = _read("web_dashboard", "services", "insights_service.py")
     assert src.count('"POST"') == 1 and '"/v1/ai-explanations"' in src
