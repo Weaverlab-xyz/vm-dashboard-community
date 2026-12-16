@@ -275,7 +275,7 @@ async def approve_change_from_ticket(job_id: str, request: Request,
             request.headers.get("x-dashboard-timestamp", ""),
             request.headers.get("x-dashboard-signature", ""))
     except change_approval_ticket.CallbackError as exc:
-        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+        return JSONResponse({"detail": exc.message}, status_code=exc.status)
     return out
 
 

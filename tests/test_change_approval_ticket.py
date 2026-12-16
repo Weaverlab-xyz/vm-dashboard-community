@@ -77,7 +77,7 @@ def _refused(fn, status):
     try:
         fn()
     except CA.CallbackError as exc:
-        assert exc.status == status, (exc.status, str(exc))
+        assert exc.status == status, (exc.status, exc.reason)
         return
     raise AssertionError(f"expected a {status} refusal")
 

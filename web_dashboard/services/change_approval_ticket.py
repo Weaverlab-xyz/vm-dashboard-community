@@ -48,12 +48,35 @@ _TICKET_MAX = 64
 _APPROVER_MAX = 100
 
 
-class CallbackError(Exception):
-    """A refusal. ``status`` is the HTTP code; the message is safe to show the caller."""
+# Every message a caller can see, by reason. The route answers from this table and never
+# from an exception's text, so nothing about the server's own state can reach a response.
+REASONS = {
+    "signature": (401, "signature not accepted"),
+    "not_json": (400, "body must be JSON"),
+    "not_object": (400, "body must be a JSON object"),
+    "ticket": (400, "ticket is required (at most 64 characters)"),
+    "approver": (400, "approver is required: the change must name who approved it"),
+    "not_found": (404, "no such change for this endpoint"),
+    "no_approval_needed": (400, "this change does not require approval"),
+    "not_approvable": (409, "this change can no longer be approved"),
+    "self_approval": (403, "the requester cannot approve their own change"),
+}
 
-    def __init__(self, status: int, message: str):
-        super().__init__(message)
-        self.status = status
+
+class CallbackError(Exception):
+    """A refusal, identified by a key into :data:`REASONS`."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+    @property
+    def status(self) -> int:
+        return REASONS[self.reason][0]
+
+    @property
+    def message(self) -> str:
+        return REASONS[self.reason][1]
 
 
 def _candidate_endpoints(db: Session) -> list:
@@ -74,7 +97,7 @@ def authenticate(db: Session, raw: bytes, timestamp: str, signature: str,
 
     One generic 401 for every cause: which part failed is not the caller's to learn.
     """
-    refuse = CallbackError(401, "signature not accepted")
+    refuse = CallbackError("signature")
     try:
         sent_at = int(timestamp)
     except (TypeError, ValueError):
@@ -104,16 +127,16 @@ def _parse(raw: bytes) -> dict:
     try:
         body = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
-        raise CallbackError(400, "body must be JSON") from None
+        raise CallbackError("not_json") from None
     if not isinstance(body, dict):
-        raise CallbackError(400, "body must be a JSON object")
+        raise CallbackError("not_object")
     ticket = str(body.get("ticket") or "").strip()
     approver = str(body.get("approver") or "").strip()
     status = str(body.get("status") or "approved").strip().lower()
     if not ticket or len(ticket) > _TICKET_MAX:
-        raise CallbackError(400, f"ticket is required (at most {_TICKET_MAX} characters)")
+        raise CallbackError("ticket")
     if not approver:
-        raise CallbackError(400, "approver is required: the change must name who approved it")
+        raise CallbackError("approver")
     return {"ticket": ticket, "approver": approver[:_APPROVER_MAX], "status": status}
 
 
@@ -131,7 +154,7 @@ def apply(db: Session, job_id: str, raw: bytes, timestamp: str, signature: str) 
     # The same answer whether the job does not exist or was never sent to this endpoint:
     # a signed caller learns nothing about changes that are not its own.
     if job is None or sent is None:
-        raise CallbackError(404, "no such change for this endpoint")
+        raise CallbackError("not_found")
 
     if body["status"] != "approved":
         job_service.log_audit(db, f"ticket:{ep.name}", "change_ticket_not_approved",
@@ -141,18 +164,18 @@ def apply(db: Session, job_id: str, raw: bytes, timestamp: str, signature: str) 
         return {"job_id": job.id, "recorded": True, "approved": False}
 
     if not job.approval_required:
-        raise CallbackError(400, "this change does not require approval")
+        raise CallbackError("no_approval_needed")
     if job.approved_at:
         return {"job_id": job.id, "approved": True, "already": True,
                 "approved_by": job.approved_by}
     if job.status not in ("queued", "pending"):
-        raise CallbackError(409, f"this change is {job.status} and can no longer be approved")
+        raise CallbackError("not_approvable")
     if (body["approver"].lower() in _requester_names(db, job)
             and not change_window_service.allow_self_approval()):
         job_service.log_audit(db, f"ticket:{ep.name}", "change_ticket_self_approval_refused",
                               details={"job_id": job.id, "ticket": body["ticket"],
                                        "approver": body["approver"]})
-        raise CallbackError(403, "the requester cannot approve their own change")
+        raise CallbackError("self_approval")
 
     job.approved_at = utcnow()
     job.approved_by = f"{body['approver']} via {body['ticket']}"[:100]
