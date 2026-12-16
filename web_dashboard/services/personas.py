@@ -860,6 +860,28 @@ _SECURITY = Persona(
             requires_flags=("notifications_enabled",),
         ),
         UseCase(
+            id="security-siem-audit-forward",
+            title="Send the audit trail to the SIEM",
+            summary="Forward selected audit entries to a signed webhook as they are written, "
+                    "each carrying its sequence number and hash so the SIEM can recheck "
+                    "the chain from its own copy.",
+            target="/settings",
+            minutes=8,
+            docs="admin/notifications",
+            requires_flags=("notifications_enabled",),
+        ),
+        UseCase(
+            id="security-change-approval-ticket",
+            title="Raise a ticket when a change needs approval",
+            summary="A change that cannot run until a second person approves it posts to the "
+                    "customer's ticket queue, with the job and the approval link in the "
+                    "payload — the request lands where approvers already look.",
+            target="/settings",
+            minutes=8,
+            docs="admin/notifications",
+            requires_flags=("notifications_enabled",),
+        ),
+        UseCase(
             id="security-no-orphans",
             title="Nothing privileged outlives its purpose",
             summary="Every resource carries an expiry, and the ones that pass it are "

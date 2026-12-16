@@ -1925,6 +1925,9 @@ class Settings(BaseSettings):
     notify_max_per_flush: int = 50
     notify_max_queue: int = 500                    # above this, emit() suppresses
     notify_retention_days: int = 30                # 0 = keep delivery rows forever
+    # CSV of audit-action prefixes forwarded as `audit.event` to endpoints that list that
+    # type. Empty = forward nothing; `*` = everything. See docs/admin/notifications.md.
+    notify_audit_forward_prefixes: str = ""
 
     # -- In-product feedback -------------------------------------------------
     # The "Send feedback" button in the drawer, and the POV guest's equivalent on
