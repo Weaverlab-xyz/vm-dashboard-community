@@ -82,6 +82,10 @@ RUN_META_KEYS = (
     "become_method",
     # The NAME of the var an EPM-L installation token is bound to, never the token.
     "epml_token_var",
+    # The NAME of the var a POV run's EPM-L package candidates are bound to, never the
+    # candidates: each carries a pre-signed download URL, fetched at bundle assembly from
+    # the POV's own tenant and scrubbed like a password. POV runs only.
+    "epml_package_var",
     # A POV environment and one of its VMs, for a run whose login comes from the LAB
     # PLATFORM rather than from this database — the Resource Broker install (slice 5b).
     # Both are ids, so the rule this tuple exists to enforce is untouched: no resolved
@@ -139,6 +143,7 @@ _DEFAULTS = {
     "managed_become": None,
     "become_method": "",
     "epml_token_var": "",
+    "epml_package_var": "",
     "pov_environment_id": "",
     "pov_vm_id": "",
     "join_deploy_job_id": "",
@@ -152,7 +157,7 @@ _DEFAULTS = {
 _STRING_KEYS = (
     "connection_id", "target_id", "target_label", "asset", "asset_backend",
     "login_user", "secret_become_source", "secret_ssh_key_source", "epml_token_var",
-    "become_method", "pov_environment_id", "pov_vm_id", "join_deploy_job_id",
+    "epml_package_var", "become_method", "pov_environment_id", "pov_vm_id", "join_deploy_job_id",
     "cloud_deploy_job_id", "cloud",
 )
 
