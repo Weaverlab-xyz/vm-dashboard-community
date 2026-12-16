@@ -1335,6 +1335,22 @@ class EPMLFeatureConfig(BaseModel):
     epml_auth_mode: str = "pat"
     epml_workload_service_name: str = ""
 
+class InsightsFeatureConfig(BaseModel):
+    """Identity Security Insights (preview) -- connection settings for the read-only client.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns
+    ``insights_enabled``; this panel holds the connection. Workload identity (the shared
+    BeyondTrust platform identity) is the default and the PAT is the fallback, as for
+    EPM-L. ``insights_pat`` is in ``SECRET_KEYS``, so the panel never returns it and an
+    untouched box leaves it alone.
+    """
+    insights_site_id: str = ""      # blank = the shared bt_platform_site_id
+    insights_base_url: str = "https://api.beyondtrust.io"
+    insights_pat: str = ""          # fallback only
+    # "workload" (default) or "pat".
+    insights_auth_mode: str = "workload"
+    insights_workload_service_name: str = ""
+
 class PovUiRobotFeatureConfig(BaseModel):
     """The one shared login the POV UI robot (a Playwright browser on the control node) signs
     in with, for every POV: a local Pathfinder account that administers the POV tenants.
@@ -2525,6 +2541,7 @@ _FEATURE_MODELS = {
     "credential_gateway": CredentialGatewayFeatureConfig,
     "cert_lab": CertLabFeatureConfig,
     "spire_lab": SpireLabFeatureConfig,
+    "insights": InsightsFeatureConfig,
     "workload_credentials": WorkloadCredentialsFeatureConfig,
     "bt_platform_identity": BtPlatformIdentityFeatureConfig,
     "pov_ui_robot":   PovUiRobotFeatureConfig,
@@ -2542,7 +2559,7 @@ _FEATURE_MODELS = {
 # present, a job with no schedule behaves exactly as it always did, and an enable toggle
 # would be a switch with one position.
 _CONFIG_ONLY_FEATURES = {"vdesktops", "multi_region", "oidc", "worker",
-                         "cert_lab", "spire_lab", "directories",
+                         "cert_lab", "spire_lab", "directories", "insights",
                          "bt_platform_identity", "spiffe",
                          "change_windows", "pov_ui_robot"}
 
@@ -2774,6 +2791,7 @@ _DEFAULT_WHEN_BLANK = (
     "pra_auth_mode", "pra_workload_api_url",
     "ps_auth_mode", "ps_workload_api_url",
     "epml_auth_mode",
+    "insights_auth_mode",
     "entitle_auth_mode", "entitle_workload_api_url",
 )
 
@@ -3148,6 +3166,16 @@ _PREVIEW_FLAGS = {
         "Kubernetes credentials. Needs the MCP server on and a SPIRE lab on the host. "
         "The agent's token is minted against a user you pick, and an administrator is "
         "refused."),
+    # Preview because no call has been made against a live site: the docs publish one
+    # concrete path (GET /v1/identities) and no response shape, and whether Pathfinder
+    # accepts this install's workload identity for Insights is unobserved. Off means no
+    # route exists and nothing else changes. Read-only: the status-update call is not built.
+    "insights_enabled": (
+        "Identity Security Insights",
+        "Preview. Read the identities your BeyondTrust Insights site reports, over its "
+        "public API, using this dashboard's own workload identity (a Personal Access "
+        "Token is the fallback). Read-only, administrators only. Needs the Insights "
+        "product added to the platform identity's Product Scopes in Pathfinder."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "
@@ -3172,6 +3200,7 @@ _PREVIEW_FLAG_CONFIG = {
     "cert_lab_enabled": "cert_lab",
     "directories_enabled": "directories",
     "spire_lab_enabled": "spire_lab",
+    "insights_enabled": "insights",
 }
 
 

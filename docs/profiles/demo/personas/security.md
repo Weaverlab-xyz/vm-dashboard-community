@@ -64,10 +64,31 @@ estate nobody can account for.
 
 **Guide:** [Auto-delete Timer](../../../operations/auto-delete-timer.md)
 
+### Identity threats, in one queue
+
+Open **Insights → Detections**. The detections BeyondTrust Insights has raised against the site's
+identities, ordered by the privilege of the identity involved, so the one that matters most is
+first. Each carries its status. This is the ITDR view an analyst triages from, in place of one
+console per directory.
+
+**Guide:** [Identity Security Insights](../../../preview/insights.md)
+
+### Ask why a finding matters, in plain language
+
+Open **Insights → Recommendations**, pick one and press **Explain**. Insights writes what is wrong,
+who it affects and what to change, and the text arrives as it is generated. Needs AI explanations
+enabled on the Insights site; if they are off, the page says so rather than failing quietly.
+
+**Guide:** [Identity Security Insights](../../../preview/insights.md)
+
 ## What to enable
 
 **Notifications**, **Admission control** and the **Auto-delete timer** — all three default off,
 and the cards that need them will say so. Add **Secrets scanning** for the discovery card.
+
+The two Insights cards need **Identity Security Insights** under Preview features, and a
+workload identity (or a PAT) set up as the [guide](../../../preview/insights.md) describes. They
+are estate-only, like the rest of the persona layer; the other cards below are profile-neutral.
 
 Every one of these is profile-neutral, so this focus works identically on an estate instance and a
 [POV instance](../../pov/README.md).

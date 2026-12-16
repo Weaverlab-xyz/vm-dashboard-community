@@ -10,4 +10,5 @@ ones that are on.
 |---|---|
 | [Virtual Desktops](preview/virtual-desktops.md) | you need a pool of private desktop VMs that reps reach through the PRA Gateway instead of over the open internet |
 | [Directories](preview/directories.md) | you want servers joined to Active Directory, to manage an on-premises AD or LDAP directory, or to manage groups in Entra ID, Okta or PingOne |
+| [Identity Security Insights](preview/insights.md) | you want a read-only view of what BeyondTrust Insights reports about your identities, over its public API |
 | [Workload Lab](preview/workload-lab.md) | something that is not a person needs a credential, and you want to pick the mechanism before reading any one guide |

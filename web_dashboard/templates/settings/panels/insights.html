@@ -1,0 +1,59 @@
+{# Settings slide-over panel "insights". Included by settings.html inside settingsPage(); the state it binds (panelCfg, panelOpen, …) lives in that page's script. #}
+      <template x-if="panel?.key === 'insights' && !panelLoading">
+        <div class="space-y-4">
+          <p class="text-sm text-gray-500">
+            <strong>Preview.</strong> Connection settings for the read-only BeyondTrust
+            <strong>Identity Security Insights</strong> client, on the Pathfinder gateway at
+            <code class="bg-gray-100 px-1 rounded">api.beyondtrust.io/sites/&lt;site-id&gt;/insights</code>.
+            Enable or disable the feature with the Preview toggle.
+          </p>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">
+              Site ID <span class="text-gray-400 font-normal">(blank = the platform identity's site)</span>
+            </label>
+            <input type="text" x-model="panelCfg.insights_site_id"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                   placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+            <p class="text-[11px] text-gray-400 mt-1">
+              Shown under Insights &rarr; Insights Configuration &rarr; API, or Pathfinder
+              Administration &rarr; Sites. The site ID grants no access by itself.
+            </p>
+          </div>
+          <div class="border-t border-gray-100 pt-4">
+            <p class="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">Authentication</p>
+            <div class="space-y-3">
+              <select x-model="panelCfg.insights_auth_mode"
+                      class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+                <option value="workload">Workload identity — recommended (BeyondTrust platform identity)</option>
+                <option value="pat">Personal Access Token — fallback (a stored secret)</option>
+              </select>
+              <p class="text-[11px] text-gray-400">
+                <strong>Workload identity</strong> presents this dashboard's own identity token instead of
+                a stored credential — set it up once on the
+                <button type="button" class="text-blue-600 hover:underline"
+                        @click="openPanel(integrations.find(i => i.key === 'bt_platform_identity'))">BeyondTrust
+                  platform identity</button> panel, and add <strong>Insights</strong> to its registration's
+                <strong>Product Scopes</strong> in Pathfinder. Not yet verified live for this product.
+              </p>
+              <div x-show="panelCfg.insights_auth_mode !== 'workload'" x-cloak>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Personal Access Token</label>
+                <input type="password" x-model="panelCfg.insights_pat"
+                       class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                       placeholder="••••••••">
+                <p class="text-[11px] text-gray-400 mt-1">
+                  Pathfinder &rarr; Manage Profile &rarr; Personal Access Tokens. A PAT acts as the user who
+                  created it and expires (30, 60, 90 days or custom).
+                </p>
+              </div>
+              <div x-show="panelCfg.insights_auth_mode === 'workload'" x-cloak>
+                <label class="block text-sm font-medium text-gray-700 mb-1">
+                  Service name <span class="text-gray-400 font-normal">(optional override)</span>
+                </label>
+                <input type="text" x-model="panelCfg.insights_workload_service_name"
+                       class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                       placeholder="(blank = the platform identity's service name)">
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>

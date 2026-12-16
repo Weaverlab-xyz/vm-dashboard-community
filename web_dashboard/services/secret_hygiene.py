@@ -45,6 +45,7 @@ SECRET_REGISTRY: list = [
     ("pscli_client_secret",       "BeyondTrust ps-cli Client Secret"),
     ("bt_client_secret",          "BeyondTrust Privileged Remote Access Client Secret"),
     ("epml_pat",                  "BeyondTrust EPM-L Personal Access Token"),
+    ("insights_pat",              "BeyondTrust Insights Personal Access Token"),
     ("pov_ui_robot_user",         "POV UI robot account (sign-in name)"),
     ("pov_ui_robot_password",     "POV UI robot account password"),
     ("pov_ui_robot_totp_secret",  "POV UI robot account TOTP secret"),

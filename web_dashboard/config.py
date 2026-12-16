@@ -1115,6 +1115,16 @@ class Settings(BaseSettings):
     epml_auth_mode: str = "pat"
     epml_workload_service_name: str = ""
 
+    # Identity Security Insights (preview) -- Pathfinder public API gateway, addressed by
+    # SITE id in the path: {base}/sites/<site>/insights/v1/... (EPM-L's is site/<id>/...).
+    # Workload identity is the default; the PAT is the fallback. Off by default.
+    insights_enabled: bool = False
+    insights_base_url: str = "https://api.beyondtrust.io"
+    insights_site_id: str = ""       # blank falls back to the shared bt_platform_site_id
+    insights_pat: str = ""           # fallback only; encrypted at rest when set via the UI
+    insights_auth_mode: str = "workload"
+    insights_workload_service_name: str = ""
+
     # EC2 deploy — instance profile + SSH keypair for dashboard-provisioned instances.
     # This block used to carry the local Packer/OVF image-building pipeline too: OVA +
     # ISO search paths, the Packer work/VMX roots, the VMware ovftool path, the
