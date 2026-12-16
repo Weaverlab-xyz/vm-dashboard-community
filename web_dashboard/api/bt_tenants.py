@@ -124,7 +124,11 @@ def list_tenants(kind: str = "", db: Session = Depends(get_db),
              "default_base_url": bt_tenant_service.default_base_url(k),
              "known_regions": (list(bt_tenant_service.KNOWN_ENTITLE_REGIONS)
                                if k == "entitle" else []),
-             "verifiable": k in bt_tenant_service.VERIFIABLE_KINDS}
+             "verifiable": k in bt_tenant_service.VERIFIABLE_KINDS,
+             # Whether a POV can HOLD a tenant of this kind. A kind that can only be
+             # registered and verified (EPM for Windows, until its POV column lands) must
+             # not appear as a product in the POV pickers, where choosing it would do nothing.
+             "pov_product": k in bt_tenant_service.TENANT_COLUMNS}
             for k in bt_tenant_service.VALID_KINDS
         ],
     }

@@ -50,7 +50,11 @@ class BTTenantError(Exception):
 # `insights` is the odd one out: nothing is wired into it. It is the customer's own
 # Identity Security Insights site, read-only, so a POV "includes" it by having a tenant and
 # there is no wire-up step behind it.
-VALID_KINDS = ("pra", "password_safe", "entitle", "insights", "epml")
+# `epmw` is a REGISTRY-ONLY kind for now: it can be registered and verified, but no POV
+# column holds one yet, so it is absent from TENANT_COLUMNS and the POV pickers
+# (`docs/design/epm-windows.md`, slice 1). It is the customer's own EPM for Windows
+# instance, reached with an OAuth API account (client id + secret), not a PAT.
+VALID_KINDS = ("pra", "password_safe", "entitle", "insights", "epml", "epmw")
 
 LABELS = {
     "pra": "Privileged Remote Access",
@@ -58,6 +62,7 @@ LABELS = {
     "entitle": "Entitle",
     "insights": "Identity Security Insights",
     "epml": "Endpoint Privilege Management for Linux",
+    "epmw": "Endpoint Privilege Management for Windows",
 }
 
 # Non-secret per-kind extras allowed in `options`. Closed and pinned by a test, for the
@@ -108,6 +113,10 @@ OPTION_KEYS = {
     # Same shape as Insights: the Pathfinder site UUID the EPM-L gateway is addressed by
     # (`{base_url}/site/<site_id>/epm/linux`), and a Personal Access Token in the secret.
     "epml": ("site_id",),
+    # Nothing yet, deliberately. The enrollment ids the install play needs (tenant id,
+    # installation id, group id) arrive WITH that play (slice 3). A field an operator
+    # fills in and nothing consumes reads as configured, which is worse than absent.
+    "epmw": (),
 }
 
 # Kinds whose credentials can be checked without side effects. PRA and Password Safe both
@@ -125,7 +134,7 @@ OPTION_KEYS = {
 # Insights IS verifiable, unlike Entitle, because the one read the client makes
 # (`GET /v1/identities?page_size=1`) proves the site, the token and the product at once and
 # changes nothing.
-VERIFIABLE_KINDS = ("pra", "password_safe", "insights", "epml")
+VERIFIABLE_KINDS = ("pra", "password_safe", "insights", "epml", "epmw")
 
 # What a blank option resolves to at READ time (`Tenant.option`), so a stored row stays
 # blank and a later change of default reaches existing tenants. A POV's Password Safe
@@ -213,6 +222,7 @@ REQUIRED_OPTIONS = {
     # Without a site id there is no URL to call.
     "insights": ("site_id",),
     "epml": ("site_id",),
+    "epmw": (),
 }
 
 # Options still accepted and still read, but no longer offered on the register form.
@@ -394,6 +404,8 @@ _SINGLETON_SPEC = {
     # Same reasoning: epml_* settings are this install's own EPM-L site, and its PAT must
     # not be offered to a customer's POV as a tenant.
     "epml": {"base_url": "", "client_id": "", "secret": "", "options": {}},
+    # EPM-W has no install-wide settings at all: the only way to reach a site is a tenant.
+    "epmw": {"base_url": "", "client_id": "", "secret": "", "options": {}},
     "entitle": {
         # Entitle is multi-tenant behind a REGIONAL API URL, so this one is whatever
         # region THIS install was configured for and the token is what usually differs.
@@ -843,7 +855,9 @@ def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
     build from a blueprint.
     """
     missing = []
-    for kind in (products if products is not None else VALID_KINDS):
+    # TENANT_COLUMNS, not VALID_KINDS: a registry-only kind (EPM for Windows) has no
+    # column a POV could have chosen it in, so it can never be "missing" from one.
+    for kind in (products if products is not None else tuple(TENANT_COLUMNS)):
         if (chosen.get(TENANT_COLUMNS[kind]) or "").strip():
             continue
         registered = db.query(BeyondTrustTenant.id).filter(
