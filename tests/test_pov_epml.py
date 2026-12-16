@@ -121,6 +121,117 @@ def test_the_route_is_registered_and_read_only():
         assert verb not in src.replace("never builds", "")
 
 
+class _Patch:
+    """Swap attributes for the duration of a ``with`` block."""
+    def __init__(self, *triples):
+        self.triples = triples
+
+    def __enter__(self):
+        self.saved = [(o, n, getattr(o, n)) for o, n, _ in self.triples]
+        for o, n, v in self.triples:
+            setattr(o, n, v)
+
+    def __exit__(self, *a):
+        for o, n, v in self.saved:
+            setattr(o, n, v)
+
+
+def _status(exc):
+    return getattr(exc, "status_code", None)
+
+
+def test_target_resolution_answers_404_and_409_in_words():
+    from web_dashboard.api import pov_epml
+    from web_dashboard.services import bt_tenant_service, pov_env_service
+    env_none = None
+    env_blank = SimpleNamespace(epml_tenant_id="")
+    env_set = SimpleNamespace(epml_tenant_id="t1")
+    from fastapi import HTTPException
+    for env, code, word in ((env_none, 404, "No such POV"), (env_blank, 409, "no EPM for Linux tenant")):
+        with _Patch((pov_env_service, "get", lambda db, i, e=env: e)):
+            try:
+                pov_epml._target(None, "x")
+            except HTTPException as exc:
+                assert _status(exc) == code and word in exc.detail
+            else:
+                raise AssertionError("expected a refusal")
+    # A tenant that cannot resolve, and one resolving without a token, are both 409.
+    def boom(db, kind, tid):
+        raise bt_tenant_service.BTTenantError("tenant gone")
+    with _Patch((pov_env_service, "get", lambda db, i: env_set), (bt_tenant_service, "resolve", boom)):
+        try:
+            pov_epml._target(None, "x")
+        except HTTPException as exc:
+            assert _status(exc) == 409 and "tenant gone" in exc.detail
+        else:
+            raise AssertionError("expected a refusal")
+    with _Patch((pov_env_service, "get", lambda db, i: env_set),
+                (bt_tenant_service, "resolve", lambda db, kind, tid: _tenant(secret=""))):
+        try:
+            pov_epml._target(None, "x")
+        except HTTPException as exc:
+            assert _status(exc) == 409 and "Personal Access Token" in exc.detail
+        else:
+            raise AssertionError("expected a refusal")
+    with _Patch((pov_env_service, "get", lambda db, i: env_set),
+                (bt_tenant_service, "resolve", lambda db, kind, tid: _tenant())):
+        assert pov_epml._target(None, "x").base.endswith("/site/abc-123/epm/linux")
+
+
+def test_the_route_lists_whitelisted_fields_and_tolerates_a_status_failure():
+    from web_dashboard.api import pov_epml
+    from web_dashboard.services import epml_service
+    pkgs = [{"file": "a.rpm", "version": "1", "link": "https://s3/signed"}]
+
+    async def lp(target=None):
+        return pkgs
+
+    async def st_ok(target=None):
+        return {"building": True}
+
+    async def st_bad(target=None):
+        raise epml_service.EpmlError("status down")
+
+    with _Patch((pov_epml, "_target", lambda db, i: "T"), (epml_service, "list_packages", lp),
+                (epml_service, "get_build_status", st_ok)):
+        out = asyncio.run(pov_epml.list_epml_packages("e", db=None, current_user=None))
+    assert out == {"packages": [{"file": "a.rpm", "version": "1"}], "building": True}
+    with _Patch((pov_epml, "_target", lambda db, i: "T"), (epml_service, "list_packages", lp),
+                (epml_service, "get_build_status", st_bad)):
+        out = asyncio.run(pov_epml.list_epml_packages("e", db=None, current_user=None))
+    assert out["building"] is None and out["packages"]
+
+
+def test_a_failed_package_list_is_a_502_with_the_reason():
+    from fastapi import HTTPException
+    from web_dashboard.api import pov_epml
+    from web_dashboard.services import epml_service
+
+    async def lp(target=None):
+        raise epml_service.EpmlError("rejected")
+
+    with _Patch((pov_epml, "_target", lambda db, i: "T"), (epml_service, "list_packages", lp)):
+        try:
+            asyncio.run(pov_epml.list_epml_packages("e", db=None, current_user=None))
+        except HTTPException as exc:
+            assert _status(exc) == 502 and "rejected" in exc.detail
+        else:
+            raise AssertionError("expected a 502")
+
+
+def test_the_verifier_reports_a_refusal_and_a_transport_failure_as_values():
+    import httpx
+    from web_dashboard.services import bt_tenant_verify as v
+    ok, msg = asyncio.run(v._verify_epml(_tenant(secret="")))
+    assert not ok and "Personal Access Token" in msg
+
+    def handler(req):
+        raise httpx.ConnectError("no route")
+
+    ok, msg = _run_with(handler, lambda svc: v._verify_epml(_tenant()))
+    assert not ok and "EPM-L at" in msg
+
+
 def _mix(**kw):
     base = {"pra": False, "password_safe": False, "entitle": False, "insights": False,
             "epml": False, "wired": False, "onboarded": False, "entitle_wired": False,
