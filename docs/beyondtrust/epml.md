@@ -251,9 +251,19 @@ customer's site.
 - **There is no fall-back to this install's site.** A POV run with no EPM for Linux tenant is
   refused with that reason; it never mints from the install's own settings, which would register
   the customer's host against your demo site and report success.
-- **The agent package must already be on the guest.** The play activates it and refuses, naming
-  the remedy, when `/opt/pbul/bin/pbactivate` is missing. It does not install a package. The
-  tab lists what the site has built.
+- **Installing the package is opt-in.** By default the play activates an agent that is already
+  on the guest and refuses, naming the remedy, when `/opt/pbul/bin/pbactivate` is missing. Tick
+  *Install the package from this site first* (`"install": true`) and, when the agent is missing,
+  the run also downloads the matching `.rpm` or `.deb` from the customer's site and installs it
+  with `dnf`, `yum` or `apt`. The guest picks the file: the play reads its package manager and
+  architecture, so the dashboard does not guess. Other package managers (zypper, for example)
+  are refused with that reason. If the site has no installable package built, the run is refused
+  before it starts, telling you to build one on the customer's site.
+- **Package URLs are handled like the token.** The site's download links are pre-signed and good
+  for about 30 minutes. They are fetched from this POV's tenant when the agent fetches the run,
+  scrubbed from the output, and never stored, returned or shown; the job row names only the
+  variable they are bound to. Package signatures are not checked at install (the file comes
+  straight from the customer's own site over TLS).
 - **The guest must be on the POV's guest-step list**, the same opt-in the other guest runs use.
   A guest outside it, or one added since the control node was last built, is refused with
   *Rebuild control node* as the remedy rather than failing as a connection timeout.

@@ -323,6 +323,96 @@ def test_the_epml_product_now_has_the_activation_card():
     assert card.docs == "beyondtrust/epml"
 
 
+# ── installing the package ───────────────────────────────────────────────────
+
+LINK = "https://s3.example/pkg.rpm?X-Amz-Signature=SECRETSIG"
+
+
+def test_candidates_are_installable_only_and_carry_the_link():
+    from web_dashboard.services import epml_service, pov_epml_agent as pea
+
+    async def lp(target=None):
+        return [{"file": "epml-client.x86_64.rpm", "arch": "x86_64", "link": LINK},
+                {"file": "epml-client.amd64.deb", "arch": "amd64", "link": LINK + "2"},
+                {"file": "notes.txt", "arch": "", "link": LINK + "3"},
+                {"file": "nolink.rpm", "arch": "x86_64"}]
+
+    with _Patch((epml_service, "list_packages", lp)):
+        got = asyncio.run(pea.package_candidates("T"))
+    assert [c["file"] for c in got] == ["epml-client.x86_64.rpm", "epml-client.amd64.deb"]
+    assert all(set(c) == {"file", "arch", "link"} for c in got)
+
+
+def test_no_installable_package_or_a_failed_list_is_a_refusal_in_words():
+    from web_dashboard.services import epml_service, pov_epml_agent as pea
+
+    async def empty(target=None):
+        return [{"file": "notes.txt", "link": LINK}]
+
+    async def down(target=None):
+        raise epml_service.EpmlError("site down")
+
+    for fn, word in ((empty, "no installable"), (down, "site down")):
+        with _Patch((epml_service, "list_packages", fn)):
+            try:
+                asyncio.run(pea.package_candidates("T"))
+            except pea.PovEpmlError as exc:
+                assert word in str(exc)
+            else:
+                raise AssertionError("expected a refusal")
+
+
+def test_install_binds_a_var_name_only_and_default_does_not():
+    from web_dashboard.services import pov_epml_agent as pea
+    plain, inst = [], []
+    _queue(_env(), _vm(), plain)
+    from web_dashboard.services import job_service, pov_guest_step
+    with _Patch((pea, "target_for_env", lambda db, e: "T"),
+                (pov_guest_step, "preflight",
+                 lambda db, e, **k: (SimpleNamespace(id="ag"), _vm())),
+                (job_service, "create_job", lambda db, **kw: inst.append(kw) or SimpleNamespace(id="j"))):
+        pea.queue(None, _env(), vm_name="web01", install=True)
+    assert plain[0]["metadata"]["epml_package_var"] == ""
+    meta = inst[0]["metadata"]
+    assert meta["epml_package_var"] == pea.PACKAGE_VAR == "epml_packages"
+    assert "Install and activate" in meta["description"]
+    assert "http" not in json.dumps(meta, default=str)
+
+
+def test_the_bundle_refuses_a_package_var_without_a_pov():
+    from web_dashboard.services import agent_ansible_bundle as aab
+    try:
+        aab._epml_target_for(None, {"epml_package_var": "epml_packages",
+                                    "pov_environment_id": ""})
+    except aab.BundleError as exc:
+        assert "POV run" in str(exc)
+    else:
+        raise AssertionError("expected a refusal")
+
+
+def test_the_bundle_binds_candidates_and_scrubs_every_link():
+    from web_dashboard.services import agent_ansible_bundle as aab
+    src = open(aab.__file__, encoding="utf-8").read()
+    # Source-level pin: the assembly path needs a database and an agent, so what is pinned is
+    # that the links reach the scrub set and the var is bound through the reserved-name filter.
+    assert "scrub.extend(c[\"link\"] for c in candidates)" in src
+    assert "package_vars" in src and "_RESERVED_VAR.match" in src
+
+
+def test_the_play_installs_only_when_missing_and_hides_every_url_task():
+    import yaml
+    from web_dashboard.services import pov_epml_agent as pea
+    path = os.path.join(_ROOT, "web_dashboard", "services", "builtin_playbooks",
+                        "pov-epml-activate.yml")
+    play = yaml.safe_load(open(path, encoding="utf-8").read())[0]
+    block = [t for t in play["tasks"] if "block" in t][0]
+    assert block["when"] == "not pbactivate_bin.stat.exists"
+    assert pea.PACKAGE_VAR in json.dumps(play["vars"])
+    for t in block["block"] + block["always"]:
+        if "link" in json.dumps(t) or "get_url" in json.dumps(t):
+            assert t.get("no_log") is True, t["name"]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
