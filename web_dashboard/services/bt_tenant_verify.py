@@ -214,11 +214,36 @@ async def _verify_epml(tenant: Tenant) -> tuple[bool, str]:
                   f"({len(packages)} available).")
 
 
+async def _verify_epmw(tenant: Tenant) -> tuple[bool, str]:
+    """Fetch a token, then ``GET /management-api/v3/About``.
+
+    One read that proves the instance URL, the API account's client id and secret, and the
+    ``urn:management:api`` scope, and changes nothing. The same client the later slices use
+    (``epmw_service``), so a green Verify cannot pass while the real calls fail.
+    """
+    from . import epmw_service
+    try:
+        target = epmw_service.target_from_tenant(tenant)
+        info = await epmw_service.about(target)
+    except epmw_service.EpmwError as exc:
+        return False, str(exc)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("EPM-W verify against %s failed", tenant.api_base, exc_info=True)
+        return False, f"EPM for Windows at {tenant.api_base}: {_http_reason(exc)}"
+    version = ""
+    for key in ("version", "Version", "productVersion"):
+        if isinstance(info.get(key), (str, int, float)) and str(info[key]):
+            version = f" (version {info[key]})"
+            break
+    return True, f"EPM for Windows answered and the API account's token works{version}."
+
+
 _VERIFIERS = {
     "pra": _verify_pra,
     "password_safe": _verify_password_safe,
     "insights": _verify_insights,
     "epml": _verify_epml,
+    "epmw": _verify_epmw,
 }
 
 

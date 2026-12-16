@@ -206,7 +206,7 @@ function povPage(tabSlugs) {
       const chosen = this.form.use_case_products;
       this.form.use_case_products = chosen.includes(kind)
           ? chosen.filter(x => x !== kind)
-          : this.tenantKinds.map(k => k.kind).filter(x => x === kind || chosen.includes(x));
+          : this.povKinds.map(k => k.kind).filter(x => x === kind || chosen.includes(x));
     },
 
     // `strict` for the checkbox: nothing chosen ticks nothing. Without it, nothing chosen
@@ -229,6 +229,13 @@ function povPage(tabSlugs) {
       // chosen", which is a different and much more comfortable thing than "chosen, and
       // the row is gone".
       return found ? found.name : '(unknown)';
+    },
+
+    // The kinds a POV can hold a tenant of. `tenantKinds` also carries registry-only kinds
+    // (registered and verified, no POV column yet), which belong on the register form and
+    // nowhere else: choosing one in a picker would silently do nothing.
+    get povKinds() {
+      return this.tenantKinds.filter(k => k.pov_product !== false);
     },
 
     optionKeysFor(kind) {
@@ -601,14 +608,14 @@ function povPage(tabSlugs) {
       const chosen = this.quick.products;
       this.quick.products = chosen.includes(kind)
           ? chosen.filter(x => x !== kind)
-          : this.tenantKinds.map(k => k.kind).filter(x => x === kind || chosen.includes(x));
+          : this.povKinds.map(k => k.kind).filter(x => x === kind || chosen.includes(x));
     },
 
     // The kinds a picker shows for. Nothing ticked means every product's use cases show,
     // so every product needs its tenant -- the same reading the server gives it.
     get quickKinds() {
       const chosen = this.quick.products;
-      return this.tenantKinds.filter(k => !chosen.length || chosen.includes(k.kind));
+      return this.povKinds.filter(k => !chosen.length || chosen.includes(k.kind));
     },
 
     // Labels of the products still without a tenant. Mirrors
