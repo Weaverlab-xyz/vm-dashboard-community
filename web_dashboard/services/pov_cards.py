@@ -385,6 +385,28 @@ _PASSWORD_SAFE_CARDS = (
         requires_products=("password_safe",),
     ),
     UseCase(
+        id="pov-devops-pipeline-injection",
+        title="A pipeline run that is handed its credential for one run",
+        summary="Launch a run whose login is injected only for its duration, then open "
+                "the job record — it names the variable, never the value, and the "
+                "output is scrubbed. The pipeline never held the secret.",
+        target="#wired",
+        minutes=8,
+        docs="platform/remote-worker",
+        requires_products=("password_safe",),
+    ),
+    UseCase(
+        id="pov-security-committed-credential",
+        title="Find the credential somebody left on a guest, then take it over",
+        summary="Search a lab guest for a password sitting in a file, bring that account "
+                "under management and rotate it — so the copy in the file stops working "
+                "and the next one is never written down.",
+        target="#vms",
+        minutes=10,
+        docs="beyondtrust/password-safe",
+        requires_products=("password_safe",),
+    ),
+    UseCase(
         id="pov-devops-broker-path",
         title="How the credential reaches a host you cannot route to",
         summary="Walk the path from the vault to a guest on a private lab network "

@@ -61,7 +61,7 @@ the OT cards pulled out on their own. Five groups, in this order:
 | Group | Cards | What it is |
 |---|---|---|
 | `pra` — Privileged Remote Access | 10 | Reaching a machine without a VPN, an inbound port or a password on screen |
-| `password_safe` — Password Safe | 8 + the runbook's 14 | The lab's own accounts under management, and rotated |
+| `password_safe` — Password Safe | 10 + the runbook's 14 | The lab's own accounts under management, and rotated |
 | `entitle` — Entitle | 6 | Access that arrives when asked for and leaves on its own |
 | `epml` — EPM for Linux | 2 | The agent packages built for the customer's own EPM site, and activating that agent on a guest against it with a per-run token ([guide](../../../beyondtrust/epml.md#on-a-pov-the-customers-own-site)) |
 | `insights` — Identity Security Insights | 5 | What the customer's own identities can reach, and what is attacking them (read from their site; [preview](../../../preview/insights.md#on-a-pov-the-fourth-product)) |
