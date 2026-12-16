@@ -418,6 +418,13 @@ MIGRATIONS: tuple = (
                           "VARCHAR(36) REFERENCES beyondtrust_tenants(id) ON DELETE SET NULL"),
                create_index("ix_pov_environments_insights_tenant_id", "pov_environments",
                             "insights_tenant_id"))),
+    # A POV's EPM for Linux tenant (kind "epml"). NULL: no EPM on this POV. Inline FK as
+    # in 0018, so an upgraded database matches a fresh install.
+    Migration("0019_pov_epml_tenant",
+              (add_column("pov_environments", "epml_tenant_id",
+                          "VARCHAR(36) REFERENCES beyondtrust_tenants(id) ON DELETE SET NULL"),
+               create_index("ix_pov_environments_epml_tenant_id", "pov_environments",
+                            "epml_tenant_id"))),
 )
 
 

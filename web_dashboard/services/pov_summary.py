@@ -55,6 +55,7 @@ def _products(env: PovEnvironment) -> list:
         ("Password Safe", env.ps_tenant_id),
         ("Entitle", env.entitle_tenant_id),
         ("Identity Security Insights", env.insights_tenant_id),
+        ("EPM for Linux", env.epml_tenant_id),
     ) if wired]
 
 

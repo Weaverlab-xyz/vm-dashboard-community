@@ -20,7 +20,7 @@ function povPage(tabSlugs) {
     // card never touches the by-hand form, and the reverse.
     quickName: '',
     quick: { blueprint_id: '', products: [], pra_field: '', password_safe_field: '',
-             entitle_field: '', insights_field: '' },
+             entitle_field: '', insights_field: '', epml_field: '' },
     savingBlueprint: false,
     error: '',
     notice: '',
@@ -63,7 +63,7 @@ function povPage(tabSlugs) {
     // generic — a fourth product is then a registry entry, not more markup.
     form: { template_id: '', name: '', workgroup: '', project_id: '',
             broker_vm_name: '', pra_field: '', password_safe_field: '',
-            entitle_field: '', insights_field: '', suspend_on_idle_seconds: 3600,
+            entitle_field: '', insights_field: '', epml_field: '', suspend_on_idle_seconds: 3600,
             use_case_products: [] },
     // The POV types, from services/pov_use_case_scope.PRESETS via a template global.
     useCasePresets: window.__povUseCasePresets || [],
@@ -560,6 +560,7 @@ function povPage(tabSlugs) {
                         ? this.form.password_safe_field : '',
           entitle_tenant_id: this.useCaseProductChosen('entitle') ? this.form.entitle_field : '',
           insights_tenant_id: this.useCaseProductChosen('insights') ? this.form.insights_field : '',
+          epml_tenant_id: this.useCaseProductChosen('epml') ? this.form.epml_field : '',
           suspend_on_idle_seconds: this.form.suspend_on_idle_seconds,
           blueprint_id: this.selectedBlueprint,
           use_case_products: this.form.use_case_products.length
@@ -667,6 +668,7 @@ function povPage(tabSlugs) {
           ps_tenant_id: pick('password_safe'),
           entitle_tenant_id: pick('entitle'),
           insights_tenant_id: pick('insights'),
+          epml_tenant_id: pick('epml'),
           use_case_products: this.quick.products.length ? this.quick.products : null,
         });
         this.notice = `Building ${this.quickName} from ${b.name}. `

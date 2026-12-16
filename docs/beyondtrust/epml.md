@@ -224,6 +224,25 @@ Your install playbook would then reference `{{ epml_token }}`:
 
 ---
 
+## On a POV: the customer's own site
+
+A POV reads the **customer's** EPM for Linux site, not this install's, through a tenant of
+kind `epml` in the BeyondTrust tenant registry: the Pathfinder site ID plus a Personal Access
+Token. There is no workload identity here, because the customer's site does not trust this
+install. Choose the tenant on the POV's Setup tab; **Verify** lists the agent packages, so a
+green check proves the site, the token and the product.
+
+The POV's **Endpoint** tab then lists the packages that site has built (file, version,
+architecture, build date) through `/api/pov/managed/<id>/epml/packages`. It is read-only: it
+never triggers a build, never offers a download link and never issues an installation token.
+A request never falls back to this install's own EPM-L settings, and this install's PAT is
+never offered as a tenant. One card, *The endpoint agent, built for this customer's site*,
+opens that tab.
+
+Not built yet: activating the agent on a POV guest. That would mint a short-lived
+installation token from the customer's site at run time, as the Config Management run does
+for the estate's own site, and it needs that run to accept a per-POV tenant.
+
 ## Manual build trigger
 
 If packages are stale or a new version exists, trigger a fresh build:

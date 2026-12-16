@@ -41,6 +41,7 @@ PRESETS = (
      "products": ("pra", "password_safe")},
     {"key": "entitle", "label": "Entitle", "products": ("entitle",)},
     {"key": "insights", "label": "Identity Security Insights", "products": ("insights",)},
+    {"key": "epml", "label": "EPM for Linux", "products": ("epml",)},
     {"key": "pasm_entitle", "label": "Total PASM + Entitle",
      "products": ("pra", "password_safe", "entitle")},
 )
@@ -48,7 +49,7 @@ PRESETS = (
 CUSTOM = "custom"
 
 _PRODUCT_LABELS = {"pra": "PRA", "password_safe": "Password Safe", "entitle": "Entitle",
-                   "insights": "Insights"}
+                   "insights": "Insights", "epml": "EPM-L"}
 
 
 class ScopeError(ValueError):
