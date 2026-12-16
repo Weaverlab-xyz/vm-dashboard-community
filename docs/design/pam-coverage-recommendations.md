@@ -45,10 +45,21 @@ endpoints, Remote Support beside PRA, and a "find the one command in the recordi
 
 ### 3. Discovery
 
-Almost every evaluation starts with "find what we do not know about", yet discovery in the
-repo is cloud inventory and VM sync; Password Safe account discovery appears only in UC1.
-Recommend a standalone card for discovering privileged accounts, service accounts and SSH
-keys and onboarding them, and a cloud-side one built on `cloud_unmanaged_discovery`.
+Almost every evaluation starts with "find what we do not know about". **Partly addressed:**
+two cards now exist: a POV card that re-runs the Password Safe onboarding Smart Rule on the
+Wired tab, and a DBA demo card for Import from Password Safe (PR #1483). Both read what
+Password Safe's own discovery scan already found; the scan and its credentials are set up in
+the console, because the public API has no endpoint for them.
+
+Two things this note first claimed are **not true**, so they stay open as gaps rather than
+cards:
+
+- `cloud_unmanaged_discovery` lists unmanaged **VMs** only. It does not enumerate identities,
+  service accounts or keys, and the VM story already has the `finops-unmanaged` card. A cloud
+  identity and key card needs new read-only enumeration first (IAM users and access keys,
+  Azure service principals, GCP service-account keys).
+- Service-account and SSH-key discovery into Password Safe has no API and no card. The
+  runbook's UC19 (SSH key management) is unwritten.
 
 ### 4. Application-to-application credentials
 
@@ -98,7 +109,7 @@ management (UC19), both blocked on the runbook.
 
 1. EPM for Windows cell plus EPM cards.
 2. PRA session-control cards.
-3. Discovery card.
+3. ~~Discovery card.~~ Done in part (#1483); cloud identity and key enumeration remains.
 4. A2A card.
 5. Evidence-pack report.
 6. Capability matrix.
