@@ -119,6 +119,7 @@ _FLAG_LABELS = {
     "spire_lab_enabled": "SPIRE Lab",
     "mcp_server_enabled": "MCP Server",
     "agentcell_enabled": "Agent Demo Cell",
+    "insights_enabled": "Identity Security Insights",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",
@@ -832,6 +833,28 @@ _SECURITY = Persona(
             docs="operations/auto-delete-timer",
             requires_flags=("resource_expiry_enabled",),
         ),
+        UseCase(
+            id="security-identity-threats",
+            title="Identity threats, in one queue",
+            summary="The detections BeyondTrust Insights has raised against the site's "
+                    "identities, worst-privileged first, with each one's status — the ITDR "
+                    "view an analyst triages from instead of three consoles.",
+            target="/insights#detections",
+            minutes=8,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
+        ),
+        UseCase(
+            id="security-explain-the-finding",
+            title="Ask why a finding matters, in plain language",
+            summary="Pick a posture recommendation and have Insights explain it — what is "
+                    "wrong, who it affects and what to change — streamed as it is written. "
+                    "Needs AI explanations enabled on the Insights site.",
+            target="/insights#recommendations",
+            minutes=6,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
+        ),
     ),
 )
 
@@ -1253,6 +1276,28 @@ _IAMOPS = Persona(
             docs="beyondtrust/entitle/dashboard-permissions",
             requires_flags=("entitle_user_jit_enabled",),
         ),
+        UseCase(
+            id="iamops-privilege-gap",
+            title="Who holds more privilege than they were ever granted",
+            summary="Identities ranked by true privilege beside what each is granted "
+                    "directly — the gap is access reached through other identities and "
+                    "groups, which no one assigned and no access review lists.",
+            target="/insights#identities",
+            minutes=8,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
+        ),
+        UseCase(
+            id="iamops-path-to-privilege",
+            title="The path to privilege nobody drew",
+            summary="Show the chains that lead an ordinary identity to a privileged one — "
+                    "lateral movement, escalation, a hop across providers — each with its "
+                    "steps, so the fix is to remove one link rather than guess.",
+            target="/insights#paths",
+            minutes=10,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
+        ),
     ),
 )
 
@@ -1321,6 +1366,17 @@ _IDARCH = Persona(
             target="/audit",
             minutes=6,
             docs="admin/audit-log",
+        ),
+        UseCase(
+            id="idarch-posture",
+            title="Posture recommendations for the identity plane",
+            summary="Insights' recommendations grouped by theme — excessive access, hygiene, "
+                    "misconfiguration — so the architecture review starts from what is "
+                    "actually wrong on this site rather than from a framework.",
+            target="/insights#recommendations",
+            minutes=8,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
         ),
     ),
 )

@@ -1278,6 +1278,87 @@
         </template>
       </div>
 
+      <!-- ── Insights ─────────────────────────────────────────────────────
+           The CUSTOMER's Identity Security Insights site, read through this POV's tenant
+           (/api/pov/managed/<id>/insights/*). Read-only: nothing here changes a finding.
+           The component is its own x-data so the page script stays one file; the id is
+           passed in because a method cannot be sure which scope `this` reads. -->
+      <div x-show="tab === 'insights'" x-data="povInsightsPanel(env.id)"
+           x-effect="if (tab === 'insights') open()" class="space-y-4">
+        <div x-show="!env.insights_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+          This POV has no Identity Security Insights tenant. Register one under BeyondTrust
+          tenants (its Pathfinder site ID and a Personal Access Token), then choose it on the
+          Setup tab.
+        </div>
+
+        <div x-show="env.insights_tenant_id" class="space-y-4">
+          <p class="text-sm text-gray-500">
+            What Insights reports about <strong>this customer's</strong> identities, read from their
+            own site. A privilege score is 0 to 10; <em>true</em> counts what an identity can reach
+            through other identities and groups, <em>direct</em> only what it is granted itself.
+          </p>
+
+          <div class="border-b border-gray-200 flex flex-wrap gap-1" role="tablist" aria-label="Insights data">
+            <template x-for="t in views" :key="t.key">
+              <button type="button" role="tab" @click="pick(t.key)"
+                      :class="view === t.key
+                                ? 'border-blue-600 text-blue-700'
+                                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'"
+                      class="px-3 py-2 -mb-px border-b-2 text-sm font-medium"
+                      x-text="t.label"></button>
+            </template>
+          </div>
+
+          <div x-show="loading" class="text-sm text-gray-500">Loading…</div>
+          <div x-show="!loading && error" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" x-text="error"></div>
+          <div x-show="!loading && !error && !items.length" x-cloak
+               class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+            Nothing to show.
+          </div>
+
+          <div x-show="!loading && !error && items.length" x-cloak class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <tbody class="divide-y divide-gray-100">
+                <template x-for="row in items" :key="row.id">
+                  <tr class="hover:bg-gray-50 align-top">
+                    <td class="px-4 py-2 text-gray-800">
+                      <div x-text="headline(row)"></div>
+                      <div class="text-xs text-gray-400 font-mono" x-text="row.id"></div>
+                    </td>
+                    <td class="px-4 py-2 text-gray-600" x-text="detail(row)"></td>
+                    <td class="px-4 py-2 text-right">
+                      <button x-show="view !== 'identities'" @click="explain(row)"
+                              class="text-blue-600 hover:text-blue-800 text-sm">Explain</button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+
+          <div x-show="!loading && !error && items.length" x-cloak class="flex items-center justify-between text-sm text-gray-500">
+            <span x-text="total == null ? (items.length + ' shown') : (items.length + ' shown of ' + total)"></span>
+            <button x-show="nextToken" @click="next()" class="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-1 rounded-lg">Next page</button>
+          </div>
+        </div>
+
+        <div x-show="exp.open" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-black bg-opacity-40 px-4"
+             @keydown.escape.window="closeExplain()">
+          <div class="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-screen overflow-y-auto p-6">
+            <div class="flex items-start justify-between mb-3">
+              <h2 class="text-lg font-semibold text-gray-800">AI explanation</h2>
+              <button @click="closeExplain()" class="text-gray-400 hover:text-gray-600 text-xl leading-none" aria-label="Close">&times;</button>
+            </div>
+            <p class="text-xs text-gray-400 font-mono mb-3" x-text="exp.id"></p>
+            <div x-show="exp.error" class="mb-3 bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="exp.error"></div>
+            <div class="text-sm text-gray-800 whitespace-pre-wrap" x-text="exp.text"></div>
+            <p x-show="exp.streaming" class="text-xs text-gray-400 mt-3">Generating…</p>
+            <p x-show="exp.cut" class="text-xs text-amber-700 mt-3">The explanation was cut short (token limit).</p>
+            <p class="text-[11px] text-gray-400 mt-4">AI-generated, and it spends this customer's Insights AI budget.</p>
+          </div>
+        </div>
+      </div>
+
       <!-- ── Access ───────────────────────────────────────────────────── -->
       <div x-show="tab === 'access'" class="space-y-6">
 
@@ -1616,4 +1697,126 @@
 window.__povUseCasePresets = {{ pov_use_case_presets | tojson }};
 </script>
 <script src="{{ static_url('js/pov_detail.js') }}"></script>
+
+<script>
+// The Insights tab's own component (see the panel above). Every call carries the bearer
+// token through window.API or an explicit Authorization header: this dashboard sets no
+// auth cookie, so a bare fetch() is anonymous.
+function povInsightsPanel(envId) {
+  return {
+    views: [
+      { key: 'identities', label: 'Identities' },
+      { key: 'recommendations', label: 'Recommendations' },
+      { key: 'detections', label: 'Detections' },
+      { key: 'paths', label: 'Paths to privilege' },
+    ],
+    view: 'identities',
+    items: [], total: null, nextToken: '', loading: false, error: '', _loaded: false,
+    exp: { open: false, id: '', text: '', error: '', streaming: false, cut: false },
+    _ctl: null,
+
+    open() {
+      if (this._loaded) return;
+      this._loaded = true;
+      this.fetchPage('');
+    },
+    pick(key) { this.view = key; this.fetchPage(''); },
+    query(token) {
+      const p = new URLSearchParams();
+      p.append('page_size', '25');
+      p.append('include_total_size', 'true');
+      if (token) p.append('page_token', token);
+      return p.toString();
+    },
+    async fetchPage(token) {
+      this.loading = true; this.error = '';
+      try {
+        const r = (await API.get('/api/pov/managed/' + encodeURIComponent(envId) + '/insights/'
+                                 + this.view + '?' + this.query(token))) || {};
+        this.items = r.items || [];
+        this.nextToken = r.next_page_token || '';
+        this.total = r.total_size == null ? null : r.total_size;
+      } catch (e) {
+        this.items = []; this.nextToken = ''; this.total = null; this.error = e.message;
+      } finally { this.loading = false; }
+    },
+    next() { return this.fetchPage(this.nextToken); },
+
+    headline(r) {
+      if (this.view === 'identities') return r.full_name || r.primary_email || r.hostname || r.application_name || r.id;
+      if (this.view === 'paths') return [r.provider, r.type].filter(Boolean).join(' · ') || r.id;
+      return r.description || 'No description';
+    },
+    score(n, cat) { return (n == null ? '—' : n) + (cat ? ' (' + cat + ')' : ''); },
+    detail(r) {
+      if (this.view === 'identities') {
+        return 'true ' + this.score(r.true_privilege, r.true_privilege_category)
+             + ' · direct ' + this.score(r.direct_privilege, r.direct_privilege_category);
+      }
+      if (this.view === 'paths') {
+        const f = [];
+        if (r.lateral_movement) f.push('lateral movement');
+        if (r.privilege_escalation) f.push('escalation');
+        if (r.cross_provider) f.push('cross-provider');
+        const g = r.subgraph || {};
+        return 'privilege ' + this.score(r.privilege, r.privilege_category)
+             + (f.length ? ' · ' + f.join(', ') : '')
+             + ' · ' + (g.nodes || []).length + ' nodes, ' + (g.edges || []).length + ' edges';
+      }
+      return (r.status || '').replace(/_/g, ' ')
+           + (r.max_true_privilege == null ? '' : ' · max true privilege ' + r.max_true_privilege);
+    },
+
+    async explain(row) {
+      const kind = this.view === 'recommendations' ? 'recommendation_id'
+                 : this.view === 'detections' ? 'detection_id' : 'path_id';
+      if (this._ctl) this._ctl.abort();
+      this._ctl = new AbortController();
+      this.exp = { open: true, id: row.id, text: '', error: '', streaming: true, cut: false };
+      // NDJSON over a POST: API.request reads one JSON body, so this goes round it and
+      // carries the Authorization header itself.
+      const url = '/api/pov/managed/' + encodeURIComponent(envId) + '/insights/explain';
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json',
+                     'Authorization': 'Bearer ' + Alpine.store('auth').token },
+          body: JSON.stringify({ [kind]: row.id }),
+          signal: this._ctl.signal,
+        });
+        if (resp.status === 401) { Alpine.store('auth').logout(); return; }
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+          throw new Error(typeof err.detail === 'string' ? err.detail : 'HTTP ' + resp.status);
+        }
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) this.onEvent(line);
+          }
+        }
+        if (buf.trim()) this.onEvent(buf.trim());
+      } catch (e) {
+        if (e.name !== 'AbortError') this.exp.error = e.message;
+      } finally { this.exp.streaming = false; }
+    },
+    onEvent(line) {
+      let ev;
+      try { ev = JSON.parse(line); } catch (e) { return; }
+      if (ev.type === 'text') this.exp.text += ev.text || '';
+      else if (ev.type === 'end') this.exp.cut = ev.stop_reason === 'max_tokens';
+      else if (ev.type === 'error') this.exp.error = (ev.error && ev.error.message) || 'The explanation failed.';
+    },
+    closeExplain() { if (this._ctl) this._ctl.abort(); this.exp.open = false; },
+  };
+}
+</script>
 {% endblock %}

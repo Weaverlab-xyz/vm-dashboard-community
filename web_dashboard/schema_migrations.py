@@ -409,6 +409,15 @@ MIGRATIONS: tuple = (
     # live, or destroyed before this column (and not counted).
     Migration("0017_cell_member_ended_at",
               (add_column("custom_cell_members", "ended_at", "TIMESTAMP"),)),
+    # A POV's Identity Security Insights tenant (the fourth product, kind "insights").
+    # NULL: this POV does not include Insights, which is every POV from before this.
+    # The REFERENCES is inline so an upgraded database carries the same foreign key a
+    # fresh install gets from the model (test_postgres_migrations compares them).
+    Migration("0018_pov_insights_tenant",
+              (add_column("pov_environments", "insights_tenant_id",
+                          "VARCHAR(36) REFERENCES beyondtrust_tenants(id) ON DELETE SET NULL"),
+               create_index("ix_pov_environments_insights_tenant_id", "pov_environments",
+                            "insights_tenant_id"))),
 )
 
 

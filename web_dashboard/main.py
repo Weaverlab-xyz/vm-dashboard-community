@@ -1491,6 +1491,15 @@ except ImportError as exc:
     logger.warning("API router 'agentcell' not loaded: %s", exc)
 
 try:
+    # Identity Security Insights (preview): read-only, administrators only. Its own flag --
+    # nothing else depends on it, and off means no route exists.
+    from .api import insights as insights_api  # noqa: E402
+    app.include_router(insights_api.router,
+                       dependencies=[_feature_gate("insights_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'insights' not loaded: %s", exc)
+
+try:
     # The Demo hub's API. The estate profile's page group, as /demo is -- on a POV
     # instance it 404s naming the profile. Every route on it is `demo:read`.
     from .api import demo as demo_api  # noqa: E402
@@ -1938,6 +1947,15 @@ async def gcp_page(request: Request):
          dependencies=[_profile_page_gate("cloud_pages")])
 async def oci_page(request: Request):
     return templates.TemplateResponse(request, "oci/index.html", {"request": request})
+
+
+@app.get("/insights", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("insights_enabled")])
+async def insights_page(request: Request):
+    """Identity Security Insights (preview): identities, recommendations, detections and
+    paths to privilege, read-only. Administrator-only, enforced by the API the page reads --
+    the same shape as /health. Four tabs and an AI explanation; see the template."""
+    return templates.TemplateResponse(request, "insights/index.html", {"request": request})
 
 
 @app.get("/workload-lab", response_class=HTMLResponse, include_in_schema=False,

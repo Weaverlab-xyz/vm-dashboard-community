@@ -25,7 +25,7 @@ instance". The page an SE would most want in front of a customer is the one that
 nothing to say there.
 
 The deeper reason is that **a POV is not an instance.** `PovEnvironment` carries
-`pra_tenant_id`, `ps_tenant_id` and `entitle_tenant_id` as three independent columns
+`pra_tenant_id`, `ps_tenant_id`, `entitle_tenant_id` and `insights_tenant_id` as four independent columns
 precisely because a Password-Safe-only evaluation, a PRA + Password Safe one and an
 all-three one are all normal shapes. Every one of them runs on an instance where
 `pra_enabled` is on. The flag cannot tell them apart, and it is the flag that every card
@@ -63,6 +63,7 @@ the OT cards pulled out on their own. Five groups, in this order:
 | `pra` — Privileged Remote Access | 10 | Reaching a machine without a VPN, an inbound port or a password on screen |
 | `password_safe` — Password Safe | 8 + the runbook's 14 | The lab's own accounts under management, and rotated |
 | `entitle` — Entitle | 6 | Access that arrives when asked for and leaves on its own |
+| `insights` — Identity Security Insights | 5 | What the customer's own identities can reach, and what is attacking them (read from their site; [preview](../../../preview/insights.md#on-a-pov-the-fourth-product)) |
 | `ot` — Operational Technology (OT) | 7 | The plant floor: process-network devices, the HMI, the PLC, the integrator |
 | `environment` — Presenter to-do | 5 | **Not a customer use case.** The POV itself: who can reach it, what runs inside the customer's network, what teardown removes |
 
@@ -111,8 +112,9 @@ an operator to a button that will skip the half they came for.
 without the api layer. So the POV resolvers take a **dict of booleans**, never a row:
 
 ```python
-{"pra": bool, "password_safe": bool, "entitle": bool,      # does this POV INCLUDE it?
- "wired": bool, "onboarded": bool, "entitle_wired": bool}  # has the wire-up RUN for it?
+{"pra": bool, "password_safe": bool, "entitle": bool, "insights": bool,  # does this POV INCLUDE it?
+ "wired": bool, "onboarded": bool, "entitle_wired": bool,
+ "insights_ready": bool}                                  # has the wire-up RUN for it?
 ```
 
 `services/pov_use_cases.products_for` is the one function that turns a `PovEnvironment`

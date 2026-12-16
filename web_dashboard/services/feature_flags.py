@@ -85,6 +85,10 @@ _DEMO_ONLY = (
     # was still mounted there, so a direct POST deployed into the global tenant from the
     # instance that does customer work. A VyOS VM in a POV belongs in a POV template.
     "netcell_enabled",
+    # Identity Security Insights (preview). Demo-only for the tenancy reason at the top: it
+    # reads ONE site through the install's own platform identity / insights_* singletons.
+    # On a POV instance that would show the SE's estate findings next to a customer's POV.
+    "insights_enabled",
     "cost_explorer_enabled",
 )
 
@@ -260,6 +264,7 @@ def flags() -> dict:
         "spire_lab_enabled":    enabled("spire_lab_enabled",     settings.spire_lab_enabled),
         "netcell_enabled":      enabled("netcell_enabled",       settings.netcell_enabled),
         "agentcell_enabled":    enabled("agentcell_enabled",     settings.agentcell_enabled),
+        "insights_enabled":     enabled("insights_enabled",      settings.insights_enabled),
         # Derived from the three above -- see _DERIVED. Gates the nav link and
         # /workload-lab.
         "workload_lab_enabled": enabled("workload_lab_enabled"),
@@ -435,6 +440,7 @@ def feature_map() -> dict:
         "spire_lab":      raw["spire_lab_enabled"],
         "netcell":        raw["netcell_enabled"],
         "agentcell":      raw["agentcell_enabled"],
+        "insights":       raw["insights_enabled"],
         "resource_expiry": raw["resource_expiry_enabled"],
         "remote_agents": raw["remote_agents_enabled"],
         "cloud_unmanaged_discovery": raw["cloud_unmanaged_discovery_enabled"],

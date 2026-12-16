@@ -59,12 +59,18 @@ from .personas import UseCase
 # `pra` here means "this POV has a PRA tenant on its row". Both are true on a POV instance
 # running a Password-Safe-only POV, and only the second one answers the question a card
 # asks. Sharing the flag vocabulary is how the two would silently become one.
-POV_PRODUCTS = ("pra", "password_safe", "entitle")
+#
+# `insights` is the fourth, and the only one with nothing to wire: it is the customer's own
+# Identity Security Insights site, read through a tenant's site id and Personal Access
+# Token. A POV "includes" it by having that tenant, and the cards are ready the moment it
+# does.
+POV_PRODUCTS = ("pra", "password_safe", "entitle", "insights")
 
 _PRODUCT_LABELS = {
     "pra": "Privileged Remote Access",
     "password_safe": "Password Safe",
     "entitle": "Entitle",
+    "insights": "Identity Security Insights",
 }
 
 # The artifact each product leaves on a POV once the wire-up has actually run. A POV can
@@ -75,6 +81,10 @@ _PRODUCT_ARTIFACT = {
     "pra": "wired",
     "password_safe": "onboarded",
     "entitle": "entitle_wired",
+    # No wire-up, so the tenant IS the artifact: `pov_use_cases.products_for` sets this
+    # beside "insights" rather than leaving the key out, because a missing artifact key
+    # reads as "tenant present, nothing wired" and every card would say needs_wiring.
+    "insights": "insights_ready",
 }
 
 # What to run when the tenant is there and the artifact is not. Named per product because
@@ -85,6 +95,8 @@ _PRODUCT_REMEDY = {
     "pra": "PRA jump items — run the wire-up",
     "password_safe": "Password Safe onboarding — needs a Resource Broker, then the wire-up",
     "entitle": "the Entitle integration — needs an SSH key on this POV, then the wire-up",
+    # Unreachable while the tenant is the artifact; kept so the table is complete.
+    "insights": "the Insights tenant — needs its site ID and a token",
 }
 
 # The demo-cell roles a card can require (``UseCase.requires_cell_roles``). Not products,
@@ -154,6 +166,9 @@ _GROUP_BLURBS = {
                      "without breaking what uses them.",
     "entitle": "Access that arrives when it is asked for and leaves on its own, so nothing "
                "in the environment is standing.",
+    "insights": "Who holds more privilege than anyone granted them, the paths that lead "
+                "to it, and what is wrong with the identity posture — read from the "
+                "customer's own Insights site, changing nothing.",
     OT: "The plant floor: devices on the process network, the HMI and the PLC behind it, "
         "and the integrator who needs two hours on one of them.",
     ENVIRONMENT: "Not a customer use case. What the presenter sets up, checks and shows "
@@ -169,6 +184,7 @@ _GROUP_DOCS = {
     "pra": ("beyondtrust/privileged-remote-access",),
     "password_safe": ("beyondtrust/password-safe",),
     "entitle": ("beyondtrust/entitle",),
+    "insights": ("preview/insights",),
     OT: ("profiles/pov/demo-cells",),
     ENVIRONMENT: ("profiles/pov/lifecycle",),
 }
@@ -607,10 +623,74 @@ _ENVIRONMENT_CARDS = (
 )
 
 
+# Every card reads the customer's own Insights site through the POV's Insights tab and
+# changes nothing there. `#insights` is that tab. The ids carry `security` for the same
+# reason the others carry a role: it is whose question each one answers.
+_INSIGHTS_CARDS = (
+    UseCase(
+        id="pov-security-privilege-gap",
+        title="Who holds more privilege than anyone granted them",
+        summary="This customer's identities ranked by true privilege beside what each is "
+                "granted directly. The gap is access reached through other identities and "
+                "groups, which no one assigned and no access review lists — shown on their "
+                "own site, not a demo estate.",
+        target="#insights",
+        minutes=10,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+    UseCase(
+        id="pov-security-paths-to-privilege",
+        title="The paths to privilege nobody drew",
+        summary="Chains that lead an ordinary identity to a privileged one on this "
+                "customer's site — lateral movement, escalation, a hop across providers — "
+                "each with its steps, so the fix is to cut one link.",
+        target="#insights",
+        minutes=10,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+    UseCase(
+        id="pov-security-identity-posture",
+        title="What is wrong with the identity posture, by theme",
+        summary="Insights' recommendations for this site grouped by theme — excessive "
+                "access, hygiene, misconfiguration — so the evaluation starts from what "
+                "is actually found rather than from a framework.",
+        target="#insights",
+        minutes=8,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+    UseCase(
+        id="pov-security-identity-threats",
+        title="Identity threats, in one queue",
+        summary="The detections Insights has raised against this customer's identities, "
+                "worst-privileged first, with their status — the ITDR view an analyst "
+                "triages from.",
+        target="#insights",
+        minutes=8,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+    UseCase(
+        id="pov-security-explain-finding",
+        title="Have Insights explain a finding in plain language",
+        summary="Pick a detection, recommendation or path and have Insights write what "
+                "is wrong, who it affects and what to change, streamed as it is written. "
+                "Needs AI explanations enabled on the customer's site.",
+        target="#insights",
+        minutes=6,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+)
+
+
 _CARDS = {
     "pra": _PRA_CARDS,
     "password_safe": _PASSWORD_SAFE_CARDS,
     "entitle": _ENTITLE_CARDS,
+    "insights": _INSIGHTS_CARDS,
     OT: _OT_CARDS,
     ENVIRONMENT: _ENVIRONMENT_CARDS,
 }

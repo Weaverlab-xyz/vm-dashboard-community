@@ -91,9 +91,28 @@ they enforce on everyone else.
 
 **Guide:** [Entitle dashboard permissions](../../../beyondtrust/entitle/dashboard-permissions.md)
 
+### Who holds more privilege than they were ever granted
+
+Open **Insights → Identities**. Each identity shows its **true** privilege beside its **direct**
+privilege, both scored 0 to 10. Direct is what someone assigned. True adds what the identity can
+reach through other identities and groups. The gap between them is the access no one granted and
+no access review lists, which is the part this role is asked to explain.
+
+**Guide:** [Identity Security Insights](../../../preview/insights.md)
+
+### The path to privilege nobody drew
+
+Open **Insights → Paths to privilege** and tick *Lateral movement* or *Privilege escalation*. Each
+row is a chain from an ordinary identity to a privileged one, with its steps and whether it crosses
+a provider. The fix is to cut one link in the chain, and the page shows which links there are.
+
+**Guide:** [Identity Security Insights](../../../preview/insights.md)
+
 ## What to enable
 
 Turn on **Directories** under Preview features. Then add:
+
+- **Identity Security Insights**, also under Preview features, for the last two cards;
 
 - **Password Safe** for the first two cards;
 - **Configuration Management** and **Remote agents** for the audit card, with agent 2.8.0 or

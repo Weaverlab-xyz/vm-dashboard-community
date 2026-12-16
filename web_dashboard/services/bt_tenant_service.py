@@ -44,14 +44,19 @@ class BTTenantError(Exception):
     """A refusal an operator can act on, not a stack trace."""
 
 
-# The three BeyondTrust surfaces a POV is wired into. Kept as a tuple in the codebase's
+# The BeyondTrust surfaces a POV is wired into. Kept as a tuple in the codebase's
 # existing `VALID_*` idiom rather than an enum, because every other registry here is one.
-VALID_KINDS = ("pra", "password_safe", "entitle")
+#
+# `insights` is the odd one out: nothing is wired into it. It is the customer's own
+# Identity Security Insights site, read-only, so a POV "includes" it by having a tenant and
+# there is no wire-up step behind it.
+VALID_KINDS = ("pra", "password_safe", "entitle", "insights")
 
 LABELS = {
     "pra": "Privileged Remote Access",
     "password_safe": "Password Safe",
     "entitle": "Entitle",
+    "insights": "Identity Security Insights",
 }
 
 # Non-secret per-kind extras allowed in `options`. Closed and pinned by a test, for the
@@ -93,6 +98,12 @@ OPTION_KEYS = {
     # in and nothing consumes is worse than an absent one, because it reads as configured.
     # Re-add it here only together with a caller that does `tenant.option(...)`.
     "entitle": ("owner_id", "workflow_id", "agent_token_name", "ssh_sudo_user"),
+    # The Pathfinder site UUID the Insights API is addressed by
+    # (`{base_url}/sites/<site_id>/insights`). A name inside THAT customer's Pathfinder, so
+    # it belongs on the tenant rather than in Settings. The credential is a Personal Access
+    # Token in the secret field: a customer's site cannot trust THIS install's workload
+    # identity, which is why the demo page's identity mode has no equivalent here.
+    "insights": ("site_id",),
 }
 
 # Kinds whose credentials can be checked without side effects. PRA and Password Safe both
@@ -106,7 +117,11 @@ OPTION_KEYS = {
 # reporting green for a token that does not work. So the UI shows no Verify for it and
 # says why, which is the same "degrade visibly" rule ``lab_platforms.CAPABILITIES``
 # follows. ``tests/test_bt_tenants.py`` pins this against what the verifier implements.
-VERIFIABLE_KINDS = ("pra", "password_safe")
+#
+# Insights IS verifiable, unlike Entitle, because the one read the client makes
+# (`GET /v1/identities?page_size=1`) proves the site, the token and the product at once and
+# changes nothing.
+VERIFIABLE_KINDS = ("pra", "password_safe", "insights")
 
 # What a blank option resolves to at READ time (`Tenant.option`), so a stored row stays
 # blank and a later change of default reaches existing tenants. A POV's Password Safe
@@ -131,6 +146,7 @@ OPTION_LABELS = {
     "workflow_id": "Workflow id",
     "agent_token_name": "Agent token name",
     "ssh_sudo_user": "SSH sudo user",
+    "site_id": "Pathfinder site ID",
 }
 
 # What a blank field MEANS, for the options where blank is a real choice rather than an
@@ -159,6 +175,9 @@ OPTION_HINTS = {
     # portal, slug or email-domain-allow-list endpoint at all — Portal Settings are a
     # /login screen. So this is a link an SE pastes in once, and nothing here creates or
     # checks it. Without this sentence somebody will try to wire it up.
+    "site_id": "The site UUID, shown under Insights → Insights Configuration → API or in "
+               "Pathfinder Administration → Sites. It grants no access by itself; the "
+               "Personal Access Token goes in the secret field and must belong to this site.",
     "vendor_portal_url": "Only shown, never configured — the PRA API cannot create a "
                          "self-registration portal. Paste the one you built in /login.",
 }
@@ -187,6 +206,8 @@ REQUIRED_OPTIONS = {
     # an Entitle tenant without them is unusable rather than merely incomplete, and the
     # row is where that should be visible.
     "entitle": ("owner_id", "workflow_id"),
+    # Without a site id there is no URL to call.
+    "insights": ("site_id",),
 }
 
 # Options still accepted and still read, but no longer offered on the register form.
@@ -311,6 +332,9 @@ def default_base_url(kind: str) -> str:
     states which one it filled in rather than presenting it as settled.
     """
     kind = normalize(kind)
+    if kind == "insights":
+        # The gateway host is the same for every customer; the SITE is what differs.
+        return "https://api.beyondtrust.io"
     if kind != "entitle":
         return ""
     return _cfg("entitle_api_url").strip()
@@ -358,6 +382,10 @@ _SINGLETON_SPEC = {
         "secret": "pscli_client_secret",
         "options": {"api_account_name": "pscli_api_account_name"},
     },
+    # Insights has no singleton to seed from. This install's own Insights settings are the
+    # DEMO profile's (insights_* config, workload identity), and copying its PAT into a
+    # tenant row would hand an SE's estate token to a customer's POV picker.
+    "insights": {"base_url": "", "client_id": "", "secret": "", "options": {}},
     "entitle": {
         # Entitle is multi-tenant behind a REGIONAL API URL, so this one is whatever
         # region THIS install was configured for and the token is what usually differs.
@@ -379,6 +407,8 @@ def _from_settings(kind: str) -> Tenant | None:
     the first call — the caller's "no tenant is configured" message is the useful one.
     """
     spec = _SINGLETON_SPEC[kind]
+    if not spec["base_url"]:
+        return None
     base_url = _cfg(spec["base_url"])
     secret = _cfg(spec["secret"])
     if not base_url or not secret:
@@ -590,7 +620,8 @@ def environments_using(db: Session, tenant_id: str) -> int:
               .filter(PovEnvironment.status != pov_env_service.STATUS_DESTROYED)
               .filter((PovEnvironment.pra_tenant_id == tenant_id)
                       | (PovEnvironment.ps_tenant_id == tenant_id)
-                      | (PovEnvironment.entitle_tenant_id == tenant_id))
+                      | (PovEnvironment.entitle_tenant_id == tenant_id)
+                      | (PovEnvironment.insights_tenant_id == tenant_id))
               .count())
 
 
@@ -786,7 +817,7 @@ def record_result(db: Session, tenant_id: str, *, error: str = "") -> dict:
 
 # Which ProvisionRequest / PovEnvironment column holds each kind's tenant id.
 TENANT_COLUMNS = {"pra": "pra_tenant_id", "password_safe": "ps_tenant_id",
-                  "entitle": "entitle_tenant_id"}
+                  "entitle": "entitle_tenant_id", "insights": "insights_tenant_id"}
 
 
 def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
@@ -814,8 +845,8 @@ def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
 
 
 def validate_selection(db: Session, *, pra_tenant_id: str = "", ps_tenant_id: str = "",
-                       entitle_tenant_id: str = "") -> dict:
-    """Check the three ids a POV was created with, and hand back what to store.
+                       entitle_tenant_id: str = "", insights_tenant_id: str = "") -> dict:
+    """Check the four ids a POV was created with, and hand back what to store.
 
     Every id is resolved **now**, at the request, rather than inside the provision job.
     A wrong tenant id that surfaces minutes later has already created an environment,
@@ -834,9 +865,10 @@ def validate_selection(db: Session, *, pra_tenant_id: str = "", ps_tenant_id: st
     """
     chosen = {"pra_tenant_id": (pra_tenant_id or "").strip(),
               "ps_tenant_id": (ps_tenant_id or "").strip(),
-              "entitle_tenant_id": (entitle_tenant_id or "").strip()}
+              "entitle_tenant_id": (entitle_tenant_id or "").strip(),
+              "insights_tenant_id": (insights_tenant_id or "").strip()}
     kinds = {"pra_tenant_id": "pra", "ps_tenant_id": "password_safe",
-             "entitle_tenant_id": "entitle"}
+             "entitle_tenant_id": "entitle", "insights_tenant_id": "insights"}
     for column, value in chosen.items():
         if not value:
             chosen[column] = None

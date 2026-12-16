@@ -174,7 +174,8 @@ class ProvisionRequest(BaseModel):
     pra_tenant_id: str = ""
     ps_tenant_id: str = ""
     entitle_tenant_id: str = ""
-    # Which use cases this POV tests: a subset of pra / password_safe / entitle, plus any
+    insights_tenant_id: str = ""
+    # Which use cases this POV tests: a subset of pra / password_safe / entitle / insights, plus any
     # card ids unticked within it. None = not chosen yet, which the Setup tab's first step
     # then asks for -- see services/pov_use_case_scope.
     use_case_products: list[str] | None = None
@@ -246,6 +247,7 @@ def _serialize(env: PovEnvironment, vms: list | None = None,
         "pra_tenant_id": env.pra_tenant_id or "",
         "ps_tenant_id": env.ps_tenant_id or "",
         "entitle_tenant_id": env.entitle_tenant_id or "",
+        "insights_tenant_id": env.insights_tenant_id or "",
     }
     # The row carries its platform's answer so the page can hide the Add-VMs panel
     # instead of offering it and refusing. `/api/pov/platforms` serves the whole
@@ -860,7 +862,8 @@ async def provision(payload: ProvisionRequest,
     try:
         tenants = bt_tenant_service.validate_selection(
             db, pra_tenant_id=payload.pra_tenant_id, ps_tenant_id=payload.ps_tenant_id,
-            entitle_tenant_id=payload.entitle_tenant_id)
+            entitle_tenant_id=payload.entitle_tenant_id,
+            insights_tenant_id=payload.insights_tenant_id)
     except bt_tenant_service.BTTenantError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -880,7 +883,8 @@ async def provision(payload: ProvisionRequest,
         missing = bt_tenant_service.missing_for_build(
             db, scope[0], {"pra_tenant_id": payload.pra_tenant_id,
                            "ps_tenant_id": payload.ps_tenant_id,
-                           "entitle_tenant_id": payload.entitle_tenant_id})
+                           "entitle_tenant_id": payload.entitle_tenant_id,
+                           "insights_tenant_id": payload.insights_tenant_id})
         if missing:
             raise HTTPException(
                 status_code=400,
@@ -1055,4 +1059,4 @@ def destroy(env_id: str, db: Session = Depends(get_db),
 # The routes under /managed/{env_id}/ for wiring, VMs, handoff, scheduling and close-out live
 # in sibling modules. They register on this router, so its gates cover them, and are imported
 # last because each one imports names defined above.
-from . import pov_closeout, pov_handoff, pov_schedule, pov_vms, pov_wiring  # noqa: E402,F401
+from . import pov_closeout, pov_handoff, pov_insights, pov_schedule, pov_vms, pov_wiring  # noqa: E402,F401

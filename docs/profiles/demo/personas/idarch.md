@@ -72,12 +72,21 @@ membership change (`directory_member_add`, `directory_member_remove`) and each E
 
 **Guide:** [Audit Log](../../../admin/audit-log.md)
 
+### Posture recommendations for the identity plane
+
+Open **Insights → Recommendations** and filter by theme: excessive access, hygiene,
+misconfiguration. The architecture review then starts from what Insights found wrong on this site,
+not from a framework. Press **Explain** on one to have the reasoning written out.
+
+**Guide:** [Identity Security Insights](../../../preview/insights.md)
+
 ## What to enable
 
 Turn on **Directories** under Preview features, and **Entitle**. Then add:
 
 - **Remote agents** for the hybrid card, with an agent on the on-prem domain's network;
 - **Entitle user JIT** for the zero-standing-privilege card;
+- **Identity Security Insights**, under Preview features, for the posture card;
 - the machine-identity settings on the Entitle panel for the machine-identity card.
 
 Directories is estate-owned, so the cards that target it are masked on a
@@ -93,5 +102,7 @@ the audit card, because "how do you prove it" is the question their design revie
 on.
 
 Risk analysis across the identity estate, such as attack paths, over-privilege and identities
-correlated across directories, is the job of BeyondTrust Identity Security Insights. If they ask
-for it, that is the product to bring in, not a gap in this demo.
+correlated across directories, is the job of BeyondTrust Identity Security Insights. The dashboard
+now reads it: the [Insights page](../../../preview/insights.md) shows the recommendations, and the
+IAM engineer's cards show privilege gaps and paths. It is a read-only preview, so bring the product
+in for anything beyond reading.

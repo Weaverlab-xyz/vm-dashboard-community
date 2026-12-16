@@ -117,7 +117,7 @@ def test_preview_is_the_preview_flagged_pages():
         parts = _DERIVED.get(flag, (flag,))
         assert all(p in _PREVIEW_FLAGS for p in parts), (
             f"{nav!r} is under Preview but its flag {flag!r} is not a preview flag")
-    assert _ids(body) == {"desktops", "directories", "workload_lab"}
+    assert _ids(body) == {"desktops", "directories", "workload_lab", "insights"}
 
 
 def test_a_flag_gated_group_is_guarded_by_its_links_flags():
@@ -130,7 +130,8 @@ def test_a_flag_gated_group_is_guarded_by_its_links_flags():
         "cloud_services": {"portainer_enabled", "cloud_database_enabled",
                            "k8s_management_enabled", "cloud_functions_enabled",
                            "credential_gateway_enabled"},
-        "preview": {"vdesktops_enabled", "directories_enabled", "workload_lab_enabled"},
+        "preview": {"vdesktops_enabled", "directories_enabled", "workload_lab_enabled",
+                    "insights_enabled"},
     }
     for gid, flags in want.items():
         guard = _guard_before(gid)
