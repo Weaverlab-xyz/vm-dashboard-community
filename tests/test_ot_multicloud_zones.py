@@ -272,7 +272,12 @@ def test_the_aws_teardown_can_still_find_the_group():
         "the AWS teardown does not read the recorded VPC id")
     assert "ot_zone_vpc_id" in _fn_body(_OT, "_wire_zones_aws"), (
         "the wiring does not record the VPC id it resolved")
-    assert "subnet_vpc_id" in _read(_AWS), "aws_service has no subnet -> VPC resolver"
+    # The resolver lives in a module split out of aws_service (aws_service re-exports it),
+    # so look for its definition in the whole family, not the bare name in one file.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _service_src import service_source
+    assert "async def subnet_vpc_id(" in service_source("aws_service"), (
+        "aws_service has no subnet -> VPC resolver")
 
 
 # ── The zone can always name the Gateway ─────────────────────────────────────

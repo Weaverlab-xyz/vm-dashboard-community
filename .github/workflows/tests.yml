@@ -421,7 +421,10 @@ jobs:
       postgres:
         # Pinned to the major version the deployment targets. A major bump belongs in
         # its own change, next to whatever else it breaks.
-        image: postgres:16-alpine
+        # Pulled from GHCR, not Docker Hub: a service container is pulled before any step
+        # runs, so it cannot log in, and Hub throttles anonymous pulls from shared runner
+        # IPs. mirror-images.yml keeps this tag current.
+        image: ghcr.io/weaverlab-xyz/mirror/postgres:16-alpine
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test

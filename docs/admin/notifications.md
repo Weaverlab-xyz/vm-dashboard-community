@@ -101,11 +101,41 @@ endpoint at the ticket system's inbound webhook (ServiceNow scripted REST or Flo
 automation, or a forwarder) and the request lands in the queue approvers already watch, with
 the job id, type, requester, scheduled time and a link to the job.
 
-**Approving is still done in the dashboard**, by someone with the change-approval
-permission, through `POST /api/change-windows/approvals/{job_id}` or the Jobs page. Closing
-the ticket does not approve the change: there is no inbound callback, because one would
-need its own credential able to release changes. Recording the ticket number against the
-approval is a follow-up.
+### Approving from the ticket
+
+Approval can also come back from the ticket system, so closing the ticket releases the change.
+When the ticket's own approval completes, have it call:
+
+```
+POST /api/change-windows/approvals/{job_id}/ticket
+X-Dashboard-Timestamp: <unix seconds>
+X-Dashboard-Signature: sha256=<hex>
+
+{"ticket": "CHG0012345", "approver": "jane.doe", "status": "approved"}
+```
+
+The signature is the one the dashboard puts on what it sends: HMAC-SHA256, keyed with that
+endpoint's secret, over `"<timestamp>." + <raw body>`. There is no dashboard login and no new
+setting; what may call it is narrow on purpose:
+
+- **The endpoint's own secret.** The endpoint must be `custom` format (the only signed one),
+  have a secret, and list `job.awaiting_approval` by name.
+- **Only for a change that was sent to that endpoint.** Anything else answers `404`, whether it
+  exists or not, so a signed caller learns nothing about changes that are not its own.
+- **Not the requester.** An `approver` matching the requester's username or email is refused
+  (`403`) unless an administrator has allowed self-approval. The approver's name comes from the
+  ticket system and is exactly as trustworthy as its signature, so protect that secret like one
+  that can release changes, because it can.
+- **Five-minute window** on the timestamp; a replay inside it just finds the change already
+  approved and changes nothing.
+- **`"status": "rejected"` (or anything but `approved`) releases nothing.** It is audited and the
+  change keeps waiting.
+
+The approver of record becomes `jane.doe via CHG0012345`, the ticket number is kept on the job,
+and `change_approved` in the [audit log](audit-log.md) carries `via: ticket`.
+
+Approving in the dashboard works as before, through
+`POST /api/change-windows/approvals/{job_id}` or the Jobs page.
 
 ---
 

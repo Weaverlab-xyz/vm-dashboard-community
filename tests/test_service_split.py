@@ -43,7 +43,8 @@ _PKG = "web_dashboard.services"
 _SPLITS = {
     "azure_service": ("azure_run_command", "azure_image_promote", "azure_managed_nodes",
                       "azure_ot_zoning", "azure_aci_runners"),
-    "aws_service": ("aws_image_promote", "aws_ecs_runners", "aws_jumpoint", "aws_container_nodes"),
+    "aws_service": ("aws_image_promote", "aws_ecs_runners", "aws_jumpoint", "aws_container_nodes",
+                    "aws_vpc", "aws_images"),
     "cloud_database_service": ("clouddb_tf_inputs", "clouddb_views", "clouddb_entitle", "clouddb_fa_sql",
                                "clouddb_ps_onboarding", "clouddb_provision", "clouddb_teardown"),
     "gcp_service": ("gcp_image_promote", "gcp_cloud_run_runners", "gcp_cloudsql", "gcp_cloud_run_jobs",

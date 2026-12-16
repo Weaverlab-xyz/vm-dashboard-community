@@ -222,6 +222,10 @@ class Settings(BaseSettings):
     # than the identifiers the deploy jobs name, which is more cloud calls and, on a large
     # estate, a great many more rows. Discovered VMs can be powered, never destroyed.
     cloud_unmanaged_discovery_enabled: bool = False
+    # Read-only list of IAM users' access keys (id, age, last use -- never the secret) that
+    # this dashboard did not create. Off by default because it reads IAM for the whole
+    # account. See docs/design/cloud-identity-discovery.md.
+    cloud_identity_discovery_enabled: bool = False
     admission_control_enabled: bool = False
     admission_gated_actions: str = ""          # e.g. aws:ec2:deploy,clouddb:provision
     admission_allowed_regions: str = ""        # allow-list; empty = no region restriction

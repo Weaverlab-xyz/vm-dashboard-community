@@ -16,12 +16,12 @@ The packages route is read-only on purpose. It never triggers a build
 each package is dropped from the response: a 30-minute bearer URL to the customer's agent has
 no business in a page.
 
-POST /api/pov/managed/{env_id}/epml/activate   queue an activation on one guest
+POST /api/pov/managed/{env_id}/epml/activate   queue an activation (optionally an install first) on one guest
 
 The only write. It returns a job id and nothing else: a token activates any host against the
 customer's site, so it is minted per run on the server, inside the control-node agent's
 bundle fetch (``services/pov_epml_agent``), and is never in a request, a response, the job
-row or a browser.
+row or a browser. The same holds for the pre-signed package URLs an install run uses.
 """
 from fastapi import Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -83,6 +83,9 @@ async def list_epml_packages(env_id: str, db: Session = Depends(get_db),
 class ActivateRequest(BaseModel):
     """The guest to activate. A name, not an address: the guest-step list is keyed on it."""
     vm_name: str
+    # Fetch the agent package from the customer's site and install it first, when the guest
+    # does not have it. Off by default: activation alone never downloads anything.
+    install: bool = False
 
 
 @router.post("/managed/{env_id}/epml/activate", status_code=202,
@@ -99,7 +102,7 @@ def activate_epml_agent(env_id: str, payload: ActivateRequest,
         raise HTTPException(status_code=409, detail=why)
     try:
         job = pov_epml_agent.queue(
-            db, env, vm_name=payload.vm_name,
+            db, env, vm_name=payload.vm_name, install=payload.install,
             created_by=getattr(current_user, "username", None))
     except pov_epml_agent.PovEpmlError as exc:
         # 409 with the remedy passed through: choose a tenant, open the guest, press Rebuild

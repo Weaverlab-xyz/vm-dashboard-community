@@ -484,47 +484,37 @@ async def get_ssh_private_key_from_secret(region: str, secret_name: str) -> str:
     return priv.strip() if priv else ""
 
 
-# ── AMI operations ─────────────────────────────────────────────────────────────
-
-def _list_amis_sync(region: str) -> list:
-    ec2 = _get_ec2(region)
-    resp = ec2.describe_images(Owners=["self"])
-    images = resp.get("Images", [])
-    # Sort newest first
-    images.sort(key=lambda x: x.get("CreationDate", ""), reverse=True)
-    return [_format_ami(img) for img in images]
-
-
-def _format_ami(img: dict) -> dict:
-    name = img.get("Name", "")
-    tags = {t["Key"]: t["Value"] for t in img.get("Tags", [])}
-    return {
-        "ami_id": img["ImageId"],
-        "name": name or tags.get("Name", img["ImageId"]),
-        "description": img.get("Description", ""),
-        "state": img.get("State", ""),
-        "creation_date": img.get("CreationDate", ""),
-        "architecture": img.get("Architecture", ""),
-        "virtualization_type": img.get("VirtualizationType", ""),
-        "root_device_type": img.get("RootDeviceType", ""),
-        "platform": img.get("Platform", "linux"),
-        "size_gb": sum(
-            bdm.get("Ebs", {}).get("VolumeSize", 0)
-            for bdm in img.get("BlockDeviceMappings", [])
-        ),
-        "ena_support": img.get("EnaSupport", False),
-        "tags": tags,
-    }
-
-
-async def list_amis(region: str) -> list:
-    """Return all AMIs owned by the account."""
-    try:
-        return await _to_thread(_list_amis_sync, region)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to list AMIs: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured. Check ~/.aws/credentials or environment variables.")
+# ── Moved to aws_images.py ──
+# Re-exported so every `aws_service.NAME` (private ones included) still resolves. The
+# code there reaches the shared helpers THROUGH this module at call time, so a test
+# that patches one here still reaches it.
+from .aws_images import (  # noqa: E402,F401
+    AMI_FAMILIES,
+    _AMI_CARRY_FORWARD,
+    _COMMUNITY_AMI_SOURCES,
+    _FREE_TIER_NOTE,
+    _ami_bdms_for_register,
+    _ami_register_kwargs,
+    _copy_ami_sync,
+    _create_image_sync,
+    _deregister_ami_sync,
+    _describe_ami_sync,
+    _find_ami_by_family_sync,
+    _format_ami,
+    _get_ami_status_sync,
+    _list_amis_sync,
+    _register_with_ena_sync,
+    _search_community_amis_sync,
+    copy_ami,
+    create_image_from_instance,
+    deregister_ami,
+    describe_ami,
+    enable_ena_support,
+    find_ami_by_family,
+    get_ami_status,
+    list_amis,
+    search_community_amis,
+)
 
 
 # ── EC2 instance operations ────────────────────────────────────────────────────
@@ -616,6 +606,24 @@ async def list_all_instances(region: str) -> list:
         return await _to_thread(_list_all_instances_sync, region)
     except ClientError as e:
         raise AWSError(f"Could not list instances in {region}: {e}") from e
+
+
+async def list_iam_access_keys() -> dict:
+    """Every IAM user's access keys as ``cloud_identity_discovery.listing`` output.
+
+    Read-only. IAM is global, so no region is passed. A refused call comes back as the
+    listing's ``no_permission`` state rather than an exception or an empty success.
+    """
+    from datetime import datetime, timezone
+    from . import cloud_identity_discovery as cid
+
+    def _run():
+        return cid.list_aws_keys_sync(aws_client("iam"), datetime.now(timezone.utc))
+
+    try:
+        return await _to_thread(_run)
+    except (BotoCoreError, NoCredentialsError) as e:
+        raise AWSError(f"AWS error: {e}") from e
 
 
 async def describe_instances(region: str, instance_ids: list) -> list:
@@ -1191,145 +1199,39 @@ async def find_instances_by_name_tags(region: str, *, name_tags: list, states: l
         raise AWSError("AWS credentials not configured.")
 
 
-# ── NAT instance primitives (shared on-demand egress; see nat_instance_service) ──
-
-def _find_nat_ami_sync(region: str, arch: str) -> str:
-    ec2 = _get_ec2(region)
-    resp = ec2.describe_images(
-        Owners=["amazon"],  # AL2023 is published under the "amazon" owner alias
-        Filters=[
-            {"Name": "name", "Values": [f"al2023-ami-2023.*-kernel-*-{arch}"]},
-            {"Name": "state", "Values": ["available"]},
-            {"Name": "architecture", "Values": [arch]},
-        ],
-    )
-    imgs = sorted(resp.get("Images", []), key=lambda i: i.get("CreationDate", ""), reverse=True)
-    if not imgs:
-        raise AWSError(f"No available AL2023 {arch} AMI found in {region}")
-    return imgs[0]["ImageId"]
-
-
-async def find_nat_ami(region: str, arch: str = "arm64") -> str:
-    """Newest Amazon Linux 2023 AMI id for ``arch`` via DescribeImages — mirrors
-    the EKS module's data.aws_ami.nat and avoids needing an ssm:GetParameter grant."""
-    try:
-        return await _to_thread(_find_nat_ami_sync, region, arch)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to resolve NAT AMI: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-# OS-family → newest-AMI resolution for the Packer "Build Image" path. The GCP
-# build takes a source image *family* (debian-12) and Compute Engine resolves it;
-# EC2 has no equivalent, so this map is ours — the same publisher owners/name
-# patterns the community-AMI browser uses, pinned per family so a build recipe
-# ("source family debian-12") works identically on both clouds. ssh_username is
-# the image's canonical login user: Debian AMIs use `admin`, not ec2-user.
-AMI_FAMILIES = {
-    "debian-12":    {"owners": ["136693071363"], "name": "debian-12-amd64-*",
-                     "ssh_username": "admin"},
-    "debian-13":    {"owners": ["136693071363"], "name": "debian-13-amd64-*",
-                     "ssh_username": "admin"},
-    "ubuntu-22.04": {"owners": ["099720109477"],
-                     "name": "ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*",
-                     "ssh_username": "ubuntu"},
-    "ubuntu-24.04": {"owners": ["099720109477"],
-                     "name": "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*",
-                     "ssh_username": "ubuntu"},
-    "al2023":       {"owners": ["amazon"], "name": "al2023-ami-2023.*-kernel-*-x86_64",
-                     "ssh_username": "ec2-user"},
-    # Windows: no SSH user. The build connects over WinRM as Administrator, with the
-    # password Packer reads back from GetPasswordData (generate_aws_windows_template).
-    "windows-server-2022": {"owners": ["amazon"],
-                            "name": "Windows_Server-2022-English-Full-Base-*",
-                            "ssh_username": "", "os_type": "Windows"},
-}
-
-
-def _find_ami_by_family_sync(region: str, family: str) -> dict:
-    spec = AMI_FAMILIES.get((family or "").strip().lower())
-    if not spec:
-        raise AWSError(
-            f"unknown source AMI family {family!r} — one of {', '.join(sorted(AMI_FAMILIES))}")
-    ec2 = _get_ec2(region)
-    resp = ec2.describe_images(
-        Owners=spec["owners"],
-        Filters=[
-            {"Name": "name", "Values": [spec["name"]]},
-            {"Name": "state", "Values": ["available"]},
-            {"Name": "architecture", "Values": ["x86_64"]},
-        ],
-    )
-    imgs = sorted(resp.get("Images", []), key=lambda i: i.get("CreationDate", ""), reverse=True)
-    if not imgs:
-        raise AWSError(f"no available {family} AMI found in {region}")
-    return {"ami_id": imgs[0]["ImageId"], "name": imgs[0].get("Name", ""),
-            "ssh_username": spec["ssh_username"],
-            "os_type": spec.get("os_type", "Linux")}
-
-
-async def find_ami_by_family(region: str, family: str) -> dict:
-    """Newest public AMI for an OS family (``AMI_FAMILIES``) via DescribeImages.
-    Returns ``{ami_id, name, ssh_username}``."""
-    try:
-        return await _to_thread(_find_ami_by_family_sync, region, family)
-    except AWSError:
-        raise
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to resolve {family} AMI: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _run_nat_instance_sync(
-    region: str, ami_id: str, instance_type: str, subnet_id: str,
-    security_group_ids: list, user_data: str, name_tag: str,
-) -> dict:
-    ec2 = _get_ec2(region)
-    tags = [
-        {"Key": "Name", "Value": name_tag},
-        # managed-by matches dashboard EC2 instances so the sandbox VPC
-        # sweep / rollback cleans the NAT up too.
-        {"Key": "managed-by", "Value": "vm-dashboard"},
-    ]
-    resp = ec2.run_instances(
-        ImageId=ami_id,
-        InstanceType=instance_type,
-        MinCount=1,
-        MaxCount=1,
-        # Auto-assigned public IP (NOT an EIP) so egress works with zero standing
-        # cost — the instance is terminated when the last VM is destroyed. No
-        # IamInstanceProfile: a NAT instance needs no AWS API access.
-        NetworkInterfaces=[{
-            "DeviceIndex": 0,
-            "SubnetId": subnet_id,
-            "Groups": security_group_ids,
-            "AssociatePublicIpAddress": True,
-        }],
-        UserData=user_data,  # boto3 base64-encodes for run_instances
-        BlockDeviceMappings=_root_bdm_sync(region, ami_id),
-        TagSpecifications=[{"ResourceType": "instance", "Tags": tags},
-                           _volume_tag_spec(tags)],
-    )
-    inst = resp["Instances"][0]
-    return {"instance_id": inst["InstanceId"], "state": inst["State"]["Name"]}
-
-
-async def run_nat_instance(
-    region: str, *, ami_id: str, instance_type: str, subnet_id: str,
-    security_group_ids: list, user_data: str, name_tag: str,
-) -> dict:
-    """Launch the shared NAT instance (auto public IP, no instance profile, no EIP)."""
-    try:
-        return await _to_thread(
-            _run_nat_instance_sync, region, ami_id, instance_type, subnet_id,
-            security_group_ids, user_data, name_tag,
-        )
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to launch NAT instance: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
+# ── Moved to aws_vpc.py ──
+# Re-exported so every `aws_service.NAME` (private ones included) still resolves. The
+# code there reaches the shared helpers THROUGH this module at call time, so a test
+# that patches one here still reaches it.
+from .aws_vpc import (  # noqa: E402,F401
+    _assign_secondary_private_ips_sync,
+    _default_route_target_sync,
+    _delete_default_route_sync,
+    _ensure_nat_security_group_sync,
+    _find_nat_ami_sync,
+    _get_instance_primary_eni_sync,
+    _run_nat_instance_sync,
+    _set_source_dest_check_sync,
+    _subnet_auto_assigns_public_ips_sync,
+    _subnet_availability_zone_sync,
+    _subnet_cidr_sync,
+    _subnet_network_sync,
+    _subnet_vpc_id_sync,
+    _upsert_default_route_via_eni_sync,
+    assign_secondary_private_ips,
+    delete_default_route,
+    ensure_nat_security_group,
+    find_nat_ami,
+    get_instance_primary_eni,
+    run_nat_instance,
+    set_source_dest_check,
+    subnet_auto_assigns_public_ips,
+    subnet_availability_zone,
+    subnet_cidr,
+    subnet_network,
+    subnet_vpc_id,
+    upsert_default_route_via_eni,
+)
 
 
 # ── Shared by the managed nodes and their security groups ──────────────────────
@@ -1407,315 +1309,6 @@ def _volume_tag_spec(tags: list) -> dict:
     invisible to cost allocation — it lands in the "unattributed" bucket with no owner,
     which is exactly what made the two dead volumes in this account untraceable."""
     return {"ResourceType": "volume", "Tags": tags}
-
-
-def _subnet_auto_assigns_public_ips_sync(region: str, subnet_id: str) -> Optional[bool]:
-    ec2 = _get_ec2(region)
-    subnets = ec2.describe_subnets(SubnetIds=[subnet_id]).get("Subnets") or []
-    if not subnets:
-        return None
-    return bool(subnets[0].get("MapPublicIpOnLaunch"))
-
-
-async def subnet_auto_assigns_public_ips(region: str, subnet_id: str) -> Optional[bool]:
-    """Whether ``subnet_id`` hands its instances a public IP at launch.
-
-    EC2 has no per-instance external-IP switch the way GCE and Azure do -- the
-    subnet's MapPublicIpOnLaunch decides -- so this is the only way to know, before
-    launching, whether an instance will come up addressable from the internet.
-
-    ``None`` means "could not tell" (no such subnet, or the read failed): callers
-    must treat that as unknown rather than as either answer, because both a false
-    refusal and a false all-clear are worse than saying so.
-    """
-    try:
-        return await _to_thread(_subnet_auto_assigns_public_ips_sync, region, subnet_id)
-    except (ClientError, BotoCoreError) as e:
-        logger.warning("could not read subnet %s in %s: %s", subnet_id, region, e)
-        return None
-
-
-def _subnet_vpc_id_sync(region: str, subnet_id: str) -> str:
-    ec2 = _get_ec2(region)
-    subnets = ec2.describe_subnets(SubnetIds=[subnet_id]).get("Subnets") or []
-    return subnets[0].get("VpcId", "") if subnets else ""
-
-
-async def subnet_vpc_id(region: str, subnet_id: str) -> str:
-    """The VPC a subnet belongs to, or ``""``.
-
-    A security group is created IN a VPC, and nothing on an EC2 deploy's job row
-    records which one -- only the subnet. Rather than add a field to every deploy, the
-    one caller that needs it (the OT zone) resolves it here and records the answer on
-    its own row so teardown does not have to ask again.
-    """
-    if not subnet_id:
-        return ""
-    try:
-        return await _to_thread(_subnet_vpc_id_sync, region, subnet_id)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to resolve the VPC for {subnet_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _subnet_availability_zone_sync(region: str, subnet_id: str) -> str:
-    ec2 = _get_ec2(region)
-    subnets = ec2.describe_subnets(SubnetIds=[subnet_id]).get("Subnets") or []
-    return (subnets[0].get("AvailabilityZone") if subnets else "") or ""
-
-
-async def subnet_availability_zone(region: str, subnet_id: str) -> str:
-    """The AZ a subnet lives in.
-
-    A data volume is zonal and may only be attached inside one AZ, so this is the only
-    AZ a new one may be created in -- guessing would produce a volume the instance can
-    never mount, which surfaces as a mount failure at boot rather than an API error.
-    """
-    try:
-        az = await _to_thread(_subnet_availability_zone_sync, region, subnet_id)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to read subnet {subnet_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-    if not az:
-        raise AWSError(f"Subnet {subnet_id} was not found in {region}, so the node's "
-                       f"data volume has no availability zone to be created in.")
-    return az
-
-
-def _subnet_cidr_sync(region: str, subnet_id: str) -> str:
-    ec2 = _get_ec2(region)
-    subnets = ec2.describe_subnets(SubnetIds=[subnet_id]).get("Subnets") or []
-    return (subnets[0].get("CidrBlock") if subnets else "") or ""
-
-
-async def subnet_cidr(region: str, subnet_id: str) -> str:
-    """The IPv4 CIDR of a subnet, or "" — the range a network-tunnel address pool is
-    carved out of. Best-effort on purpose: a pool we cannot derive must not stop the
-    Gateway from coming up, so this returns "" rather than raising (unlike its sibling
-    ``subnet_availability_zone``, where a wrong answer creates an unmountable volume).
-    """
-    try:
-        return await _to_thread(_subnet_cidr_sync, region, subnet_id)
-    except (ClientError, BotoCoreError, NoCredentialsError) as e:
-        logger.warning("tunnel-pool: cannot read subnet %s in %s: %s", subnet_id, region, e)
-        return ""
-
-
-def _subnet_network_sync(region: str, subnet_id: str) -> dict:
-    ec2 = _get_ec2(region)
-    subnets = ec2.describe_subnets(SubnetIds=[subnet_id]).get("Subnets") or []
-    if not subnets:
-        return {}
-    s = subnets[0]
-    vpc_id = s.get("VpcId") or ""
-    vpc_cidrs = []
-    if vpc_id:
-        for vpc in ec2.describe_vpcs(VpcIds=[vpc_id]).get("Vpcs") or []:
-            for a in vpc.get("CidrBlockAssociationSet") or []:
-                if (a.get("CidrBlockState") or {}).get("State", "associated") == "associated":
-                    vpc_cidrs.append(a.get("CidrBlock") or "")
-            if not vpc_cidrs and vpc.get("CidrBlock"):
-                vpc_cidrs.append(vpc["CidrBlock"])
-    name = next((t.get("Value") for t in s.get("Tags") or [] if t.get("Key") == "Name"), "")
-    return {"subnet_cidrs": [s.get("CidrBlock") or ""], "subnet_name": name or subnet_id,
-            "network_name": vpc_id, "network_cidrs": vpc_cidrs}
-
-
-async def subnet_network(region: str, subnet_id: str) -> dict:
-    """A subnet's IPv4 range and its VPC's, for a form to suggest:
-    ``{"subnet_cidrs", "subnet_name", "network_name", "network_cidrs"}``, or ``{}`` when
-    the subnet does not exist. Raises AWSError when it cannot be read."""
-    try:
-        return await _to_thread(_subnet_network_sync, region, subnet_id)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to read subnet {subnet_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _assign_secondary_private_ips_sync(region: str, eni_id: str,
-                                       ips: list) -> list:
-    ec2 = _get_ec2(region)
-    resp = ec2.describe_network_interfaces(NetworkInterfaceIds=[eni_id])
-    enis = resp.get("NetworkInterfaces") or []
-    if not enis:
-        return []
-    have = {a.get("PrivateIpAddress") for a in (enis[0].get("PrivateIpAddresses") or [])}
-    missing = [ip for ip in ips if ip not in have]
-    if not missing:
-        return list(ips)
-    # AllowReassignment=False so we never steal an address off a live host; a
-    # collision raises and the caller degrades to "no network tunnel here".
-    ec2.assign_private_ip_addresses(
-        NetworkInterfaceId=eni_id, PrivateIpAddresses=missing, AllowReassignment=False)
-    return list(ips)
-
-
-async def assign_secondary_private_ips(region: str, eni_id: str, ips: list) -> list:
-    """Register ``ips`` as SECONDARY private addresses on ``eni_id``; return the pool
-    actually present afterwards.
-
-    This is the AWS half of a PRA **Network Tunnel**: the Gateway leases one of these
-    to the operator and ARPs to check the fabric knows it. An address VPC has never
-    heard of gets no reply and the agent refuses the lease.
-
-    Additive and idempotent — only MISSING addresses are assigned, and the primary is
-    never touched. **Never fatal**: protocol tunnels, Web Jumps and every other Gateway
-    function work without a pool, so a failure is logged (with the addresses, so the
-    operator can do it by hand) and reported as an empty pool.
-    """
-    if not ips:
-        return []
-    try:
-        return await _to_thread(_assign_secondary_private_ips_sync, region, eni_id, ips)
-    except (ClientError, BotoCoreError, NoCredentialsError) as e:
-        logger.warning("tunnel-pool: could not assign %s to %s: %s",
-                       ", ".join(ips), eni_id, e)
-        return []
-
-
-def _set_source_dest_check_sync(region: str, instance_id: str, value: bool) -> None:
-    ec2 = _get_ec2(region)
-    ec2.modify_instance_attribute(InstanceId=instance_id, SourceDestCheck={"Value": value})
-
-
-async def set_source_dest_check(region: str, instance_id: str, value: bool) -> None:
-    """Toggle an instance's source/dest check (must be False to route/NAT)."""
-    try:
-        await _to_thread(_set_source_dest_check_sync, region, instance_id, value)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to set source/dest check on {instance_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _get_instance_primary_eni_sync(region: str, instance_id: str) -> str:
-    ec2 = _get_ec2(region)
-    # A just-launched instance is eventually consistent — describe_instances by id
-    # can briefly raise InvalidInstanceID.NotFound (or return no ENI yet). Retry
-    # past the lag so the NAT route can be attached right after launch.
-    import time
-    last_err = None
-    for _ in range(8):  # ~20s budget
-        try:
-            resp = ec2.describe_instances(InstanceIds=[instance_id])
-            for r in resp.get("Reservations", []):
-                for i in r.get("Instances", []):
-                    for eni in i.get("NetworkInterfaces", []):
-                        if eni.get("Attachment", {}).get("DeviceIndex") == 0:
-                            return eni["NetworkInterfaceId"]
-        except ClientError as e:
-            if "InvalidInstanceID.NotFound" not in str(e):
-                raise
-            last_err = e
-        time.sleep(2.5)
-    raise AWSError(f"No primary ENI found for instance {instance_id}"
-                   + (f" (last: {last_err})" if last_err else ""))
-
-
-async def get_instance_primary_eni(region: str, instance_id: str) -> str:
-    """Return the DeviceIndex-0 ENI id of an instance — the NAT route target."""
-    try:
-        return await _to_thread(_get_instance_primary_eni_sync, region, instance_id)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to get primary ENI for {instance_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _default_route_target_sync(region: str, rt_id: str) -> str | None:
-    ec2 = _get_ec2(region)
-    resp = ec2.describe_route_tables(RouteTableIds=[rt_id])
-    for rt in resp.get("RouteTables", []):
-        for rte in rt.get("Routes", []):
-            if rte.get("DestinationCidrBlock") == "0.0.0.0/0":
-                return (rte.get("NetworkInterfaceId") or rte.get("NatGatewayId")
-                        or rte.get("GatewayId"))
-    return None
-
-
-def _upsert_default_route_via_eni_sync(region: str, rt_id: str, eni_id: str) -> None:
-    ec2 = _get_ec2(region)
-    current = _default_route_target_sync(region, rt_id)
-    if current == eni_id:
-        return  # already correct
-    if current is None:
-        ec2.create_route(RouteTableId=rt_id, DestinationCidrBlock="0.0.0.0/0",
-                         NetworkInterfaceId=eni_id)
-    else:
-        # Stale target (e.g. NAT was replaced) — repoint it.
-        ec2.replace_route(RouteTableId=rt_id, DestinationCidrBlock="0.0.0.0/0",
-                          NetworkInterfaceId=eni_id)
-
-
-async def upsert_default_route_via_eni(region: str, rt_id: str, eni_id: str) -> None:
-    """Ensure ``rt_id`` has ``0.0.0.0/0 -> eni_id`` (create / replace-if-stale / no-op)."""
-    try:
-        await _to_thread(_upsert_default_route_via_eni_sync, region, rt_id, eni_id)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to set default route on {rt_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _delete_default_route_sync(region: str, rt_id: str) -> None:
-    ec2 = _get_ec2(region)
-    try:
-        ec2.delete_route(RouteTableId=rt_id, DestinationCidrBlock="0.0.0.0/0")
-    except ClientError as e:
-        if "InvalidRoute.NotFound" not in str(e):
-            raise
-
-
-async def delete_default_route(region: str, rt_id: str) -> None:
-    """Delete the ``0.0.0.0/0`` route from ``rt_id`` (no-op if already absent)."""
-    try:
-        await _to_thread(_delete_default_route_sync, region, rt_id)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to delete default route on {rt_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _ensure_nat_security_group_sync(region: str, vpc_id: str, vpc_cidr: str, name: str) -> str:
-    ec2 = _get_ec2(region)
-    resp = ec2.describe_security_groups(Filters=[
-        {"Name": "group-name", "Values": [name]},
-        {"Name": "vpc-id", "Values": [vpc_id]},
-    ])
-    if resp.get("SecurityGroups"):
-        return resp["SecurityGroups"][0]["GroupId"]
-    sg = ec2.create_security_group(
-        GroupName=name,
-        Description="NAT instance - ingress from this VPC, egress all",
-        VpcId=vpc_id,
-        TagSpecifications=[{
-            "ResourceType": "security-group",
-            "Tags": [{"Key": "Name", "Value": name},
-                     {"Key": "managed-by", "Value": "vm-dashboard"}],
-        }],
-    )
-    sg_id = sg["GroupId"]
-    # Ingress: all protocols from the VPC (forwarded traffic from private VMs).
-    # Egress: default 0.0.0.0/0 all is present on create — leave it.
-    ec2.authorize_security_group_ingress(
-        GroupId=sg_id,
-        IpPermissions=[{"IpProtocol": "-1", "IpRanges": [{"CidrIp": vpc_cidr}]}],
-    )
-    return sg_id
-
-
-async def ensure_nat_security_group(region: str, *, vpc_id: str, vpc_cidr: str, name: str) -> str:
-    """Find-or-create the NAT SG (ingress all from ``vpc_cidr``, egress all).
-    Fallback for sandboxes that predate the script pre-creating it."""
-    try:
-        return await _to_thread(_ensure_nat_security_group_sync, region, vpc_id, vpc_cidr, name)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to ensure NAT security group: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
 
 
 # ── SSM interface VPC-endpoint primitives (on-demand private-subnet SSM; see
@@ -2668,146 +2261,6 @@ async def get_db_options(region: str) -> dict:
         raise AWSError("AWS credentials not configured.")
 
 
-# ── Community AMI search ──────────────────────────────────────────────────────
-
-# Well-known free-tier-compatible AMI owners and name patterns.
-# AWS does not tag AMIs as "free tier" — eligibility is determined by instance
-# type (t2.micro / t3.micro).  These owners publish the images most commonly
-# used with free-tier instances.
-_COMMUNITY_AMI_SOURCES = {
-    "amazon-linux": {
-        "owners": ["amazon"],
-        "filters": [
-            {"Name": "name", "Values": ["al2023-ami-*-x86_64", "amzn2-ami-hvm-*-x86_64-gp2"]},
-            {"Name": "state", "Values": ["available"]},
-            {"Name": "architecture", "Values": ["x86_64"]},
-        ],
-        "os_type": "amazon-linux",
-    },
-    "ubuntu": {
-        "owners": ["099720109477"],   # Canonical
-        "filters": [
-            {"Name": "name", "Values": ["ubuntu/images/hvm-ssd/ubuntu-*-amd64-server-*",
-                                        "ubuntu/images/hvm-ssd-gp3/ubuntu-*-amd64-server-*"]},
-            {"Name": "state", "Values": ["available"]},
-            {"Name": "architecture", "Values": ["x86_64"]},
-        ],
-        "os_type": "ubuntu",
-    },
-    "debian": {
-        "owners": ["136693071363"],   # Debian
-        "filters": [
-            {"Name": "name", "Values": ["debian-*-amd64-*"]},
-            {"Name": "state", "Values": ["available"]},
-            {"Name": "architecture", "Values": ["x86_64"]},
-        ],
-        "os_type": "debian",
-    },
-}
-
-_FREE_TIER_NOTE = "Compatible with t2.micro / t3.micro (free tier)"
-
-
-def _search_community_amis_sync(region: str, os_filter: Optional[str]) -> list:
-    ec2 = _get_ec2(region)
-    sources = (
-        [_COMMUNITY_AMI_SOURCES[os_filter]]
-        if os_filter and os_filter in _COMMUNITY_AMI_SOURCES
-        else list(_COMMUNITY_AMI_SOURCES.values())
-    )
-
-    results = []
-    for src in sources:
-        resp = ec2.describe_images(Owners=src["owners"], Filters=src["filters"])
-        images = resp.get("Images", [])
-        images.sort(key=lambda x: x.get("CreationDate", ""), reverse=True)
-        for img in images[:20]:
-            entry = _format_ami(img)
-            entry["os_type"] = src["os_type"]
-            entry["free_tier_note"] = _FREE_TIER_NOTE
-            results.append(entry)
-
-    results.sort(key=lambda x: x.get("creation_date", ""), reverse=True)
-    return results
-
-
-async def search_community_amis(region: str, os_filter: Optional[str] = None) -> list:
-    """Return free-tier-compatible community AMIs (Amazon Linux, Ubuntu, Debian)."""
-    try:
-        return await _to_thread(_search_community_amis_sync, region, os_filter)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to search community AMIs: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _copy_ami_sync(
-    region: str,
-    source_ami_id: str,
-    name: str,
-    description: str,
-) -> str:
-    """Copy a public AMI into this account. Returns the new AMI ID (state: pending)."""
-    ec2 = _get_ec2(region)
-    resp = ec2.copy_image(
-        Name=name,
-        Description=description or f"Copied from {source_ami_id}",
-        SourceImageId=source_ami_id,
-        SourceRegion=region,
-    )
-    new_ami_id = resp["ImageId"]
-    # Tag immediately so we can identify it later
-    ec2.create_tags(
-        Resources=[new_ami_id],
-        Tags=[
-            {"Key": "managed-by", "Value": "vm-dashboard"},
-            {"Key": "CopiedFrom", "Value": source_ami_id},
-            {"Key": "Name", "Value": name},
-        ],
-    )
-    return new_ami_id
-
-
-async def copy_ami(
-    region: str,
-    source_ami_id: str,
-    name: str,
-    description: str = "",
-) -> str:
-    """Copy a community AMI into the account. Returns the new AMI ID."""
-    try:
-        return await _to_thread(_copy_ami_sync, region, source_ami_id, name, description)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to copy AMI {source_ami_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _get_ami_status_sync(region: str, ami_id: str) -> dict:
-    ec2 = _get_ec2(region)
-    resp = ec2.describe_images(ImageIds=[ami_id])
-    images = resp.get("Images", [])
-    if not images:
-        return {"ami_id": ami_id, "state": "not-found", "name": ""}
-    img = images[0]
-    return {
-        "ami_id": ami_id,
-        "state": img.get("State", ""),
-        "name": img.get("Name", ""),
-        "state_reason": img.get("StateReason", {}).get("Message", ""),
-    }
-
-
-async def get_ami_status(region: str, ami_id: str) -> dict:
-    """Poll the state of an AMI (used during copy to check for 'available')."""
-    try:
-        return await _to_thread(_get_ami_status_sync, region, ami_id)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to get AMI status for {ami_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
 # ── ECS client (the gateway task moved to aws_jumpoint.py) ────────────────────
 
 def _get_ecs(region: str):
@@ -2833,30 +2286,6 @@ from .aws_ecs_runners import (  # noqa: E402,F401
 )
 
 
-def _describe_ami_sync(region: str, ami_id: str) -> dict:
-    ec2 = _get_ec2(region)
-    resp = ec2.describe_images(ImageIds=[ami_id])
-    images = resp.get("Images", [])
-    if not images:
-        return {"name": ami_id, "description": ""}
-    img = images[0]
-    return {
-        "name": img.get("Name", ami_id),
-        "description": img.get("Description", ""),
-        "platform": img.get("PlatformDetails", ""),
-    }
-
-
-async def describe_ami(region: str, ami_id: str) -> dict:
-    """Return name and description for a single AMI."""
-    try:
-        return await _to_thread(_describe_ami_sync, region, ami_id)
-    except (ClientError, BotoCoreError) as e:
-        return {"name": ami_id, "description": ""}
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
 def _describe_instance_detail_sync(region: str, instance_id: str) -> dict:
     """Return subnet_id and security_group_ids for a specific instance."""
     ec2 = _get_ec2(region)
@@ -2877,219 +2306,6 @@ async def describe_instance_detail(region: str, instance_id: str) -> dict:
         return await _to_thread(_describe_instance_detail_sync, region, instance_id)
     except (ClientError, BotoCoreError) as e:
         raise AWSError(f"Failed to describe instance {instance_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-def _deregister_ami_sync(region: str, ami_id: str,
-                         keep_snapshot_ids: Optional[list] = None) -> list[str]:
-    """Deregister an AMI and delete its backing snapshots. Returns list of deleted snapshot IDs.
-
-    ``keep_snapshot_ids`` holds back snapshots another AMI still references. EC2 would
-    refuse the delete anyway, but that arrives as a swallowed ClientError below — an
-    intent that important should not be expressed as a silently ignored failure.
-    """
-    ec2 = _get_ec2(region)
-    keep = set(keep_snapshot_ids or ())
-
-    # Collect snapshot IDs before deregistering
-    resp = ec2.describe_images(ImageIds=[ami_id], Owners=["self"])
-    images = resp.get("Images", [])
-    if not images:
-        raise AWSError(f"AMI {ami_id} not found or not owned by this account.")
-
-    snapshot_ids = [
-        mapping["Ebs"]["SnapshotId"]
-        for mapping in images[0].get("BlockDeviceMappings", [])
-        if "Ebs" in mapping and "SnapshotId" in mapping["Ebs"]
-        and mapping["Ebs"]["SnapshotId"] not in keep
-    ]
-
-    ec2.deregister_image(ImageId=ami_id)
-
-    deleted_snapshots = []
-    for snap_id in snapshot_ids:
-        try:
-            ec2.delete_snapshot(SnapshotId=snap_id)
-            deleted_snapshots.append(snap_id)
-        except ClientError:
-            pass  # Snapshot may already be deleted or shared — skip silently
-
-    return deleted_snapshots
-
-
-async def deregister_ami(region: str, ami_id: str) -> list[str]:
-    """Deregister an AMI and delete its backing EBS snapshots."""
-    try:
-        return await _to_thread(_deregister_ami_sync, region, ami_id)
-    except AWSError:
-        raise
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to deregister AMI {ami_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-# ── Re-registering an AMI (rename, ENA, block-device fixes) ───────────────────
-#
-# register_image is the ONLY point at which an AMI's block-device mapping can be
-# set: import_image auto-generates one and copy_image has no mapping parameter at
-# all. Anything that has to correct a mapping therefore has to re-register.
-
-# Attributes describe_images reports that register_image can carry forward. Omitting
-# one silently downgrades the image rather than failing: a UEFI image re-registered
-# without BootMode comes back legacy-BIOS (and may not boot), and dropping
-# EnaSupport/SriovNetSupport quietly costs the network capability the source
-# advertised. copy_image preserved all of this implicitly; register_image sets only
-# what it is given, so the list has to be explicit.
-_AMI_CARRY_FORWARD = ("Architecture", "VirtualizationType", "EnaSupport",
-                      "SriovNetSupport", "BootMode", "TpmSupport", "ImdsSupport",
-                      "KernelId", "RamdiskId")
-
-
-def _ami_bdms_for_register(img: dict, *, pin_delete_on_termination: bool = False) -> list:
-    """Project an AMI's block-device mappings into register_image's accepted shape.
-
-    ``pin_delete_on_termination`` forces the ROOT device to die with its instance.
-    ImportImage and many Packer builders emit ``DeleteOnTermination: false``, which
-    strands an untagged root volume on every terminate — see ``_root_bdm_sync`` for
-    the launch-side half of the same defect. Only the root device is pinned: a data
-    disk in the mapping may be meant to outlive its instance, and this is not the
-    place to decide that.
-    """
-    root_dev = img.get("RootDeviceName", "")
-    bdms = []
-    for bdm in img.get("BlockDeviceMappings", []):
-        new_bdm: dict = {"DeviceName": bdm["DeviceName"]}
-        if "Ebs" in bdm:
-            ebs = bdm["Ebs"]
-            new_ebs: dict = {k: ebs[k] for k in
-                             ("SnapshotId", "VolumeSize", "VolumeType",
-                              "DeleteOnTermination") if k in ebs}
-            if ebs.get("Encrypted"):
-                new_ebs["Encrypted"] = True
-            if pin_delete_on_termination and bdm["DeviceName"] == root_dev:
-                new_ebs["DeleteOnTermination"] = True
-            new_bdm["Ebs"] = new_ebs
-        elif "VirtualName" in bdm:
-            new_bdm["VirtualName"] = bdm["VirtualName"]
-        bdms.append(new_bdm)
-    return bdms
-
-
-def _ami_register_kwargs(img: dict, *, name: str, description: str, bdms: list) -> dict:
-    """register_image kwargs that preserve everything describe_images reported."""
-    kwargs: dict = {
-        "Name": name,
-        "RootDeviceName": img.get("RootDeviceName", "/dev/sda1"),
-        "BlockDeviceMappings": bdms,
-    }
-    if description:
-        kwargs["Description"] = description
-    for key in _AMI_CARRY_FORWARD:
-        val = img.get(key)
-        if val:
-            kwargs[key] = val
-    return kwargs
-
-
-def _register_with_ena_sync(region: str, ami_id: str) -> str:
-    """Re-register an AMI from the same backing snapshot(s) with EnaSupport=True.
-    Returns the new AMI ID. The original AMI is left intact."""
-    ec2 = _get_ec2(region)
-
-    resp = ec2.describe_images(ImageIds=[ami_id], Owners=["self"])
-    images = resp.get("Images", [])
-    if not images:
-        raise AWSError(f"AMI {ami_id} not found or not owned by this account.")
-
-    img = images[0]
-    if img.get("EnaSupport"):
-        raise AWSError(f"AMI {ami_id} already has ENA enabled.")
-
-    # Pin the root disk while we're re-registering anyway: an ENA copy of an AMI
-    # that leaked its root volume would otherwise inherit the leak.
-    bdms = _ami_bdms_for_register(img, pin_delete_on_termination=True)
-
-    old_name = img.get("Name", ami_id)
-    new_name = (old_name[:124] + "-ena") if len(old_name) > 124 else (old_name + "-ena")
-
-    desc = img.get("Description")
-    kwargs = _ami_register_kwargs(
-        img, name=new_name, description=(desc + " (ENA enabled)") if desc else "",
-        bdms=bdms)
-    kwargs["EnaSupport"] = True
-
-    new_ami_id = ec2.register_image(**kwargs)["ImageId"]
-
-    ec2.create_tags(
-        Resources=[new_ami_id],
-        Tags=[
-            {"Key": "Name", "Value": new_name},
-            {"Key": "managed-by", "Value": "vm-dashboard"},
-            {"Key": "SourceAMI", "Value": ami_id},
-        ],
-    )
-    return new_ami_id
-
-
-async def enable_ena_support(region: str, ami_id: str) -> str:
-    """Re-register an AMI with EnaSupport=True (same backing snapshot, new AMI ID).
-    Returns the new AMI ID. The original AMI is left intact."""
-    try:
-        return await _to_thread(_register_with_ena_sync, region, ami_id)
-    except AWSError:
-        raise
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to enable ENA on {ami_id}: {e}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
-
-
-# ── Create image from running instance ────────────────────────────────────────
-
-def _create_image_sync(
-    region: str,
-    instance_id: str,
-    name: str,
-    description: str,
-    no_reboot: bool,
-) -> str:
-    """Create an AMI from a running instance. Returns the new AMI ID (state: pending)."""
-    ec2 = _get_ec2(region)
-    resp = ec2.create_image(
-        InstanceId=instance_id,
-        Name=name,
-        Description=description or f"Created from {instance_id}",
-        NoReboot=no_reboot,
-        TagSpecifications=[
-            {
-                "ResourceType": "image",
-                "Tags": [
-                    {"Key": "Name", "Value": name},
-                    {"Key": "managed-by", "Value": "vm-dashboard"},
-                    {"Key": "SourceInstance", "Value": instance_id},
-                ],
-            }
-        ],
-    )
-    return resp["ImageId"]
-
-
-async def create_image_from_instance(
-    region: str,
-    instance_id: str,
-    name: str,
-    description: str = "",
-    no_reboot: bool = True,
-) -> str:
-    """Create an AMI from a running EC2 instance. Returns the new AMI ID."""
-    try:
-        return await _to_thread(
-            _create_image_sync, region, instance_id, name, description, no_reboot
-        )
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to create image from {instance_id}: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
 

@@ -256,6 +256,7 @@ class FeaturesSetup(BaseModel):
     remote_agents_enabled: bool = False
     mcp_server_enabled: bool = False
     cloud_unmanaged_discovery_enabled: bool = False
+    cloud_identity_discovery_enabled: bool = False
     vm_spend_cap_enabled: bool = False
 
 
@@ -591,6 +592,8 @@ def _apply_config(payload: SetupPayload) -> None:
         "mcp_server_enabled":       "1" if payload.features.mcp_server_enabled else "0",
         "cloud_unmanaged_discovery_enabled":
             "1" if payload.features.cloud_unmanaged_discovery_enabled else "0",
+        "cloud_identity_discovery_enabled":
+            "1" if payload.features.cloud_identity_discovery_enabled else "0",
         "vm_spend_cap_enabled": "1" if payload.features.vm_spend_cap_enabled else "0",
     })
 
@@ -925,6 +928,17 @@ class CloudUnmanagedDiscoveryFeatureConfig(BaseModel):
 
     Keyed "cloud_unmanaged_discovery" so _feature_to_cfg_key derives
     `cloud_unmanaged_discovery_enabled`, the key config.py and feature_flags.flags() both
+    read. Renaming it would silently point the toggle at a key nothing reads.
+    """
+    enabled: bool = False
+
+
+class CloudIdentityDiscoveryFeatureConfig(BaseModel):
+    """Read-only discovery of long-lived cloud credentials (AWS IAM access keys first).
+    Enabled-only; the scope is whatever the AWS credentials already reach.
+
+    Keyed "cloud_identity_discovery" so _feature_to_cfg_key derives
+    `cloud_identity_discovery_enabled`, the key config.py and feature_flags.flags() both
     read. Renaming it would silently point the toggle at a key nothing reads.
     """
     enabled: bool = False
@@ -2511,6 +2525,7 @@ _FEATURE_MODELS = {
     "spiffe":       SpiffeFeatureConfig,
     "mcp_server":   MCPServerFeatureConfig,
     "cloud_unmanaged_discovery": CloudUnmanagedDiscoveryFeatureConfig,
+    "cloud_identity_discovery": CloudIdentityDiscoveryFeatureConfig,
     "vm_spend_cap": VMSpendCapFeatureConfig,
     # The three BeyondTrust products, split out of a single "beyondtrust" panel.
     # These keys must stay exactly as-is: _feature_to_cfg_key suffixes "_enabled" to
