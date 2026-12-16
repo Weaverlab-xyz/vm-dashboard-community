@@ -57,6 +57,23 @@ tool the team already watches rather than one somebody has to remember to open.
 
 **Guide:** [Notifications](../../../admin/notifications.md)
 
+### Send the audit trail to the SIEM
+
+Forward selected audit entries to a signed webhook as they are written. Each carries its
+sequence number and hash, so the SIEM can recheck the chain from its own copy instead of
+taking the stream on trust. Pick the families with `notify_audit_forward_prefixes` and list
+`audit.event` on the SIEM's endpoint only.
+
+**Guide:** [Sending audit entries to a SIEM](../../../admin/notifications.md#sending-audit-entries-to-a-siem)
+
+### Raise a ticket when a change needs approval
+
+A change that cannot run until a second person approves it posts to the customer's ticket
+queue, with the job and the approval call in the payload. Approval itself stays in the
+dashboard; closing the ticket does not release the change.
+
+**Guide:** [Routing change approvals to a ticket queue](../../../admin/notifications.md#routing-change-approvals-to-a-ticket-queue)
+
 ### Nothing privileged outlives its purpose
 
 Every resource carries an expiry, and the ones that pass it are removed. The antidote to an

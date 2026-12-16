@@ -86,7 +86,15 @@ EVENT_SEVERITY = {
     # running, its policy.yaml changed, an unrecorded version, a key it stopped rotating.
     "agent.attention":       "warning",
     "notification.test":     "info",
+    # One audit-log entry, forwarded to an endpoint that asked for it BY NAME. Not in
+    # DEFAULT_EVENT_TYPES and not subject to the severity floor or the global list: the
+    # operator selects entries with `notify_audit_forward_prefixes` and a destination by
+    # listing this type on that endpoint, which is a deliberate act twice over. See
+    # should_notify.
+    "audit.event":           "info",
 }
+
+AUDIT_EVENT = "audit.event"
 
 # Shipped on by default. `notification.test` is absent deliberately — the test button
 # bypasses filtering entirely, so listing it here would only let someone "turn off"
@@ -235,6 +243,27 @@ def min_severity() -> str:
     return sev if sev in SEVERITY_ORDER else "warning"
 
 
+def audit_forward_prefixes() -> tuple:
+    """Which audit actions are forwarded, as prefixes. Empty (the default) = none; ``*`` = all.
+
+    Prefixes rather than exact names because audit actions are a namespaced flat list
+    (``pov_``, ``agent.``) and the thing an operator knows is the family, not every verb.
+    """
+    raw = _str("notify_audit_forward_prefixes", "")
+    return tuple(p.strip() for p in raw.split(",") if p.strip())
+
+
+def audit_action_forwarded(action: str) -> bool:
+    """Whether a just-written audit entry should be forwarded. The notification layer's
+    own audit entries are never forwarded: ``_audit_storm`` writes one when the queue
+    overflows, and forwarding it would feed the overflow."""
+    action = action or ""
+    if action.startswith("notification"):
+        return False
+    prefixes = audit_forward_prefixes()
+    return bool(prefixes) and any(p == "*" or action.startswith(p) for p in prefixes)
+
+
 def event_types() -> frozenset:
     """The globally enabled event types, as a CSV — same shape as
     ``admission_gated_actions`` and ``resource_expiry_exempt_workgroups``."""
@@ -297,6 +326,10 @@ def should_notify(event: NotificationEvent, *, endpoint_event_types=None) -> boo
     """
     if not enabled():
         return False
+    if event.event_type == AUDIT_EVENT:
+        # Only an endpoint that lists it by name. Inheriting the global list would send
+        # every audit entry to the Slack channel that wanted budget warnings.
+        return bool(endpoint_event_types) and AUDIT_EVENT in endpoint_event_types
     if severity_rank(event.effective_severity()) < severity_rank(min_severity()):
         return False
     if event.event_type not in event_types():
@@ -344,6 +377,26 @@ def absolute_url(path: str) -> str:
     if p.startswith("http://") or p.startswith("https://"):
         return p
     return f"{root}/{p.lstrip('/')}"
+
+
+def audit_event(entry) -> NotificationEvent:
+    """An audit row as a notification, carrying what a receiver needs to verify it.
+
+    ``seq`` and the hashes let the SIEM recompute the chain from its own copy, so the
+    forwarded stream is checkable evidence rather than a log line to be taken on trust.
+    ``dedupe`` is the seq: one entry, one delivery per endpoint, however many workers run.
+    """
+    return NotificationEvent(
+        event_type=AUDIT_EVENT,
+        title=f"{entry.action} by {entry.username or 'system'}",
+        resource_id=f"audit:{entry.seq}", resource_kind="audit",
+        resource_name=entry.target_vm or "",
+        fields={"seq": entry.seq,
+                "timestamp": entry.timestamp.isoformat() if entry.timestamp else "",
+                "actor": entry.username or "", "action": entry.action,
+                "target": entry.target_vm or "", "ip_address": entry.ip_address or "",
+                "details": entry.details or "", "prev_hash": entry.prev_hash or "",
+                "entry_hash": entry.entry_hash or ""})
 
 
 def event_facts(event: NotificationEvent) -> list:

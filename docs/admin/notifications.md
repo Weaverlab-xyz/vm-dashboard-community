@@ -59,12 +59,53 @@ re-sends when the row is reclaimed 10 minutes later. A duplicate alert beats sil
 | `cost.budget_exceeded` | Month-to-date spend is over `cost_monthly_budget` or a per-cloud budget. Once per day per budget. | warning |
 | `secret.stale` | Stored secrets have gone past `secret_max_age_days`. Once per day. | warning |
 | `config.drift` | Ansible targets are changed or unverified. Once per day, or again if the counts change. | warning |
+| `job.awaiting_approval` | A change that [needs a second person's approval](../operations/scheduling/change-windows.md) was created. Once per change. Carries the job id, type, requester and the approval call. | warning |
+| `audit.event` | An audit entry matched `notify_audit_forward_prefixes`. **Only** sent to an endpoint that lists `audit.event` itself: see [Sending audit entries to a SIEM](#sending-audit-entries-to-a-siem). | info |
 | `agent.attention` | A remote agent's [ongoing checks](../platform/spiffe/remote-agents/spire-attestation.md#ongoing-checks) raised an item: a second copy running on the key its last attestation replaced, a changed `policy.yaml`, a version that is not a recorded release, or a key it stopped rotating. Once per agent and check until someone presses **Acknowledge** on the Agents page. | warning |
 
 Selection is the **Events to send** CSV. `notify_min_severity` is a second filter on top.
 
 Not wired on purpose: `job.completed` and `job.cancelled`. `set_completed` fires for
 every `expiry_sweep` every 30 minutes, and a 30-VM bulk deploy would be 30 messages.
+
+---
+
+## Sending audit entries to a SIEM
+
+The [audit log](audit-log.md) is hash-chained and can be exported by hand. To stream it
+instead, create an endpoint for the SIEM (the `custom` format is signed JSON, which Splunk
+HEC, Sentinel and most collectors take through a small forwarder or a native webhook input),
+then:
+
+1. Set **Forward audit entries** (`notify_audit_forward_prefixes`) to the families you want:
+   `pov_, agent., change_`, or `*` for everything. Prefixes match the start of the action.
+2. Put **`audit.event`** in that endpoint's own event list. This is deliberate: an endpoint
+   that inherits the global list never receives audit entries, so a chat channel cannot start
+   getting the audit stream because someone set a prefix.
+
+Each delivery's `fields` carries `seq`, `timestamp`, `actor`, `action`, `target`,
+`ip_address`, `details`, `prev_hash` and `entry_hash`. A receiver that keeps them can
+recompute the chain and spot a gap or an edit. One entry is one delivery per endpoint.
+
+What this is not: the audit table remains the record. Forwarding is best-effort and retried
+like any other delivery, so a SIEM that was down for longer than the retry schedule has a
+gap the `seq` numbers will show; backfill it from `GET /api/audit/export`. The
+notification layer's own audit entries are never forwarded, to keep an overflow from
+feeding itself. There is no syslog output; the receiver is an HTTPS webhook.
+
+## Routing change approvals to a ticket queue
+
+When a change needs a second person (`change_approval_required`, or a schedule that sets it),
+the dashboard emits **`job.awaiting_approval`** as soon as the job is created. Point an
+endpoint at the ticket system's inbound webhook (ServiceNow scripted REST or Flow, Jira
+automation, or a forwarder) and the request lands in the queue approvers already watch, with
+the job id, type, requester, scheduled time and a link to the job.
+
+**Approving is still done in the dashboard**, by someone with the change-approval
+permission, through `POST /api/change-windows/approvals/{job_id}` or the Jobs page. Closing
+the ticket does not approve the change: there is no inbound callback, because one would
+need its own credential able to release changes. Recording the ticket number against the
+approval is a follow-up.
 
 ---
 
@@ -168,6 +209,7 @@ reference; it is resolved at send time.
 | Setting | Key | Default | Meaning |
 |---|---|---|---|
 | Dry run | `notify_dry_run` | on | Record, don't send. |
+| Forward audit entries | `notify_audit_forward_prefixes` | *blank* | Audit-action prefixes sent as `audit.event`; `*` = all. Blank forwards nothing. |
 | Dashboard URL | `notify_base_url` | *blank* | **Set this.** The worker has no request context, so blank means every message ships with no link — which looks like a bug and is this setting. |
 | Events to send | `notify_event_types` | all six | CSV. An endpoint can narrow this, never widen it. |
 | Minimum severity | `notify_min_severity` | `warning` | |
