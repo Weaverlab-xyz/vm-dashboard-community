@@ -91,7 +91,7 @@ are ticked like any use case.
 | State | Meaning | Renders |
 |---|---|---|
 | `ready` | This POV has the products, and the wire-up has run for them | Links to the POV page tab |
-| `needs_wiring` | The tenant is set, the artifact is not | No link; names what to run, points at the Wired tab |
+| `needs_wiring` | The tenant is set, the artifact is not | No link; names what to run, points at the Readiness tab |
 | `out_of_scope` | This POV has no tenant for that product at all | Nothing — dropped before it reaches a row |
 
 `out_of_scope` is deliberately not `masked`. Masked means *this instance's profile refuses

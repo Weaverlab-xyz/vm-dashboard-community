@@ -286,7 +286,7 @@ def _ps_tenant(p: dict):
     """The tenant items the API lets this dashboard create: functional accounts and groups.
 
     Judged on the marks ``pov_ps_bootstrap`` records (and on the account ids a wire-up
-    mints), never on a call returning. The readiness list on the Wired tab judges the same
+    mints), never on a call returning. The readiness list on the Readiness tab judges the same
     items by reading the tenant, so the two agree once this has run.
     """
     why = _ps_off(p)
@@ -331,7 +331,7 @@ def _domain(p: dict):
     if str(p.get("platform") or "") in _CLOUD_PLATFORMS:
         return (SKIPPED, "this cloud template has no domain-controller VM. Give one Windows VM "
                          "the domain-controller role to build a domain here, or leave it", "")
-    return (READY, "Name the domain and an admin login on the Wired tab to add its directory "
+    return (READY, "Name the domain and an admin login on the Readiness tab to add its directory "
                    "to Password Safe", "domain_register")
 
 
@@ -342,7 +342,8 @@ def _domain_accounts(p: dict):
         return SKIPPED, detail, ""
     if _opted_out(p, "domain_accounts"):
         return SKIPPED, "marked not needed for this POV", ""
-    accounts = p.get("ad_accounts") if isinstance(p.get("ad_accounts"), dict) else {}
+    raw_accounts = p.get("ad_accounts")
+    accounts: dict = raw_accounts if isinstance(raw_accounts, dict) else {}
     vaulted = _int(accounts.get("vaulted"))
     if vaulted:
         return DONE, (f"{vaulted} account(s) vaulted, {_int(accounts.get('links'))} "
@@ -350,7 +351,7 @@ def _domain_accounts(p: dict):
     if state != DONE:
         return BLOCKED, "needs the domain's directory in Password Safe first", ""
     if not accounts.get("configured"):
-        return (READY, "Name the domain controller on the Wired tab, then create, vault and "
+        return (READY, "Name the domain controller on the Readiness tab, then create, vault and "
                        "link the accounts", "ad_accounts")
     return READY, "Create, vault and link the domain's accounts", "ad_accounts"
 
@@ -418,7 +419,7 @@ def _wireup(p: dict):
         return BLOCKED, ("no guest has a known OS, so this would skip every one of them "
                          "and still report success. Set their OS first."), "vms"
     if errors and not wired:
-        return READY, (f"{errors} of {total} VMs failed to wire. The POV's Wired tab has "
+        return READY, (f"{errors} of {total} VMs failed to wire. The POV's Readiness tab has "
                        f"each row's reason."), "wireup"
     if wired < total:
         detail = f"{wired} of {total} VMs wired"

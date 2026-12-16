@@ -83,7 +83,7 @@
         { id: 'setup',     label: 'Setup' },
         { id: 'overview',  label: 'Overview' },
         { id: 'vms',       label: 'VMs' },
-        { id: 'wired',     label: 'Wired' },
+        { id: 'wired',     label: 'Readiness' },
         { id: 'share',     label: 'Share' },
         { id: 'use-cases', label: 'Use cases' },
         { id: 'access',    label: 'Access' },
@@ -829,7 +829,7 @@
       // on page load would charge every visit for something most visits do not look at.
 
       // The Setup tab's "Add directory": a POV that brings its own domain only needs its
-      // directory in Password Safe, which is typed on the Wired tab. Opens that form with the
+      // directory in Password Safe, which is typed on the Readiness tab. Opens that form with the
       // one item chosen, through the usual preview-then-Create gate.
       async openDomainRegister() {
         this.select('wired');
@@ -842,7 +842,7 @@
       },
 
       // The Setup tab's "Create, vault and link" for the domain's accounts. Needs the domain
-      // and its controller saved first, which is a form on the Wired tab.
+      // and its controller saved first, which is a form on the Readiness tab.
       async adAccountsStep() {
         this.error = ''; this.notice = '';
         if (this.env.ad_accounts && this.env.ad_accounts.configured) {

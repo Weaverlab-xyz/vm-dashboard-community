@@ -128,7 +128,7 @@ administrator, and the twenty use cases assume it was done right. The question t
 an SE time is not "how do I do step 9" — it is **"did they finish step 9?"**, which today
 is a screen-share and a lot of "can you click Configuration for me".
 
-The POV detail page's **Wired** tab has a **Password Safe readiness** panel. Press Check
+The POV detail page's **Readiness** tab has a **Password Safe readiness** panel. Press Check
 and it reads the tenant back, one signed-in pass, and reports each collection against the
 runbook step that creates it:
 
@@ -193,7 +193,7 @@ in the PRA Vault, and the guest's admin account is never offered to a vendor. **
 integration**, so the customer's PRA admin configures it in PRA `/login`. Everything after
 that, the dashboard does.
 
-The **Wired** tab has a **Password Safe credentials in PRA** panel, shown when the POV
+The **Readiness** tab has a **Password Safe credentials in PRA** panel, shown when the POV
 names both a PRA and a Password Safe tenant:
 
 1. **Check** asks PRA which Password Safe accounts it can see, and matches the **vendor

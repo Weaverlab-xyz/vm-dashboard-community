@@ -32,7 +32,7 @@ The page shows the cards **this POV can run**. The product mix decides what each
 | The card | What it means | What it offers |
 |---|---|---|
 | Live | This POV has the products, and the wire-up has run for them | A link to the tab that runs it |
-| Needs wiring | The tenant is set and the artifact is not | What to run, and a link to the Wired tab |
+| Needs wiring | The tenant is set and the artifact is not | What to run, and a link to the Readiness tab |
 
 A card for a product this POV has no tenant for is **not shown**, on your page or the
 customer's, and a product with nothing else in it gets no heading either — a POV scoped to

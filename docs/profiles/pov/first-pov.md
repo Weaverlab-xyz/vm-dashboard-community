@@ -76,7 +76,7 @@ and a correctly scoped evaluation finishes without them.
 | 3 | Every guest's OS known | The dashboard knows what each guest runs, so the wire-up builds the right kind of session. | no |
 | 4 | Control node agent enrolled | The agent inside the environment that every later install is leased by. | no |
 | 5 | PRA Gateway | The outbound-dialling Gateway that brokers sessions into the environment. | no |
-| 6 | Password Safe tenant set up | Creates what the API allows in the tenant: the functional accounts and user groups. Ticks those items off in the Wired tab's readiness list. | no |
+| 6 | Password Safe tenant set up | Creates what the API allows in the tenant: the functional accounts and user groups. Ticks those items off in the Readiness tab's readiness list. | no |
 | 7 | Resource Broker installer fetched | The installer and its key, pulled out of Password Safe for the next step. | no |
 | 8 | Resource Broker | Lets Password Safe reach the guests to rotate and inject credentials. | no |
 | 9 | Entitle agent | Runs in the environment so Entitle can grant just-in-time access. | no |
@@ -111,7 +111,7 @@ host. If either is blank, the step is refused and the message names the field, s
 question for your administrator rather than something to retry.
 
 Step 6 is judged on the installer and its key being stored, not on the robot job going green. Step
-10 has a **Create integration** button on the **Wired** tab; what it builds, and the checklist for
+10 has a **Create integration** button on the **Readiness** tab; what it builds, and the checklist for
 doing it by hand instead, are in [Password Safe credentials in PRA](ps-runbook.md#password-safe-credentials-in-pra).
 Builders of the robot itself want [the UI robot design note](design/ui-robot.md).
 
