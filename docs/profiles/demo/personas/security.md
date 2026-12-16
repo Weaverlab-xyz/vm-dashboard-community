@@ -81,6 +81,22 @@ enabled on the Insights site; if they are off, the page says so rather than fail
 
 **Guide:** [Identity Security Insights](../../../preview/insights.md)
 
+### Watch a session live, then end it
+
+Open a session onto a machine the dashboard built, then switch to the PRA console, watch it as it
+happens and terminate it from there. This is narrated in the PRA console: the dashboard creates the
+jump item and does not read or control live sessions.
+
+**Guide:** [Privileged Remote Access](../../../beyondtrust/privileged-remote-access.md)
+
+### Find the one thing that was run, in the recording
+
+Start from a change on a machine and work back to the session and the point in its recording where
+it happened. Narrated in the PRA console, on a session run earlier in the demo. Needs **Privileged
+Remote Access** enabled.
+
+**Guide:** [Privileged Remote Access](../../../beyondtrust/privileged-remote-access.md)
+
 ## What to enable
 
 **Notifications**, **Admission control** and the **Auto-delete timer** — all three default off,
