@@ -57,7 +57,10 @@ def _as_utc(value) -> Optional[datetime]:
 
 def age_days(created, now: datetime) -> Optional[int]:
     made = _as_utc(created)
-    return None if made is None else max(0, (_as_utc(now) - made).days)
+    current = _as_utc(now)
+    if made is None or current is None:
+        return None
+    return max(0, (current - made).days)
 
 
 def risk(status: str, age: Optional[int], last_used) -> str:
