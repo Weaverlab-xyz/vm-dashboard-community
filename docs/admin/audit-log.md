@@ -119,6 +119,7 @@ old one.
 - **Not an external archive.** The chain is verifiable locally. Continuous export to a
   WORM bucket or a SIEM — so the trail is durable evidence off this box — is on the
   [SaaS roadmap](../editions/roadmap.md), and the export endpoint here is the manual half of it.
+- **Not a ticket integration.** Nothing here opens, links or waits on a ServiceNow or Jira ticket; approvals happen in Entitle or in the dashboard's own job-approval step. Likewise there is no syslog output: today the paths to a SIEM are the manual export above and the [outbound webhooks](notifications.md), which carry a fixed set of condition events, not every audit entry. For one POV, the [access evidence report](../profiles/pov/customer-access.md#the-access-evidence-report) assembles this log with the access rows.
 - **Not the aggregated pane.** The roadmap's centralised audit pane pulls together
   Password Safe checkouts, signed build manifests and workflow history. Those feeds
   mostly do not exist yet. This is the one feed that does, made legible.

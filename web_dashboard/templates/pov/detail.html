@@ -1176,6 +1176,15 @@
                           class="px-3 py-2 rounded-lg text-sm border border-gray-300 hover:bg-gray-50">
                     Copy as Markdown
                   </button>
+                  <button @click="downloadEvidence('md')"
+                          title="Who had access, who approved it, and what was done"
+                          class="px-3 py-2 rounded-lg text-sm border border-gray-300 hover:bg-gray-50">
+                    Access evidence
+                  </button>
+                  <button @click="downloadEvidence('csv')"
+                          class="px-3 py-2 rounded-lg text-sm border border-gray-300 hover:bg-gray-50">
+                    Evidence CSV
+                  </button>
                 </div>
               </div>
               <p x-show="notice" class="text-xs text-green-700 mt-2" x-text="notice"></p>

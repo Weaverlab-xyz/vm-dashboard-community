@@ -1500,6 +1500,22 @@
         }
       },
 
+      // A bare <a href> would be anonymous: the API takes a bearer header, no cookie.
+      async downloadEvidence(fmt) {
+        this.error = '';
+        try {
+          const res = await this.apiFetch(`/api/pov/managed/${this.envId}/evidence?fmt=${fmt}`);
+          if (!res.ok) throw new Error(`Could not build the evidence report (${res.status}).`);
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url; a.download = `evidence-${this.envId.slice(0, 8)}.${fmt}`;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (e) {
+          this.error = e.message;
+        }
+      },
+
       copySummary() {
         this.copy(this.summaryMarkdown());
         this.notice = 'Summary copied.';

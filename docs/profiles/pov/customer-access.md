@@ -192,6 +192,26 @@ through, because a record that could vanish is not worth asking a customer for. 
 carries no comment field. What the customer thought of each use case is already in their
 notes, in their own words.
 
+### The access evidence report
+
+**Access evidence** and **Evidence CSV** on the Summary tab answer the question a security
+lead asks at the end of an evaluation: *who had access, who approved it, and what was done.*
+Both work on a finished POV (`GET /api/pov/managed/{id}/evidence?fmt=json|csv|md`) and add no
+permission: they are gated exactly as the Summary is.
+
+- **Who had access.** Every login the POV issued, revoked ones included: dashboard
+  logins and PRA vendor logins, with who minted each, when it expires, whether and why it
+  was revoked, and whether the customer ever signed in.
+- **Approved by.** For a login an SE minted, that SE. For one Entitle minted, the **Entitle
+  request id** and nothing else: the dashboard does not hold who approved it in Entitle,
+  and the report leaves that blank rather than guess. Sign-offs are listed with it.
+- **What was done.** The hash-chained [audit](../../admin/audit-log.md) entries recorded
+  against this POV, oldest first, and whether the whole chain verified when the report was
+  built. Each entry carries its `entry_hash` so a recipient can recheck it.
+
+It is **not** a session record. What was typed or shown in a PRA or Password Safe session
+stays in those products. Generating the report is itself audited (`pov_evidence_exported`).
+
 ---
 
 ## Failure modes
