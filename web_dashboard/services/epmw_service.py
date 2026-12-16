@@ -226,3 +226,53 @@ async def about(target: Target) -> dict:
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+# ── the read-only lists (slice 2) ─────────────────────────────────────────────
+
+# What the POV tab shows of a computer or a policy. A whitelist, so a field the API adds
+# later is not forwarded by accident. Matched case-insensitively because the response
+# casing was not confirmed against a live instance (docs/design/epm-windows.md, "what we
+# could not confirm"); a key that is absent is simply not shown.
+COMPUTER_FIELDS = ("name", "hostName", "domain", "os", "adapterVersion", "agentVersion",
+                   "status", "lastConnected", "policyName", "groupName")
+POLICY_FIELDS = ("name", "description", "revision", "latestRevision", "lastModified",
+                 "isAssigned")
+LIST_LIMIT = 50
+
+
+def _rows(data) -> list:
+    """The list inside a response, whether it is bare or wrapped in a paging envelope."""
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("data", "items", "results", "computers", "policies"):
+            if isinstance(data.get(key), list):
+                return data[key]
+    return []
+
+
+def _pick(row: dict, fields: tuple) -> dict:
+    lowered = {str(k).lower(): v for k, v in row.items()}
+    return {f: lowered[f.lower()] for f in fields
+            if f.lower() in lowered and isinstance(lowered[f.lower()], (str, int, float, bool, type(None)))}
+
+
+async def _list(target: Target, path: str, fields: tuple, action: str) -> list:
+    resp = await request(target, "GET", path, params={"pageSize": LIST_LIMIT, "pageNumber": 1},
+                         action=action)
+    try:
+        data = resp.json()
+    except ValueError:
+        return []
+    return [_pick(r, fields) for r in _rows(data)[:LIST_LIMIT] if isinstance(r, dict)]
+
+
+async def list_computers(target: Target) -> list:
+    """``GET /v3/Computers``: the endpoints enrolled on this instance. Read-only."""
+    return await _list(target, "/v3/Computers", COMPUTER_FIELDS, "list the computers")
+
+
+async def list_policies(target: Target) -> list:
+    """``GET /v3/Policies``: the policies on this instance. Read-only."""
+    return await _list(target, "/v3/Policies", POLICY_FIELDS, "list the policies")

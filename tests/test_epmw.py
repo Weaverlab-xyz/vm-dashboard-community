@@ -204,22 +204,23 @@ def test_verify_reports_a_result_not_an_exception():
     assert not good and "did not answer in time" in msg
 
 
-def test_the_kind_is_registered_verifiable_and_registry_only():
+def test_the_kind_is_registered_verifiable_and_a_pov_product():
     from web_dashboard.services import bt_tenant_service as s, bt_tenant_verify as v
     assert "epmw" in s.VALID_KINDS and "epmw" in s.VERIFIABLE_KINDS and "epmw" in v._VERIFIERS
     assert s.OPTION_KEYS["epmw"] == () and s.REQUIRED_OPTIONS["epmw"] == ()
     assert s.default_base_url("epmw") == ""
-    # No POV column yet: the kind must not be offered as a POV product.
-    assert "epmw" not in s.TENANT_COLUMNS
+    # Slice 2: a POV holds one, so the pickers offer it.
+    assert s.TENANT_COLUMNS["epmw"] == "epmw_tenant_id"
 
 
 def test_a_registered_epmw_tenant_never_makes_a_pov_build_ask_for_one():
     """``missing_for_build`` once walked every kind and indexed TENANT_COLUMNS, so a
-    registry-only kind turned every blueprint build into a 500."""
+    kind without a POV column turned every blueprint build into a 500. It walks the
+    columns now, and an EPM-W tenant is asked for only when the build tests the product."""
     from web_dashboard.services import bt_tenant_service as s
     src = _read("web_dashboard", "services", "bt_tenant_service.py")
     assert "tuple(TENANT_COLUMNS)" in src
-    assert set(s.TENANT_COLUMNS) < set(s.VALID_KINDS)
+    assert set(s.TENANT_COLUMNS) <= set(s.VALID_KINDS)
     assert s.missing_for_build(None, ("pra",), {"pra_tenant_id": "x"}) == []
 
 

@@ -30,6 +30,7 @@ class TenantSelection(BaseModel):
     entitle_tenant_id: str | None = None
     insights_tenant_id: str | None = None
     epml_tenant_id: str | None = None
+    epmw_tenant_id: str | None = None
 
 
 @router.post("/managed/{env_id}/tenants", dependencies=_POV_WRITE_OWN)
@@ -59,6 +60,7 @@ def set_tenants(env_id: str, payload: TenantSelection,
         "entitle_tenant_id": fields.get("entitle_tenant_id", env.entitle_tenant_id) or "",
         "insights_tenant_id": fields.get("insights_tenant_id", env.insights_tenant_id) or "",
         "epml_tenant_id": fields.get("epml_tenant_id", env.epml_tenant_id) or "",
+        "epmw_tenant_id": fields.get("epmw_tenant_id", env.epmw_tenant_id) or "",
     }
     try:
         chosen = bt_tenant_service.validate_selection(db, **merged)

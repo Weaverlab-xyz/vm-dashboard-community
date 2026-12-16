@@ -109,6 +109,12 @@ class PovEnvironment(Base):
     epml_tenant_id = Column(String(36),
                             ForeignKey("beyondtrust_tenants.id", ondelete="SET NULL"),
                             index=True, nullable=True)
+    # The sixth: the customer's own EPM for Windows instance (a tenant of kind "epmw": an
+    # OAuth API account). Read-only for now (About + computers/policies); installing the
+    # agent and editing application groups are later slices. Added by migration 0020.
+    epmw_tenant_id = Column(String(36),
+                            ForeignKey("beyondtrust_tenants.id", ondelete="SET NULL"),
+                            index=True, nullable=True)
 
     # Which use cases this POV tests -- the "Use cases chosen" step of its Setup tab. A
     # comma-separated subset of pra,password_safe,entitle (a Password-Safe-only POV, a

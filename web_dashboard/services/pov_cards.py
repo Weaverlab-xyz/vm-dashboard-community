@@ -67,7 +67,9 @@ from .personas import UseCase
 # `epml` is the fifth, built the same way: the customer's own EPM for Linux site, a tenant
 # with a site id and a Personal Access Token, nothing wired. For now it only reads the
 # agent packages; activating the agent on a guest is a later slice.
-POV_PRODUCTS = ("pra", "password_safe", "entitle", "insights", "epml")
+# `epmw` is the sixth, the same shape: the customer's own EPM for Windows instance, an
+# OAuth API account as a tenant, nothing wired. It only reads for now.
+POV_PRODUCTS = ("pra", "password_safe", "entitle", "insights", "epml", "epmw")
 
 _PRODUCT_LABELS = {
     "pra": "Privileged Remote Access",
@@ -75,6 +77,7 @@ _PRODUCT_LABELS = {
     "entitle": "Entitle",
     "insights": "Identity Security Insights",
     "epml": "Endpoint Privilege Management for Linux",
+    "epmw": "Endpoint Privilege Management for Windows",
 }
 
 # The artifact each product leaves on a POV once the wire-up has actually run. A POV can
@@ -91,6 +94,8 @@ _PRODUCT_ARTIFACT = {
     "insights": "insights_ready",
     # Same: the tenant is the artifact until agent activation is built.
     "epml": "epml_ready",
+    # Same: the tenant is the artifact until the agent install is built.
+    "epmw": "epmw_ready",
 }
 
 # What to run when the tenant is there and the artifact is not. Named per product because
@@ -104,6 +109,7 @@ _PRODUCT_REMEDY = {
     # Unreachable while the tenant is the artifact; kept so the table is complete.
     "insights": "the Insights tenant — needs its site ID and a token",
     "epml": "the EPM-L tenant — needs its site ID and a token",
+    "epmw": "the EPM-W tenant — needs its instance URL and an API account",
 }
 
 # The demo-cell roles a card can require (``UseCase.requires_cell_roles``). Not products,
@@ -178,6 +184,9 @@ _GROUP_BLURBS = {
                 "customer's own Insights site, changing nothing.",
     "epml": "Privilege on the endpoint: the agent built for this customer's own EPM site, "
             "so elevating one command no longer means making the user an administrator.",
+    "epmw": "Privilege on the Windows endpoint: the computers and policies of this "
+            "customer's own EPM instance, read without changing a thing, so the "
+            "evaluation talks about the customer's estate and not a demo tenant's.",
     OT: "The plant floor: devices on the process network, the HMI and the PLC behind it, "
         "and the integrator who needs two hours on one of them.",
     ENVIRONMENT: "Not a customer use case. What the presenter sets up, checks and shows "
@@ -195,6 +204,7 @@ _GROUP_DOCS = {
     "entitle": ("beyondtrust/entitle",),
     "insights": ("preview/insights",),
     "epml": ("beyondtrust/epml",),
+    "epmw": ("beyondtrust/epmw",),
     OT: ("profiles/pov/demo-cells",),
     ENVIRONMENT: ("profiles/pov/lifecycle",),
 }
@@ -772,12 +782,31 @@ _EPML_CARDS = (
 )
 
 
+# One card, and it claims only what the EPM-W tab does: read the customer's own instance.
+# Installing the agent and editing application groups are later slices with their own cards.
+_EPMW_CARDS = (
+    UseCase(
+        id="pov-epmw-instance",
+        title="The customer's Windows endpoint estate, read from their own instance",
+        summary="The computers and policies of this customer's own EPM for Windows "
+                "instance, read through an API account scoped for the evaluation, so "
+                "the conversation is about the customer's endpoints and nothing is "
+                "changed.",
+        target="#epmw",
+        minutes=5,
+        docs="beyondtrust/epmw",
+        requires_products=("epmw",),
+    ),
+)
+
+
 _CARDS = {
     "pra": _PRA_CARDS,
     "password_safe": _PASSWORD_SAFE_CARDS,
     "entitle": _ENTITLE_CARDS,
     "insights": _INSIGHTS_CARDS,
     "epml": _EPML_CARDS,
+    "epmw": _EPMW_CARDS,
     OT: _OT_CARDS,
     ENVIRONMENT: _ENVIRONMENT_CARDS,
 }
