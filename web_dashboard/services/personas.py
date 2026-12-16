@@ -891,6 +891,29 @@ _SECURITY = Persona(
             docs="preview/insights",
             requires_flags=("insights_enabled",),
         ),
+        UseCase(
+            id="security-live-terminate",
+            title="Watch a session live, then end it",
+            summary="Open a session onto something this dashboard built, watch it from the "
+                    "PRA console as it happens and terminate it from there. Narrated in "
+                    "the PRA console: the dashboard builds the jump item and does not "
+                    "drive live sessions.",
+            target="/inventory",
+            minutes=8,
+            docs="beyondtrust/privileged-remote-access",
+            requires_flags=("pra_enabled",),
+        ),
+        UseCase(
+            id="security-find-the-command",
+            title="Find the one thing that was run, in the recording",
+            summary="Start from a change on a machine and work back to the session and "
+                    "the moment in its recording. Narrated in the PRA console, on a "
+                    "session run earlier in the demo.",
+            target="/inventory",
+            minutes=10,
+            docs="beyondtrust/privileged-remote-access",
+            requires_flags=("pra_enabled",),
+        ),
     ),
 )
 
