@@ -15,6 +15,9 @@ exposed, and the order to do them in. It now also records how each slice went.
 - `gcp_service.py`: 4,889 → 2,489, in six slices mapped on 2026-12-14. Each slice that
   moved code no test ran added a test file that runs it.
 
+**Next (proposed 2026-12-16):** `aws_service.py`, now the largest service module. Its map
+is the last section before the process commitments.
+
 ## How the maps were found
 
 Section banners mislead; call graphs do not. Each module's top-level names became nodes,
@@ -953,6 +956,101 @@ fault, `ruff` and the gates.
   `_qualify_network`, the split check and two; `_terminate_instance_sync` or
   `_JUMPOINT_LABEL`, the split check and one. Binding `_container_image_from_metadata`
   breaks the import.
+
+## `aws_service.py` — split map (3,859 lines)
+
+### Split map (proposed 2026-12-16)
+
+3,859 lines and 211 top-level names. Two sections are already out (`aws_image_promote`,
+`aws_ecs_runners`). `aws_vm_service` is a separate service, not a split.
+
+**How it was mapped, and why Louvain did not decide it.** The same pass as `gcp_service`:
+hubs (8 or more callers) and every name tests set are pinned to the core, and calls from the
+sibling modules through `_az` count toward a name's callers. It does not settle into slices
+here. Almost every name is a pair: a `_x_sync` function that makes one boto3 call through
+`_get_ec2` or `aws_client`, and an `async def x` that runs it through `_to_thread`. Once the
+hubs are out, only 4 of 128 remaining call edges cross between groups, and Louvain returns
+about 60 small groups, most of them one pair. So the slices below are grouped by the
+modules that call them, and checked against the call graph: no name left in the core calls
+into any slice, and no slice calls into another.
+
+**What the patch rule says.** Tests set 26 names. Twenty are the shared helpers and stay
+(`_get_ec2`, `_get_ec2_pinned`, `_get_ecs`, `aws_client`, `_aws_kwargs`, `_to_thread`,
+`_root_bdm_sync`, `launch_instance`, `terminate_instance`, `describe_instances`, …). The
+other six move: `get_ssm_parameter_sync`, `ssm_send_document`,
+`subnet_auto_assigns_public_ips`, `delete_default_route`, `list_ecs_tasks` and `list_amis`.
+Nothing in their own slice calls them, so a patch on `aws_service` still reaches every
+caller. No slice has a patch at risk.
+
+**The banners match what is under them less than in `gcp_service`.**
+- "Managed container nodes on EC2" runs 577 lines. Only the first 270 are the nodes. The
+  rest is subnet, ENI, route and NAT security-group primitives (`aws_vpc`). It also holds
+  the root-volume helpers (`_root_device_name_sync`, `_root_bdm_sync`, `_volume_tag_spec`),
+  which instance launch, the NAT instance, the gateway host and the nodes all use. Those
+  stay in the core.
+- "Durable data volume for a managed node" holds the data volume (`aws_container_nodes`)
+  and the security-group lookup (`aws_security_groups`). It also holds the SSM endpoint
+  lifecycle (`aws_ssm`) and the tag writers for workgroups and desktop pools, which stay.
+- "SSM interface VPC-endpoint primitives" holds only the endpoint's security group. The
+  rest of it is the managed nodes' security groups.
+- The gateway host section opens with the SSM parameter and Run Command calls (`aws_ssm`).
+  It ends with the instance lookups by tag, which `nat_instance_service` and `ot_service`
+  use too, so those stay in the core.
+- "NAT instance primitives" holds `AMI_FAMILIES` and the Packer source-AMI lookup
+  (`aws_images`).
+- `_NODE_MANAGED_TAG` is read by both the node and the security-group slices, so it stays
+  in the core.
+
+| # | New module | Lines | Names | Reads through `_az` | Callers | Holds |
+|---|---|---|---|---|---|---|
+| 1 | `aws_jumpoint` | 304 | 11 | 10 | 3 | The gateway's ECS container instance, its task definition, task run, stop and listing. |
+| 2 | `aws_container_nodes` | 318 | 20 | 10 | 5 | Portainer and Rancher server nodes on EC2: user data, launch, listing, readiness, and the durable data volume. |
+| 3 | `aws_vpc` | 382 | 27 | 9 | 5 | Subnet lookups, secondary IPs, source/dest check, ENI and default routes, the NAT instance, its AMI and security group. |
+| 4 | `aws_images` | 472 | 25 | 6 | 4 | AMI listing, the Packer family map, community AMI search, copy, status, describe, deregister, re-register with ENA, and image from instance. |
+| 5 | `aws_ssm` | 335 | 21 | 8 | 9 | SSM parameters, Run Command and documents, the online wait, and the interface-endpoint lifecycle (endpoints, their security group, the VPC Lambda count). |
+| 6 | `aws_security_groups` | 476 | 21 | 8 | 7 | Managed-node and OT Purdue-zone security groups, the group lookup, instance group assignment, and the inbound rule for an instance the dashboard launched. |
+
+Lines are the source ranges the tool moves, comments included. The `_az` reads include the
+three botocore error classes most slices catch. "Callers" counts the modules
+that call into the slice through `aws_service`. All six were dry-run with `split_module.py`,
+and none stops on an import-time read.
+
+About 2,290 lines move. `aws_service.py` keeps about 1,600 lines and 86 names:
+- credentials, the lease-backed session and the clients;
+- EKS tokens, access entries and the OIDC provider;
+- Secrets Manager;
+- power and instance listing;
+- instance launch and terminate, and the Windows password;
+- the instance lookups by tag and the root-volume helpers;
+- the tag writers;
+- budgets;
+- the network and RDS options for the deploy forms;
+- `rds_subnet_ranges` and `instance_network`.
+
+**Tests that read the source as text.** Four read `aws_service.py` directly and look at code
+a slice moves. They switch to `tests/_service_src.service_source()` in that slice:
+- `aws_images`: `test_pov_image_builder`, which looks for the Windows family in
+  `AMI_FAMILIES`;
+- `aws_ssm`: `test_managed_by_tag_values`. Its allowance for the endpoint security group's
+  sandbox tag is keyed by file name, so the key moves to `aws_ssm.py`, and it reads
+  `_create_ssm_endpoint_sync`;
+- `aws_security_groups`: `test_ot_multicloud_zones`, which reads the OT zone group and
+  `set_instance_security_groups`, and `test_spire_lab_wiring`, which reads
+  `ensure_instance_inbound_rule` and its sync body.
+
+The others read code that stays (`_aws_kwargs`, `_power_instance_sync`, the budgets, the
+launch hint) or already use `service_source()`.
+
+**Expect a new test file per slice.** Only one to three test files call into each slice by
+name, and most of those replace the functions whole. As with `gcp_service`, the
+diff-coverage check will likely find the rewritten `_az.` lines unrun. Each slice then adds
+a test file that runs its code against a fake boto3 client patched on `aws_service`, with
+the same planted-fault check.
+
+**Order, cleanest first:** `aws_jumpoint` → `aws_container_nodes` → `aws_vpc` →
+`aws_images` → `aws_ssm` → `aws_security_groups`. The first three have no source readers;
+the last two have the most callers and readers. One PR each, the same protocol as the
+`gcp_service` slices.
 
 ## Process commitments
 
