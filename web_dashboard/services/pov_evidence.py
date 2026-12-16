@@ -35,7 +35,7 @@ import json
 from sqlalchemy.orm import Session
 
 from ..database import AuditLog, PovAccessor, PovEnvironment, PovVendorUser
-from . import job_service, pov_summary, pov_use_cases
+from . import job_service, pov_summary
 
 # Past this many entries the report says it stopped, rather than silently truncating.
 MAX_AUDIT_ROWS = 5000
