@@ -1133,6 +1133,51 @@ the last two have the most callers and readers. One PR each, the same protocol a
   split check and 1 to 11 of the new tests. `AWSError`, the same object either way, fails
   only the split check.
 
+**Progress (2026-12-16): `aws_vpc` moved.**
+- **The slice.** 382 lines and 27 names moved to `services/aws_vpc.py`, from three ranges:
+  - the NAT AMI lookup;
+  - the NAT instance launch;
+  - the subnet, secondary-IP, source/dest-check, primary-ENI, default-route and NAT
+    security-group primitives.
+
+  `aws_service.py` is down to 2,906 lines and re-exports every moved name. `AMI_FAMILIES`
+  and the Packer family lookup sit between the first two ranges and stay for
+  `aws_images`.
+- **Every caller is in another module:** `nat_instance_service`, `jumpoint_host_service`,
+  `ot_service`, `portainer_node_service`, `agent_host_service` and, for `subnet_network`,
+  `gcp_service`. Tests set three moved names: `subnet_auto_assigns_public_ips`,
+  `delete_default_route` and `subnet_network`. Nothing in the slice calls them.
+- **A source reader the map missed.** `test_ot_multicloud_zones` checked that the bare
+  name `subnet_vpc_id` appears in `aws_service.py`. The re-export would have kept that
+  passing even with the function gone. It now looks for `async def subnet_vpc_id(` in
+  `service_source("aws_service")`. Its other reads, of the OT zone group, are for
+  `aws_security_groups`.
+- **The moved code reads 9 core names through `_az`:** the EC2 client, the root-volume
+  helpers, `_to_thread`, `logger`, `AWSError` and the botocore errors. The primary-ENI
+  wait keeps its local `import time`.
+- **Tests.** The 111 test files that touch `aws_service` or the slice's callers pass the
+  same before and after (1,360 of 1,360 in the files that print a tally). The split
+  checks pass 24 of 24.
+- **A new test file, `test_aws_vpc`.** The callers' tests replace this code whole. The new
+  file's 14 tests run it against a fake EC2 client patched on `aws_service`:
+  - the NAT AMI choice;
+  - the NAT instance's user data, public IP and tagged volumes;
+  - the NAT security group, reused or created;
+  - the public-IP check's three answers;
+  - each subnet lookup, and `subnet_network`'s associated VPC CIDRs;
+  - secondary IPs assigned only when missing, and their failure logged, never raised;
+  - the source/dest check;
+  - the primary-ENI wait through a not-yet-visible instance;
+  - the default route created, replaced or left alone, and its delete tolerating
+    "not found".
+
+  Diff coverage of the rewritten `_az.` lines is 78%. Every unrun line is a dead
+  credential branch.
+- **The full suite passes 7,237 of 7,237**, the 14 new tests included.
+- **Planted faults are caught.** Binding `_get_ec2`, `_to_thread` or `logger` at import
+  time fails the split check and 1 to 13 of the new tests. The root-volume helpers break
+  the import: they are defined after the re-export. `AWSError` fails only the split check.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.

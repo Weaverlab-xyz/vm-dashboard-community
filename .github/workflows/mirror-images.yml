@@ -1,0 +1,72 @@
+name: Mirror CI images
+
+# Copies the Docker Hub images CI pulls anonymously into GHCR, so a Hub rate limit (429 on
+# auth.docker.io, or "authentication required" on a throttled anonymous pull) cannot fail
+# the Tests and Images workflows. GitHub-hosted runners share source IPs, so Hub's
+# anonymous limit is hit by other tenants' traffic, not only ours.
+#
+# What is mirrored, and where it is consumed:
+#   postgres:16-alpine              tests.yml, the `postgres` job's service container
+#   moby/buildkit:buildx-stable-1   images.yml, setup-buildx-action's `driver-opts: image=`
+#
+# Copied registry to registry with `buildx imagetools create`, which moves the manifest
+# list and does not pull layers through the runner, so it is one cheap Hub request per image.
+# The tag is overwritten each run, so the mirror follows upstream's security rebuilds.
+#
+# ONE-TIME STEP after the first run: each package under
+# https://github.com/orgs/Weaverlab-xyz/packages (or the user's packages) is created
+# PRIVATE. Open it -> Package settings -> Change visibility -> Public. Until then a PR's
+# anonymous pull is refused. Public is fine: these are unmodified upstream images.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays, off the hour
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/mirror-images.yml
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: docker.io/library/postgres:16-alpine
+            target: postgres:16-alpine
+          - source: docker.io/moby/buildkit:buildx-stable-1
+            target: buildkit:buildx-stable-1
+    steps:
+      # buildx is preinstalled on the runner. setup-buildx-action is NOT used: it would pull
+      # the very buildkit image this job exists to avoid pulling from Hub.
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Copy ${{ matrix.source }}
+        env:
+          SOURCE: ${{ matrix.source }}
+          TARGET: ghcr.io/weaverlab-xyz/mirror/${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          # Hub may throttle this too; a few spaced retries ride out a short window.
+          for i in 1 2 3 4; do
+            if docker buildx imagetools create --tag "$TARGET" "$SOURCE"; then
+              docker buildx imagetools inspect "$TARGET" | head -8
+              exit 0
+            fi
+            echo "attempt $i failed; backing off"
+            sleep $((i * 30))
+          done
+          echo "::error::could not mirror $SOURCE"
+          exit 1
