@@ -1371,7 +1371,9 @@
       <!-- ── Endpoint ─────────────────────────────────────────────────────
            The CUSTOMER's EPM for Linux site, through this POV's tenant
            (/api/pov/managed/<id>/epml/packages). Read-only: it lists the agent packages
-           the site has built and never builds, downloads or mints a token. -->
+           the site has built, and activates the agent on a guest. It never builds or downloads
+           a package, and the activation token is minted on the server per run: it is never
+           in this page. -->
       <div x-show="tab === 'endpoint'" x-data="povEpmlPanel(env.id)"
            x-effect="if (tab === 'endpoint') open()" class="space-y-4">
         <div x-show="!env.epml_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
@@ -1382,7 +1384,7 @@
         <div x-show="env.epml_tenant_id" class="space-y-4">
           <p class="text-sm text-gray-500">
             The Endpoint Privilege Management for Linux agent packages <strong>this customer's</strong>
-            site has built. Nothing here builds a package or issues an activation token.
+            site has built. Nothing here builds a package.
           </p>
           <div x-show="loading" class="text-sm text-gray-500">Loading…</div>
           <div x-show="!loading && error" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" x-text="error"></div>
@@ -1392,6 +1394,32 @@
           <div x-show="!loading && !error && !packages.length" x-cloak
                class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
             This site has no agent packages built yet.
+          </div>
+          <!-- Activation. The token is minted on the server at the moment the control-node
+               agent fetches the run, and bound to the guest's play: this page only names the
+               guest. The agent package must already be on it. -->
+          <div class="bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-4 space-y-3">
+            <div class="text-sm font-medium text-gray-800">Activate the agent on a guest</div>
+            <p class="text-xs text-gray-500">
+              Registers the EPM for Linux agent <strong>already installed</strong> on a Linux guest
+              with this customer's site. The guest must be on the POV's guest-step list.
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <select x-model="vmName" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <option value="">Choose a Linux guest…</option>
+                <template x-for="v in (env.vms || []).filter(x => x.os_family === 'linux')" :key="v.id">
+                  <option :value="v.name" x-text="v.name"></option>
+                </template>
+              </select>
+              <button type="button" @click="activate()" :disabled="!vmName || activating"
+                      class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-50">
+                <span x-text="activating ? 'Queuing…' : 'Activate'"></span>
+              </button>
+            </div>
+            <div x-show="activateError" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="activateError"></div>
+            <div x-show="activateJob" x-cloak class="text-sm text-gray-600">
+              Queued as job <a :href="'/jobs/' + activateJob" class="text-blue-600 underline font-mono" x-text="activateJob"></a>.
+            </div>
           </div>
           <div x-show="!loading && !error && packages.length" x-cloak class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
             <table class="min-w-full text-sm">
@@ -1884,6 +1912,7 @@ function povInsightsPanel(envId) {
 function povEpmlPanel(envId) {
   return {
     packages: [], building: false, loading: false, error: '', _loaded: false,
+    vmName: '', activating: false, activateError: '', activateJob: '',
     open() {
       if (this._loaded) return;
       this._loaded = true;
@@ -1898,6 +1927,17 @@ function povEpmlPanel(envId) {
       } catch (e) {
         this.packages = []; this.building = false; this.error = e.message;
       } finally { this.loading = false; }
+    },
+    async activate() {
+      if (!this.vmName || this.activating) return;
+      this.activating = true; this.activateError = ''; this.activateJob = '';
+      try {
+        const r = (await API.post('/api/pov/managed/' + encodeURIComponent(envId) + '/epml/activate',
+                                  { vm_name: this.vmName })) || {};
+        this.activateJob = r.job_id || '';
+      } catch (e) {
+        this.activateError = e.message;
+      } finally { this.activating = false; }
     },
   };
 }

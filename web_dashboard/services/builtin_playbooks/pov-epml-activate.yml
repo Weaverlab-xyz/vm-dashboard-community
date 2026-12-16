@@ -1,0 +1,65 @@
+# Activate the BeyondTrust EPM for Linux agent on one POV guest, against the customer's site.
+# Target: a Linux guest in a POV, over SSH (22), from the POV's control-node agent. Queued by
+# the POV's Endpoint tab (services/pov_epml_agent.py), never by hand.
+#
+# Activates a package that is ALREADY on the guest; it does not install one. A missing agent
+# is refused with what to do, not worked around.
+# Required (bound by the job, never typed):
+#   epml_installation_token: a registration token minted from THIS POV's EPM-L tenant at the
+#                            moment the agent fetched the bundle. Short-lived, never stored.
+#
+# Idempotent: `pbactivate` is skipped when the agent already reports as activated.
+- name: Activate the EPM for Linux agent against the POV's site
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    epml_activate_binary: /opt/pbul/bin/pbactivate
+    # "not activated" CONTAINS "activated", so a bare substring test would skip the very
+    # guest that needs this. Already-active means the word is there and no negation is.
+    epml_state_text: "{{ pbactivate_state.stdout | default('') | lower }}"
+    epml_is_active: >-
+      {{ 'activated' in epml_state_text
+         and 'not activated' not in epml_state_text
+         and 'inactive' not in epml_state_text }}
+  tasks:
+    - name: Fail early when no token was bound
+      ansible.builtin.assert:
+        that: epml_installation_token is defined and epml_installation_token | length > 0
+        fail_msg: The job must bind epml_installation_token.
+      no_log: true
+
+    - name: Check the EPM-L agent is installed
+      ansible.builtin.stat:
+        path: "{{ epml_activate_binary }}"
+      register: pbactivate_bin
+
+    - name: Refuse with the remedy when the package is missing
+      ansible.builtin.assert:
+        that: pbactivate_bin.stat.exists
+        fail_msg: >-
+          {{ epml_activate_binary }} was not found on this guest. Install the EPM for Linux
+          agent package first (the Endpoint tab lists the packages the customer's site has
+          built) and run this again. This only activates an agent that is already there.
+
+    - name: Read the current activation state
+      ansible.builtin.command: "{{ epml_activate_binary }} -s"
+      register: pbactivate_state
+      changed_when: false
+      failed_when: false
+
+    - name: Activate against the customer's site
+      # no_log: the token is on this command line. The dashboard also scrubs it from the
+      # stored output, but Ansible's own display happens first.
+      ansible.builtin.command: "{{ epml_activate_binary }} {{ epml_installation_token }}"
+      register: pbactivate_run
+      no_log: true
+      changed_when: pbactivate_run.rc == 0
+      when: not (epml_is_active | bool)
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Already activated, nothing to do.'
+             if (epml_is_active | bool)
+             else 'EPM for Linux agent activated.' }}

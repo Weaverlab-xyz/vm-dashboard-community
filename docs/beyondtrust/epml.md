@@ -232,16 +232,34 @@ Token. There is no workload identity here, because the customer's site does not 
 install. Choose the tenant on the POV's Setup tab; **Verify** lists the agent packages, so a
 green check proves the site, the token and the product.
 
-The POV's **Endpoint** tab then lists the packages that site has built (file, version,
-architecture, build date) through `/api/pov/managed/<id>/epml/packages`. It is read-only: it
-never triggers a build, never offers a download link and never issues an installation token.
-A request never falls back to this install's own EPM-L settings, and this install's PAT is
-never offered as a tenant. One card, *The endpoint agent, built for this customer's site*,
-opens that tab.
+The POV's **Endpoint** tab lists the packages that site has built (file, version,
+architecture, build date) through `/api/pov/managed/<id>/epml/packages`. That read never
+triggers a build and never offers a download link. A request never falls back to this
+install's own EPM-L settings, and this install's PAT is never offered as a tenant.
 
-Not built yet: activating the agent on a POV guest. That would mint a short-lived
-installation token from the customer's site at run time, as the Config Management run does
-for the estate's own site, and it needs that run to accept a per-POV tenant.
+### Activating the agent on a guest
+
+Pick a Linux guest on the Endpoint tab and press **Activate**
+(`POST /api/pov/managed/<id>/epml/activate`, body `{"vm_name": "..."}`). It queues a built-in
+play (`pov-epml-activate`) on the POV's control-node agent, which registers the agent with the
+customer's site.
+
+- **The token is minted per run, on the server.** The job row names only the variable the token
+  will be bound to. The value is minted from *this POV's* tenant at the moment the agent fetches
+  the run, lives 30 minutes (the shortest the API allows), is scrubbed from the output, and is
+  never in a request, a response, the database or a browser.
+- **There is no fall-back to this install's site.** A POV run with no EPM for Linux tenant is
+  refused with that reason; it never mints from the install's own settings, which would register
+  the customer's host against your demo site and report success.
+- **The agent package must already be on the guest.** The play activates it and refuses, naming
+  the remedy, when `/opt/pbul/bin/pbactivate` is missing. It does not install a package. The
+  tab lists what the site has built.
+- **The guest must be on the POV's guest-step list**, the same opt-in the other guest runs use.
+  A guest outside it, or one added since the control node was last built, is refused with
+  *Rebuild control node* as the remedy rather than failing as a connection timeout.
+- Linux only. EPM for Windows is a separate product and is not covered.
+
+A second card, *Activate the agent against the customer's own site*, opens the tab.
 
 ## Manual build trigger
 

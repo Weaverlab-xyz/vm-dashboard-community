@@ -63,7 +63,7 @@ the OT cards pulled out on their own. Five groups, in this order:
 | `pra` — Privileged Remote Access | 10 | Reaching a machine without a VPN, an inbound port or a password on screen |
 | `password_safe` — Password Safe | 8 + the runbook's 14 | The lab's own accounts under management, and rotated |
 | `entitle` — Entitle | 6 | Access that arrives when asked for and leaves on its own |
-| `epml` — EPM for Linux | 1 | The endpoint agent built for the customer's own EPM site (read-only for now; [guide](../../../beyondtrust/epml.md#on-a-pov-the-customers-own-site)) |
+| `epml` — EPM for Linux | 2 | The agent packages built for the customer's own EPM site, and activating that agent on a guest against it with a per-run token ([guide](../../../beyondtrust/epml.md#on-a-pov-the-customers-own-site)) |
 | `insights` — Identity Security Insights | 5 | What the customer's own identities can reach, and what is attacking them (read from their site; [preview](../../../preview/insights.md#on-a-pov-the-fourth-product)) |
 | `ot` — Operational Technology (OT) | 7 | The plant floor: process-network devices, the HMI, the PLC, the integrator |
 | `environment` — Presenter to-do | 5 | **Not a customer use case.** The POV itself: who can reach it, what runs inside the customer's network, what teardown removes |

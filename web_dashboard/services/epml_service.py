@@ -350,12 +350,18 @@ def clamp_token_expiry(expiry_minutes: int) -> int:
     return max(TOKEN_MIN_MINUTES, min(TOKEN_MAX_MINUTES, int(expiry_minutes)))
 
 
-async def get_installation_token(expiry_minutes: int = 480) -> str:
+async def get_installation_token(expiry_minutes: int = 480,
+                                 target: "Target | None" = None) -> str:
+    """A fresh installation token. ``target`` is a POV tenant's; ``None`` is the install's own.
+
+    The target is explicit rather than ambient for the reason it is on every other call
+    here: a token minted from the wrong site activates a customer's host against *our*
+    site, and nothing errors."""
     expiry = clamp_token_expiry(expiry_minutes)
-    async with _client() as c:
+    async with _client(target) as c:
         resp = await c.get("/btplatform/installationtoken", params={"expiry": expiry})
         if resp.status_code not in (200, 201):
-            _raise_for_api_error(resp, "get_installation_token")
+            _raise_for_api_error(resp, "get_installation_token", target)
         token = _extract_token(resp.json() if resp.content else "")
         if not token:
             raise EpmlError("BeyondTrust returned an empty installation token. Check your PAT permissions.")
