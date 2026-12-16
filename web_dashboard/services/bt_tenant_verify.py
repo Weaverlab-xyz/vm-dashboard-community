@@ -194,10 +194,31 @@ async def _verify_insights(tenant: Tenant) -> tuple[bool, str]:
                   + (f" ({total} on this site)." if total is not None else "."))
 
 
+async def _verify_epml(tenant: Tenant) -> tuple[bool, str]:
+    """``GET /epml/clientpkg`` with the tenant's Personal Access Token.
+
+    The read the POV's Endpoint tab makes (``epml_service.list_packages``), so a green
+    Verify cannot pass while the tab fails. It lists packages and builds nothing: an empty
+    list is a success, because it still proves the site, the token and the product.
+    """
+    from . import epml_service
+    try:
+        target = epml_service.target_from_tenant(tenant)
+        packages = await epml_service.list_packages(target)
+    except epml_service.EpmlError as exc:
+        return False, str(exc)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("EPM-L verify against %s failed", tenant.api_base, exc_info=True)
+        return False, f"EPM-L at {tenant.api_base}: {_http_reason(exc)}"
+    return True, (f"EPM-L answered and the token can list agent packages "
+                  f"({len(packages)} available).")
+
+
 _VERIFIERS = {
     "pra": _verify_pra,
     "password_safe": _verify_password_safe,
     "insights": _verify_insights,
+    "epml": _verify_epml,
 }
 
 

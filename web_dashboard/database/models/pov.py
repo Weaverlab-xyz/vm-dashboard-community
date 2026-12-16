@@ -103,6 +103,12 @@ class PovEnvironment(Base):
     insights_tenant_id = Column(String(36),
                                 ForeignKey("beyondtrust_tenants.id", ondelete="SET NULL"),
                                 index=True, nullable=True)
+    # The fifth: the customer's own EPM for Linux site (a tenant of kind "epml"). Read-only
+    # for now (agent packages); activating the agent on a guest is a later slice. Added by
+    # migration 0019.
+    epml_tenant_id = Column(String(36),
+                            ForeignKey("beyondtrust_tenants.id", ondelete="SET NULL"),
+                            index=True, nullable=True)
 
     # Which use cases this POV tests -- the "Use cases chosen" step of its Setup tab. A
     # comma-separated subset of pra,password_safe,entitle (a Password-Safe-only POV, a

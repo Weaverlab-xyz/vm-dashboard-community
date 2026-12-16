@@ -30,6 +30,8 @@ import logging
 import time
 from typing import Any
 
+from dataclasses import dataclass, field
+
 import httpx
 
 logger = logging.getLogger(__name__)
@@ -40,6 +42,37 @@ _DEFAULT_TIMEOUT = 900  # 15 minutes
 
 class EpmlError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Target:
+    """Where one call goes and how it authenticates, when it is NOT this install's own.
+
+    The module's functions default to the install's settings (the demo profile's one site).
+    A POV talks to the CUSTOMER'S EPM-L site, whose PAT and site id live on a registry
+    tenant, so those callers pass a ``Target`` from :func:`target_from_tenant` and nothing
+    here reads ``epml_*`` config for them. A POV call that silently fell back to the
+    install's own site would show an SE's estate packages in a customer's evaluation.
+    """
+    base: str
+    headers: dict = field(default_factory=dict, repr=False)   # holds the PAT: never repr
+
+
+def target_from_tenant(tenant) -> Target:
+    """A :class:`Target` for a registry tenant of kind ``epml``. PAT only: a customer's
+    site cannot trust this install's workload identity."""
+    site = _sanitize_site_id(tenant.option("site_id") or "")
+    if not site:
+        raise EpmlError(
+            f"EPM-L tenant {tenant.name!r} has no Pathfinder site ID. Add it on the tenant "
+            "(Settings → BeyondTrust tenants).")
+    if not tenant.secret:
+        raise EpmlError(
+            f"EPM-L tenant {tenant.name!r} has no Personal Access Token. Create one in that "
+            "customer's Pathfinder under Manage Profile → Personal Access Tokens.")
+    host = (tenant.api_base or "https://api.beyondtrust.io").rstrip("/")
+    base = host if "/site/" in host else f"{host}/site/{site}/epm/linux"
+    return Target(base=base, headers={"Authorization": f"Bearer {tenant.secret}"})
 
 
 def _get_pat() -> str:
@@ -116,7 +149,11 @@ def _auth_headers() -> dict:
     return {"Authorization": f"Bearer {_get_pat()}"}
 
 
-def _client() -> httpx.AsyncClient:
+def _client(target: "Target | None" = None) -> httpx.AsyncClient:
+    if target is not None:
+        return httpx.AsyncClient(
+            base_url=target.base, headers={**target.headers, "Accept": "application/json"},
+            timeout=30.0)
     return httpx.AsyncClient(
         base_url=_get_api_base(),
         headers={**_auth_headers(), "Accept": "application/json"},
@@ -124,12 +161,23 @@ def _client() -> httpx.AsyncClient:
     )
 
 
-def _raise_for_api_error(resp: httpx.Response, action: str) -> None:
-    """Translate known gateway error responses into actionable messages."""
+def _raise_for_api_error(resp: httpx.Response, action: str,
+                         target: "Target | None" = None) -> None:
+    """Translate known gateway error responses into actionable messages.
+
+    A ``target`` means a POV tenant call: the install's auth mode and its Settings wording
+    do not apply, so a refusal names the tenant's own site id and token instead.
+    """
     status = resp.status_code
     body = resp.text or ""
     lowered = body.lower()
-    if status in (401, 403) and _uses_workload():
+    if target is not None and status in (401, 403):
+        raise EpmlError(
+            f"BeyondTrust rejected this tenant's token (HTTP {status}). Check that the site "
+            "ID is the customer's and that the Personal Access Token was created on that "
+            "site and has not expired."
+            + (f" Response: {body[:200]}" if body else ""))
+    if status in (401, 403) and target is None and _uses_workload():
         # None of the PAT wording below applies: there is no PAT. The platform
         # collapses site, scope and service-name mismatches into one 401.
         from . import bt_platform_identity
@@ -222,11 +270,11 @@ def _get_package_filename(pkg: dict) -> str:
     return ""
 
 
-async def list_packages() -> list[dict]:
-    async with _client() as c:
+async def list_packages(target: "Target | None" = None) -> list[dict]:
+    async with _client(target) as c:
         resp = await c.get("/epml/clientpkg")
         if resp.status_code not in (200, 204):
-            _raise_for_api_error(resp, "list_packages")
+            _raise_for_api_error(resp, "list_packages", target)
         if not resp.content:
             return []
         return _extract_packages(resp.json())
@@ -242,11 +290,11 @@ async def trigger_build() -> dict:
         return resp.json()
 
 
-async def get_build_status() -> dict:
-    async with _client() as c:
+async def get_build_status(target: "Target | None" = None) -> dict:
+    async with _client(target) as c:
         resp = await c.get("/epml/clientpkg/status")
         if resp.status_code not in (200, 204):
-            _raise_for_api_error(resp, "get_build_status")
+            _raise_for_api_error(resp, "get_build_status", target)
         if not resp.content:
             return {}
         return resp.json()

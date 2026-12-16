@@ -1193,14 +1193,14 @@
               </p>
             </template>
           </div>
-          <div x-show="tenantForm.kind !== 'entitle' && tenantForm.kind !== 'insights'">
+          <div x-show="tenantForm.kind !== 'entitle' && tenantForm.kind !== 'insights' && tenantForm.kind !== 'epml'">
             <label class="block text-xs font-medium text-gray-700 mb-1">OAuth client id</label>
             <input type="text" x-model="tenantForm.client_id"
                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
           </div>
           <div>
             <label class="block text-xs font-medium text-gray-700 mb-1"
-                   x-text="tenantForm.kind === 'entitle' ? 'API token' : (tenantForm.kind === 'insights' ? 'Personal Access Token' : 'Client secret')"></label>
+                   x-text="tenantForm.kind === 'entitle' ? 'API token' : ((tenantForm.kind === 'insights' || tenantForm.kind === 'epml') ? 'Personal Access Token' : 'Client secret')"></label>
             <input type="password" x-model="tenantForm.secret" autocomplete="new-password"
                    :placeholder="editingTenantId && (tenantOriginal || {}).has_secret
                                  ? 'Leave blank to keep the stored one' : ''"

@@ -50,13 +50,14 @@ class BTTenantError(Exception):
 # `insights` is the odd one out: nothing is wired into it. It is the customer's own
 # Identity Security Insights site, read-only, so a POV "includes" it by having a tenant and
 # there is no wire-up step behind it.
-VALID_KINDS = ("pra", "password_safe", "entitle", "insights")
+VALID_KINDS = ("pra", "password_safe", "entitle", "insights", "epml")
 
 LABELS = {
     "pra": "Privileged Remote Access",
     "password_safe": "Password Safe",
     "entitle": "Entitle",
     "insights": "Identity Security Insights",
+    "epml": "Endpoint Privilege Management for Linux",
 }
 
 # Non-secret per-kind extras allowed in `options`. Closed and pinned by a test, for the
@@ -104,6 +105,9 @@ OPTION_KEYS = {
     # Token in the secret field: a customer's site cannot trust THIS install's workload
     # identity, which is why the demo page's identity mode has no equivalent here.
     "insights": ("site_id",),
+    # Same shape as Insights: the Pathfinder site UUID the EPM-L gateway is addressed by
+    # (`{base_url}/site/<site_id>/epm/linux`), and a Personal Access Token in the secret.
+    "epml": ("site_id",),
 }
 
 # Kinds whose credentials can be checked without side effects. PRA and Password Safe both
@@ -121,7 +125,7 @@ OPTION_KEYS = {
 # Insights IS verifiable, unlike Entitle, because the one read the client makes
 # (`GET /v1/identities?page_size=1`) proves the site, the token and the product at once and
 # changes nothing.
-VERIFIABLE_KINDS = ("pra", "password_safe", "insights")
+VERIFIABLE_KINDS = ("pra", "password_safe", "insights", "epml")
 
 # What a blank option resolves to at READ time (`Tenant.option`), so a stored row stays
 # blank and a later change of default reaches existing tenants. A POV's Password Safe
@@ -208,6 +212,7 @@ REQUIRED_OPTIONS = {
     "entitle": ("owner_id", "workflow_id"),
     # Without a site id there is no URL to call.
     "insights": ("site_id",),
+    "epml": ("site_id",),
 }
 
 # Options still accepted and still read, but no longer offered on the register form.
@@ -332,7 +337,7 @@ def default_base_url(kind: str) -> str:
     states which one it filled in rather than presenting it as settled.
     """
     kind = normalize(kind)
-    if kind == "insights":
+    if kind in ("insights", "epml"):
         # The gateway host is the same for every customer; the SITE is what differs.
         return "https://api.beyondtrust.io"
     if kind != "entitle":
@@ -386,6 +391,9 @@ _SINGLETON_SPEC = {
     # DEMO profile's (insights_* config, workload identity), and copying its PAT into a
     # tenant row would hand an SE's estate token to a customer's POV picker.
     "insights": {"base_url": "", "client_id": "", "secret": "", "options": {}},
+    # Same reasoning: epml_* settings are this install's own EPM-L site, and its PAT must
+    # not be offered to a customer's POV as a tenant.
+    "epml": {"base_url": "", "client_id": "", "secret": "", "options": {}},
     "entitle": {
         # Entitle is multi-tenant behind a REGIONAL API URL, so this one is whatever
         # region THIS install was configured for and the token is what usually differs.
@@ -621,7 +629,8 @@ def environments_using(db: Session, tenant_id: str) -> int:
               .filter((PovEnvironment.pra_tenant_id == tenant_id)
                       | (PovEnvironment.ps_tenant_id == tenant_id)
                       | (PovEnvironment.entitle_tenant_id == tenant_id)
-                      | (PovEnvironment.insights_tenant_id == tenant_id))
+                      | (PovEnvironment.insights_tenant_id == tenant_id)
+                      | (PovEnvironment.epml_tenant_id == tenant_id))
               .count())
 
 
@@ -817,7 +826,8 @@ def record_result(db: Session, tenant_id: str, *, error: str = "") -> dict:
 
 # Which ProvisionRequest / PovEnvironment column holds each kind's tenant id.
 TENANT_COLUMNS = {"pra": "pra_tenant_id", "password_safe": "ps_tenant_id",
-                  "entitle": "entitle_tenant_id", "insights": "insights_tenant_id"}
+                  "entitle": "entitle_tenant_id", "insights": "insights_tenant_id",
+                  "epml": "epml_tenant_id"}
 
 
 def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
@@ -845,8 +855,9 @@ def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
 
 
 def validate_selection(db: Session, *, pra_tenant_id: str = "", ps_tenant_id: str = "",
-                       entitle_tenant_id: str = "", insights_tenant_id: str = "") -> dict:
-    """Check the four ids a POV was created with, and hand back what to store.
+                       entitle_tenant_id: str = "", insights_tenant_id: str = "",
+                       epml_tenant_id: str = "") -> dict:
+    """Check the five ids a POV was created with, and hand back what to store.
 
     Every id is resolved **now**, at the request, rather than inside the provision job.
     A wrong tenant id that surfaces minutes later has already created an environment,
@@ -866,9 +877,11 @@ def validate_selection(db: Session, *, pra_tenant_id: str = "", ps_tenant_id: st
     chosen = {"pra_tenant_id": (pra_tenant_id or "").strip(),
               "ps_tenant_id": (ps_tenant_id or "").strip(),
               "entitle_tenant_id": (entitle_tenant_id or "").strip(),
-              "insights_tenant_id": (insights_tenant_id or "").strip()}
+              "insights_tenant_id": (insights_tenant_id or "").strip(),
+              "epml_tenant_id": (epml_tenant_id or "").strip()}
     kinds = {"pra_tenant_id": "pra", "ps_tenant_id": "password_safe",
-             "entitle_tenant_id": "entitle", "insights_tenant_id": "insights"}
+             "entitle_tenant_id": "entitle", "insights_tenant_id": "insights",
+             "epml_tenant_id": "epml"}
     for column, value in chosen.items():
         if not value:
             chosen[column] = None

@@ -64,13 +64,17 @@ from .personas import UseCase
 # Identity Security Insights site, read through a tenant's site id and Personal Access
 # Token. A POV "includes" it by having that tenant, and the cards are ready the moment it
 # does.
-POV_PRODUCTS = ("pra", "password_safe", "entitle", "insights")
+# `epml` is the fifth, built the same way: the customer's own EPM for Linux site, a tenant
+# with a site id and a Personal Access Token, nothing wired. For now it only reads the
+# agent packages; activating the agent on a guest is a later slice.
+POV_PRODUCTS = ("pra", "password_safe", "entitle", "insights", "epml")
 
 _PRODUCT_LABELS = {
     "pra": "Privileged Remote Access",
     "password_safe": "Password Safe",
     "entitle": "Entitle",
     "insights": "Identity Security Insights",
+    "epml": "Endpoint Privilege Management for Linux",
 }
 
 # The artifact each product leaves on a POV once the wire-up has actually run. A POV can
@@ -85,6 +89,8 @@ _PRODUCT_ARTIFACT = {
     # beside "insights" rather than leaving the key out, because a missing artifact key
     # reads as "tenant present, nothing wired" and every card would say needs_wiring.
     "insights": "insights_ready",
+    # Same: the tenant is the artifact until agent activation is built.
+    "epml": "epml_ready",
 }
 
 # What to run when the tenant is there and the artifact is not. Named per product because
@@ -97,6 +103,7 @@ _PRODUCT_REMEDY = {
     "entitle": "the Entitle integration — needs an SSH key on this POV, then the wire-up",
     # Unreachable while the tenant is the artifact; kept so the table is complete.
     "insights": "the Insights tenant — needs its site ID and a token",
+    "epml": "the EPM-L tenant — needs its site ID and a token",
 }
 
 # The demo-cell roles a card can require (``UseCase.requires_cell_roles``). Not products,
@@ -169,6 +176,8 @@ _GROUP_BLURBS = {
     "insights": "Who holds more privilege than anyone granted them, the paths that lead "
                 "to it, and what is wrong with the identity posture — read from the "
                 "customer's own Insights site, changing nothing.",
+    "epml": "Privilege on the endpoint: the agent built for this customer's own EPM site, "
+            "so elevating one command no longer means making the user an administrator.",
     OT: "The plant floor: devices on the process network, the HMI and the PLC behind it, "
         "and the integrator who needs two hours on one of them.",
     ENVIRONMENT: "Not a customer use case. What the presenter sets up, checks and shows "
@@ -185,6 +194,7 @@ _GROUP_DOCS = {
     "password_safe": ("beyondtrust/password-safe",),
     "entitle": ("beyondtrust/entitle",),
     "insights": ("preview/insights",),
+    "epml": ("beyondtrust/epml",),
     OT: ("profiles/pov/demo-cells",),
     ENVIRONMENT: ("profiles/pov/lifecycle",),
 }
@@ -732,11 +742,31 @@ _INSIGHTS_CARDS = (
 )
 
 
+# One card, and it claims only what the Endpoint tab does: list the agent packages the
+# customer's own EPM-L site has built. Activating the agent on a POV guest (a run-time
+# installation token bound into a Config Management run) is the next slice, and its card
+# arrives with it rather than being promised here. `#endpoint` is that tab.
+_EPML_CARDS = (
+    UseCase(
+        id="pov-endpoint-agent-packages",
+        title="The endpoint agent, built for this customer's site",
+        summary="The EPM for Linux agent packages this customer's own site has built, with "
+                "version, architecture and build date, so the evaluation installs the "
+                "customer's agent against the customer's policies, not a demo tenant's.",
+        target="#endpoint",
+        minutes=5,
+        docs="beyondtrust/epml",
+        requires_products=("epml",),
+    ),
+)
+
+
 _CARDS = {
     "pra": _PRA_CARDS,
     "password_safe": _PASSWORD_SAFE_CARDS,
     "entitle": _ENTITLE_CARDS,
     "insights": _INSIGHTS_CARDS,
+    "epml": _EPML_CARDS,
     OT: _OT_CARDS,
     ENVIRONMENT: _ENVIRONMENT_CARDS,
 }

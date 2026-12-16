@@ -1368,6 +1368,56 @@
         </div>
       </div>
 
+      <!-- ── Endpoint ─────────────────────────────────────────────────────
+           The CUSTOMER's EPM for Linux site, through this POV's tenant
+           (/api/pov/managed/<id>/epml/packages). Read-only: it lists the agent packages
+           the site has built and never builds, downloads or mints a token. -->
+      <div x-show="tab === 'endpoint'" x-data="povEpmlPanel(env.id)"
+           x-effect="if (tab === 'endpoint') open()" class="space-y-4">
+        <div x-show="!env.epml_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+          This POV has no EPM for Linux tenant. Register one under BeyondTrust tenants (its
+          Pathfinder site ID and a Personal Access Token), then choose it on the Setup tab.
+        </div>
+
+        <div x-show="env.epml_tenant_id" class="space-y-4">
+          <p class="text-sm text-gray-500">
+            The Endpoint Privilege Management for Linux agent packages <strong>this customer's</strong>
+            site has built. Nothing here builds a package or issues an activation token.
+          </p>
+          <div x-show="loading" class="text-sm text-gray-500">Loading…</div>
+          <div x-show="!loading && error" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" x-text="error"></div>
+          <div x-show="!loading && !error && building" x-cloak class="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg px-4 py-3 text-sm">
+            A package build is in progress on this site.
+          </div>
+          <div x-show="!loading && !error && !packages.length" x-cloak
+               class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+            This site has no agent packages built yet.
+          </div>
+          <div x-show="!loading && !error && packages.length" x-cloak class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <thead class="bg-gray-50 text-xs text-gray-500 uppercase">
+                <tr>
+                  <th class="px-4 py-2 text-left">Package</th>
+                  <th class="px-4 py-2 text-left">Version</th>
+                  <th class="px-4 py-2 text-left">Arch</th>
+                  <th class="px-4 py-2 text-left">Built</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <template x-for="p in packages" :key="p.file">
+                  <tr class="hover:bg-gray-50">
+                    <td class="px-4 py-2 font-mono text-gray-800" x-text="p.file"></td>
+                    <td class="px-4 py-2 text-gray-600" x-text="(p.version || '—') + (p.release ? '-' + p.release : '')"></td>
+                    <td class="px-4 py-2 text-gray-600" x-text="p.arch || '—'"></td>
+                    <td class="px-4 py-2 text-gray-600" x-text="p.created || '—'"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
       <!-- ── Access ───────────────────────────────────────────────────── -->
       <div x-show="tab === 'access'" class="space-y-6">
 
@@ -1825,6 +1875,30 @@ function povInsightsPanel(envId) {
       else if (ev.type === 'error') this.exp.error = (ev.error && ev.error.message) || 'The explanation failed.';
     },
     closeExplain() { if (this._ctl) this._ctl.abort(); this.exp.open = false; },
+  };
+}
+</script>
+<script>
+// The Endpoint tab's own component. API.get carries the bearer token: this dashboard sets
+// no auth cookie, so a bare fetch() would be anonymous.
+function povEpmlPanel(envId) {
+  return {
+    packages: [], building: false, loading: false, error: '', _loaded: false,
+    open() {
+      if (this._loaded) return;
+      this._loaded = true;
+      this.load();
+    },
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        const r = (await API.get('/api/pov/managed/' + encodeURIComponent(envId) + '/epml/packages')) || {};
+        this.packages = r.packages || [];
+        this.building = r.building === true;
+      } catch (e) {
+        this.packages = []; this.building = false; this.error = e.message;
+      } finally { this.loading = false; }
+    },
   };
 }
 </script>
