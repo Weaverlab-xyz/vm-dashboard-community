@@ -560,6 +560,29 @@ _ITOPS = Persona(
             requires_flags=("epml_enabled",),
         ),
         UseCase(
+            id="itops-epm-activate-fleet",
+            title="Activate the endpoint agent across a fleet with a fresh token",
+            summary="Roll Endpoint Privilege Management onto a set of hosts in one run: a "
+                    "short-lived installation token is minted when the run starts, handed "
+                    "to the playbook and scrubbed from the output — nothing expired is "
+                    "baked into an image and nothing usable is left in the job record.",
+            target="/config-mgmt",
+            minutes=10,
+            docs="beyondtrust/epml",
+            requires_flags=("epml_enabled", "ansible_enabled"),
+        ),
+        UseCase(
+            id="itops-epm-package-sync",
+            title="Serve the endpoint agent from your own storage",
+            summary="Pull the current agent packages from BeyondTrust into your own asset "
+                    "store with one call, so hosts that cannot reach the internet still "
+                    "install the version you approved.",
+            target="/settings",
+            minutes=6,
+            docs="beyondtrust/epml",
+            requires_flags=("epml_enabled",),
+        ),
+        UseCase(
             id="itops-vdi-support",
             title="Support a user on a virtual desktop, recorded",
             summary="Stand up a virtual desktop and join the user's session to help them "

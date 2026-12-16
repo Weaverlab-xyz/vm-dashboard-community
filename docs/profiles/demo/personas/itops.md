@@ -39,6 +39,21 @@ local admin group, and a record of what ran.
 
 **Guide:** [EPM for Linux](../../../beyondtrust/epml.md)
 
+### Activate the endpoint agent across a fleet with a fresh token
+
+Roll Endpoint Privilege Management onto a set of hosts in one run. A short-lived installation
+token is minted when the run starts, handed to the playbook and scrubbed from the output, so
+nothing expired is baked into an image and nothing usable is left in the job record.
+
+**Guide:** [EPM for Linux](../../../beyondtrust/epml.md#getting-an-installation-token)
+
+### Serve the endpoint agent from your own storage
+
+Pull the current agent packages from BeyondTrust into your own asset store with one call, so
+hosts that cannot reach the internet still install the version you approved.
+
+**Guide:** [EPM for Linux](../../../beyondtrust/epml.md#syncing-packages-to-asset-storage)
+
 ### Support a user on a virtual desktop, recorded
 
 Stand up a virtual desktop and join the user's session to help them, with the session recorded
@@ -71,7 +86,7 @@ broker.
 ## What to enable
 
 **Endpoint Privilege Management for Linux**, **Privileged Remote Access** and **Virtual
-desktops**. Add **Password Safe** for the local-admin rotation card and **Remote agents** for
+desktops**. **Configuration Management** is also needed for the fleet-activation card. Add **Password Safe** for the local-admin rotation card and **Remote agents** for
 the power-control card.
 
 The workstation and virtual-desktop features are estate-owned, so this focus is
