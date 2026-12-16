@@ -759,6 +759,19 @@ _DBA = Persona(
             requires_flags=("cloud_database_enabled", "pra_enabled"),
         ),
         UseCase(
+            id="dba-import-discovered-databases",
+            title="Start from the databases Password Safe already found",
+            summary="Password Safe's own discovery scan already knows each database's "
+                    "platform, port and requestable accounts. Import the ones you pick "
+                    "and they appear here with nothing typed in. It only reads: "
+                    "nothing in Password Safe changes, and the scan itself is run in "
+                    "the Password Safe console beforehand.",
+            target="/databases",
+            minutes=8,
+            docs="cloud-services/databases/import",
+            requires_flags=("cloud_database_enabled", "password_safe_enabled"),
+        ),
+        UseCase(
             id="dba-service-account-token",
             title="Rotate the token a service uses to reach the database",
             summary="The non-human identity nobody rotates because nobody is sure what "
