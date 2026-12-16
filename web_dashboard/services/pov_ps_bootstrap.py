@@ -18,6 +18,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from ..database import PovEnvironment
+from ..utils.clock import utcnow
 from . import pov_functional_account, pov_ps_config, ps_api_service
 from .pov_ps_config import PsConfigError
 
@@ -28,6 +29,81 @@ DEFAULT_GROUPS = ("POV Requestors", "POV Approvers")
 
 # The built-in platform an AD functional account is created on.
 AD_PLATFORM = "Active Directory"
+
+# What this dashboard has set up in the tenant for THIS POV, on the POV row's metadata as
+# ``{key: iso-time}``. The Setup tab reads it with no network call (a probe is a live read, and
+# the Setup ladder makes none), and ``describe`` below is what it serialises. A mark never
+# overrules the tenant: the readiness list still probes, and a step is only claimed done here
+# when every item it covers came back ``created`` or ``exists``.
+META_KEY = "ps_bootstrap"
+MARK_KEYS = ("functional_accounts", "user_groups", "directories")
+
+# Setup steps a POV can be told it does not need. The Setup tab and the readiness list both
+# read it, so a POV with no domain loses the domain rows from BOTH.
+OPTOUT_KEY = "setup_optout"
+OPTIONAL_STEPS = ("domain", "domain_accounts")
+
+
+def marks(env: PovEnvironment) -> dict:
+    raw = (env.metadata_dict or {}).get(META_KEY)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def record(db: Session, env: PovEnvironment, key: str, **extra) -> None:
+    """Remember that ``key`` was set up (or found already there) for this POV."""
+    if key not in MARK_KEYS:
+        raise ValueError(f"{key!r} is not a Password Safe setup item")
+    meta = env.metadata_dict
+    current = dict(meta.get(META_KEY) or {})
+    current[key] = {"at": utcnow().isoformat() + "Z", **extra}
+    meta[META_KEY] = current
+    env.metadata_dict = meta
+    db.commit()
+
+
+def forget(db: Session, env: PovEnvironment, key: str) -> None:
+    meta = env.metadata_dict
+    current = dict(meta.get(META_KEY) or {})
+    if current.pop(key, None) is not None:
+        meta[META_KEY] = current
+        env.metadata_dict = meta
+        db.commit()
+
+
+def optouts(env: PovEnvironment) -> list:
+    raw = (env.metadata_dict or {}).get(OPTOUT_KEY)
+    return [k for k in raw if k in OPTIONAL_STEPS] if isinstance(raw, list) else []
+
+
+def set_needed(db: Session, env: PovEnvironment, key: str, needed: bool) -> list:
+    """Tell the POV it does (``needed``) or does not need an optional Setup step."""
+    if key not in OPTIONAL_STEPS:
+        raise PsConfigError(f"{key!r} is not an optional step; the optional ones are "
+                            f"{', '.join(OPTIONAL_STEPS)}.")
+    current = [k for k in optouts(env) if k != key]
+    if not needed:
+        current.append(key)
+    meta = env.metadata_dict
+    meta[OPTOUT_KEY] = current
+    env.metadata_dict = meta
+    db.commit()
+    return current
+
+
+def describe(env: PovEnvironment) -> dict:
+    """The Setup ladder's inputs from here, no network: which tenant items this dashboard
+    set up, and which optional steps the POV said it does not need."""
+    done = marks(env)
+    setup = {k: bool(done.get(k)) for k in MARK_KEYS}
+    # The wire-up mints the same accounts on its own (`pov_wireup.ps_context`), so an id on the
+    # row counts as much as a button press: the step must not stay open after a wire-up that
+    # already did its work.
+    setup["functional_accounts"] = setup["functional_accounts"] or any(
+        pov_functional_account.recorded_id(env, fam) for fam in pov_functional_account.FAMILIES)
+    return {"ps_setup": setup,
+            "ps_setup_domain": str((done.get("directories") or {}).get("domain") or ""),
+            "setup_optout": optouts(env)}
+
 
 MANUAL = (
     ("Resource zone / broker", "no write endpoint; Configure Zones in the console"),
@@ -66,6 +142,18 @@ async def plan(db: Session, env: PovEnvironment) -> dict:
     }
 
 
+def _mark_functional(db: Session, env: PovEnvironment, results: list) -> None:
+    """Record the functional accounts as set up once every family this POV HAS guests of
+    came back ``created`` or ``exists``. A family with no guests has nothing to set up and
+    its attempt is expected to fail, so it neither blocks the mark nor earns one."""
+    by_fam = {r["key"].split(":", 1)[1]: r["status"] for r in results
+              if r["key"].startswith("functional_accounts:") and r["key"].count(":") == 1}
+    needed = [fam for fam in pov_functional_account.FAMILIES
+              if pov_functional_account.guests_of(db, env, fam)]
+    if needed and all(by_fam.get(fam) in ("created", "exists") for fam in needed):
+        record(db, env, "functional_accounts", families=needed)
+
+
 async def apply(db: Session, env: PovEnvironment, keys, options: dict = None) -> dict:
     """Create the selected items. One failure never stops the others.
 
@@ -95,6 +183,8 @@ async def apply(db: Session, env: PovEnvironment, keys, options: dict = None) ->
                 logger.warning("POV %s: bootstrap %s FA failed", env.id, fam, exc_info=True)
                 add(f"functional_accounts:{fam}", "failed", "see the dashboard log")
 
+        _mark_functional(db, env, results)
+
     if "user_groups" in wanted:
         names = [str(n).strip() for n in (opts.get("groups") or DEFAULT_GROUPS)
                  if str(n).strip()]
@@ -109,6 +199,9 @@ async def apply(db: Session, env: PovEnvironment, keys, options: dict = None) ->
                 logger.warning("POV %s: bootstrap group %r failed", env.id, name,
                                exc_info=True)
                 add(f"user_groups:{name}", "failed", "see the dashboard log")
+        group_rows = [r for r in results if r["key"].startswith("user_groups:")]
+        if group_rows and all(r["status"] in ("created", "exists") for r in group_rows):
+            record(db, env, "user_groups", count=len(group_rows))
 
     if "directories" in wanted:
         domain = str(opts.get("domain") or "").strip()
@@ -139,6 +232,7 @@ async def apply(db: Session, env: PovEnvironment, keys, options: dict = None) ->
                     port=int(opts.get("port") or 389),
                     use_ssl=bool(opts.get("use_ssl")), tenant=api)
                 add("directories", "created" if out["created"] else "exists", domain)
+                record(db, env, "directories", domain=domain)
             except (ps_api_service.PSApiError, ValueError) as exc:
                 add("directories", "failed", str(exc)[:300])
             except Exception:  # noqa: BLE001

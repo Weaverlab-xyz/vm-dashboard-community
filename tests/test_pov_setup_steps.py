@@ -83,6 +83,15 @@ def _row(**over):
         "pra_ps_matched_count": 2,
         "pra_ps_linked_count": 2,
         "pra_ps_checked": True,
+        # pov_ps_bootstrap.describe + pov_domain / pov_ad_accounts: the Password Safe tenant
+        # items the Setup tab created, and the domain a lab POV brings with it
+        "ps_setup": {"functional_accounts": True, "user_groups": True, "directories": True},
+        "ps_setup_domain": "pov.lab",
+        "setup_optout": [],
+        "platform": "skytap",
+        "windows_count": 1,
+        "cell_role_counts": {},
+        "ad_accounts": {"vaulted": 2, "links": 3, "configured": True},
         # pov_share.describe
         "shareable": True,
         "share_url": "https://share.example/x",
@@ -107,8 +116,8 @@ def test_the_ladder_is_the_dependency_order_and_every_step_appears_once():
     result = steps.describe(_row())
     keys = [s["key"] for s in result["steps"]]
     assert keys == ["use_cases", "environment", "guest_os", "broker", "gateway",
-                    "rb_installer", "resource_broker", "entitle_agent", "wireup", "pra_ps", "ot_adapter",
-                    "share"], keys
+                    "ps_tenant", "rb_installer", "resource_broker", "entitle_agent", "wireup",
+                    "domain", "domain_accounts", "pra_ps", "ot_adapter", "share"], keys
     assert len(set(keys)) == len(keys), "a step key is duplicated"
     assert keys == list(steps.STEP_KEYS), "STEP_KEYS has drifted from STEPS"
     # guest_os ahead of broker is deliberate: broker auto-detection is blind to a guest
@@ -117,7 +126,7 @@ def test_the_ladder_is_the_dependency_order_and_every_step_appears_once():
     # Every step carries the full contract, so no template has to guard on absence.
     for step in result["steps"]:
         assert set(step) == {"key", "label", "state", "detail", "action", "job_id",
-                             "locked", "locked_by", "docs"}, step
+                             "locked", "locked_by", "docs", "optional", "opted_out"}, step
         assert step["label"], f"{step['key']} has no label"
 
 
@@ -541,6 +550,66 @@ def test_the_installer_step_is_not_running_while_the_robot_does_the_integration(
                                        ui_robot_task="integration")))["rb_installer"]
     assert step["state"] == "blocked" and step["job_id"] == "", step
     assert "another task" in step["detail"] and step["action"] == ""
+
+
+# ── the Password Safe tenant and the optional domain steps ──────────────────
+
+def test_the_tenant_step_is_ready_until_the_tenant_items_are_made_then_done():
+    assert _state("ps_tenant") == steps.DONE
+    row = _by_key(steps.describe(_row(
+        ps_setup={"functional_accounts": False, "user_groups": True, "directories": True})))["ps_tenant"]
+    assert row["state"] == steps.READY and row["action"] == "ps_tenant", row
+
+
+def test_the_domain_steps_are_optional_and_skip_without_password_safe():
+    result = _by_key(steps.describe(_row(ps_tenant_id="")))
+    for key in ("domain", "domain_accounts"):
+        assert result[key]["optional"] is True
+        assert result[key]["state"] == steps.SKIPPED, (key, result[key])
+    assert result["wireup"]["optional"] is False
+
+
+def test_the_domain_steps_skip_without_a_windows_guest():
+    assert _state("domain", windows_count=0) == steps.SKIPPED
+
+
+def test_not_needed_skips_the_domain_steps_and_records_why():
+    result = _by_key(steps.describe(_row(
+        setup_optout=["domain", "domain_accounts"],
+        ps_setup={"functional_accounts": True, "user_groups": True, "directories": False})))
+    for key in ("domain", "domain_accounts"):
+        assert result[key]["state"] == steps.SKIPPED, (key, result[key])
+        assert result[key]["opted_out"] is True
+    full = steps.describe(_row(setup_optout=["domain", "domain_accounts"],
+                               ps_setup={"functional_accounts": True, "user_groups": True,
+                                         "directories": False}))
+    assert full["complete"] is True, "an opted-out step must not hold the ladder open"
+
+
+def test_a_lab_pov_registers_its_domain_a_cloud_pov_builds_one():
+    ps_off = {"functional_accounts": True, "user_groups": True, "directories": False}
+    lab = _by_key(steps.describe(_row(ps_setup=ps_off)))["domain"]
+    assert lab["state"] == steps.READY and lab["action"] == "domain_register", lab
+    cloud = _by_key(steps.describe(_row(
+        ps_setup=ps_off, platform="aws", cell_role_counts={"domain-controller": 1})))["domain"]
+    assert cloud["state"] == steps.READY and cloud["action"] == "domain_build", cloud
+    bare = _by_key(steps.describe(_row(ps_setup=ps_off, platform="aws")))["domain"]
+    assert bare["state"] == steps.SKIPPED, "a cloud template with no DC role has nothing to build"
+
+
+def test_the_domain_accounts_wait_for_the_domain_and_the_wireup():
+    ps_off = {"functional_accounts": True, "user_groups": True, "directories": False}
+    row = _by_key(steps.describe(_row(
+        ps_setup=ps_off, ad_accounts={"vaulted": 0, "links": 0, "configured": True})))
+    assert row["domain_accounts"]["locked"] is True
+    done = _by_key(steps.describe(_row()))["domain_accounts"]
+    assert done["state"] == steps.DONE
+
+
+def test_the_cloud_platform_list_here_matches_the_platform_registry():
+    """This module is import-free (loaded by path), so it carries a copy. Hold the two."""
+    from web_dashboard.services import lab_platforms
+    assert set(steps._CLOUD_PLATFORMS) == set(lab_platforms.CLOUD_PLATFORMS)
 
 
 if __name__ == "__main__":

@@ -129,7 +129,7 @@ def _state_for(probe: dict, expect: int) -> str:
     return "ok" if found >= expect else "short"
 
 
-async def read(db: Session, env: PovEnvironment) -> dict:
+async def read(db: Session, env: PovEnvironment, setup: dict | None = None) -> dict:
     """The readiness payload the POV page's panel reads. One signed-in pass.
 
     Never raises for a collection — see ``ps_api_service.read_config_inventory``. It DOES
@@ -144,7 +144,7 @@ async def read(db: Session, env: PovEnvironment) -> dict:
                 "detail": inventory.get("detail") or "the tenant could not be reached",
                 "items": [], "unverifiable": [
                     {"step": s, "detail": d} for s, d in UNVERIFIABLE],
-                "ladder": pov_ps_setup_steps.describe([], pov_ps_setup_steps.ticks(env))}
+                "ladder": pov_ps_setup_steps.describe([], pov_ps_setup_steps.ticks(env), setup)}
 
     items = []
     for key, step, expect, remedy in _ITEMS:
@@ -167,7 +167,7 @@ async def read(db: Session, env: PovEnvironment) -> dict:
         "items": items,
         "unverifiable": [{"step": s, "detail": d} for s, d in UNVERIFIABLE],
         # The numbered, persistent view of the same read -- see pov_ps_setup_steps.
-        "ladder": pov_ps_setup_steps.describe(items, pov_ps_setup_steps.ticks(env)),
+        "ladder": pov_ps_setup_steps.describe(items, pov_ps_setup_steps.ticks(env), setup),
     }
 
 
