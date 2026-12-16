@@ -3,9 +3,12 @@ name: Publish images
 # Build and push the multi-arch (linux/amd64 + linux/arm64) Docker images to
 # Docker Hub. Fires on a version tag (e.g. v0.1.0) or a manual dispatch.
 #
-# Requires two repository secrets:
-#   DOCKERHUB_USERNAME  - Docker Hub account / namespace (chrweav)
-#   DOCKERHUB_TOKEN     - a Docker Hub access token with Read/Write/DELETE
+# The Docker Hub credential is NOT a GitHub secret any more: it lives in BeyondTrust
+# Workload Credentials and is fetched per job with the GitHub OIDC token (see the
+# "Fetch Docker Hub credentials" step). It is a static secret {"username","token"}; the
+# comments below on the token's scope apply to the `token` value.
+#   username  - Docker Hub account / namespace (chrweav)
+#   token     - a Docker Hub access token with Read/Write/DELETE
 #                         scope. Pushing the images needs only Read/Write; the
 #                         description-sync step at the end of the job is what
 #                         needs delete. Hub's description API is an account-
@@ -59,6 +62,10 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # Pins the OIDC `sub` to repo:<owner>/<repo>:environment:release whatever ref triggers
+    # the run (tag push or dispatch). Pathfinder's GitHub Actions registration scopes by
+    # branch XOR environment, and a tag push matches no branch.
+    environment: release
     strategy:
       fail-fast: false
       matrix:
@@ -129,11 +136,57 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
+      # No stored Docker Hub secret: the job proves who it is with its GitHub OIDC token and
+      # reads the credential from BeyondTrust Workload Credentials (a static secret, unmetered).
+      # Needs `id-token: write` (above) and three repository VARIABLES (not secrets):
+      #   WLC_SITE_ID       the Pathfinder site GUID
+      #   WLC_SERVICE_NAME  the Service Name of the GitHub Actions Workload Identity
+      #   WLC_AUDIENCE      the audience that registration expects of the token
+      # The secret holds {"username": "...", "token": "..."} at <folder>/<name> below.
+      # Both values are masked before they are written anywhere.
+      - name: Fetch Docker Hub credentials from Workload Credentials
+        id: hub
+        env:
+          WLC_SITE_ID: ${{ vars.WLC_SITE_ID }}
+          WLC_SERVICE_NAME: ${{ vars.WLC_SERVICE_NAME }}
+          WLC_AUDIENCE: ${{ vars.WLC_AUDIENCE }}
+          WLC_FOLDER: cicd
+          WLC_SECRET: dockerhub
+        run: |
+          set -euo pipefail
+          for v in WLC_SITE_ID WLC_SERVICE_NAME WLC_AUDIENCE; do
+            test -n "${!v}" || { echo "::error::repository variable $v is not set"; exit 1; }
+          done
+          aud=$(jq -rn --arg a "$WLC_AUDIENCE" '$a|@uri')
+          jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$aud" | jq -r .value)
+          echo "::add-mask::$jwt"
+          resp=$(curl -sS -G --retry 3 --retry-all-errors -w '\n%{http_code}' \
+                  "https://api.beyondtrust.io/site/$WLC_SITE_ID/secrets/static/$WLC_SECRET" \
+                  --data-urlencode "folder=$WLC_FOLDER" \
+                  -H "Authorization: Bearer $jwt" \
+                  -H "X-BT-Service-Name: $WLC_SERVICE_NAME" \
+                  -H "bt-secrets-api-version: 2026-04-28")
+          code=${resp##*$'\n'}
+          body=${resp%$'\n'*}
+          if [ "$code" != "200" ]; then
+            echo "::error::Workload Credentials returned HTTP $code (a flat 401 = site, scope, Service Name, audience or claim mismatch)"
+            exit 1
+          fi
+          user=$(jq -er .secret.username <<<"$body")
+          token=$(jq -er .secret.token <<<"$body")
+          echo "::add-mask::$user"
+          echo "::add-mask::$token"
+          {
+            echo "username=$user"
+            echo "token=$token"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ steps.hub.outputs.username }}
+          password: ${{ steps.hub.outputs.token }}
 
       - name: Derive tags and labels
         id: meta
@@ -236,7 +289,7 @@ jobs:
         if: github.ref_type == 'tag' && matrix.image == 'chrweav/infra-dashboard'
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa  # v5.0.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ steps.hub.outputs.username }}
+          password: ${{ steps.hub.outputs.token }}
           repository: chrweav/infra-dashboard
           readme-filepath: hub-overview.md
