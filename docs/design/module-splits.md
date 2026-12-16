@@ -1091,6 +1091,48 @@ the last two have the most callers and readers. One PR each, the same protocol a
   and `ClientError` bound early are the same objects, so only the split check catches
   them.
 
+**Progress (2026-12-16): `aws_container_nodes` moved.**
+- **The slice.** 318 lines and 20 names moved to `services/aws_container_nodes.py`, from
+  three ranges: the node constants and user data, then launch, listing and the readiness
+  wait, then the durable data volume. `aws_service.py` is down to 3,274 lines and
+  re-exports every moved name.
+- **What stays.** `_NODE_MANAGED_TAG` stays, because the security groups use it too. So
+  do the root-volume helpers, which sit between the first two ranges. The section's long
+  banner, which explains why the nodes run `docker run` from user data with no instance
+  profile, moved into the new module's docstring. A short banner in the core says what
+  stayed and why.
+- **Every caller is in another module:** `portainer_node_service`,
+  `rancher_node_service`, `managed_node_service`, `agent_host_service` and
+  `jumpoint_host_service`. No test sets a moved name.
+- **One in-slice call to watch.** `await_container_node` calls `list_ec2_container_nodes`
+  in its own module. No test patches the listing today. A future test that patches it on
+  `aws_service` would not reach the wait. The wait's timing constants are also the new
+  module's own, so a test that shortens them patches `aws_container_nodes`.
+- **The moved code reads 10 core names through `_az`:** the EC2 client, the managed-by
+  value, the root-volume helpers, `_to_thread`, `logger`, `AWSError` and the botocore
+  errors.
+- **Tests.** The 96 test files that touch `aws_service` or the node services pass the
+  same before and after (1,237 of 1,237 in the files that print a tally). The split
+  checks pass 24 of 24.
+- **A new test file, `test_aws_container_nodes`.** `test_node_aws` covers the user data;
+  the node services' tests replace the rest. The new file's 13 tests run it against a
+  fake EC2 client patched on `aws_service`:
+  - launch with the managed tag, a sized root and tagged volumes, with and without a
+    public IP;
+  - the listing in the UI's shape, for both node types;
+  - the readiness wait, both returning a ready node and timing out;
+  - the data volume found, created, attached and pinned against termination, left alone
+    when already attached, and deleted after an unclean detach;
+  - every error path.
+
+  Diff coverage of the rewritten `_az.` lines is 70%. Every unrun line is one of the dead
+  credential branches noted above.
+- **The full suite passes 7,218 of 7,218**, the 13 new tests included.
+- **Planted faults are caught.** Binding `_get_ec2`, `_NODE_MANAGED_TAG`,
+  `_root_bdm_sync`, `_volume_tag_spec`, `_to_thread` or `logger` at import time fails the
+  split check and 1 to 11 of the new tests. `AWSError`, the same object either way, fails
+  only the split check.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
