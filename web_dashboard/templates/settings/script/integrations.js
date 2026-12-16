@@ -75,6 +75,8 @@ function settingsIntegrations() {
         desc: 'Puts a Send feedback button on every page, and on the POV access page a prospect sees. Each submission is saved here with the page, version and commit it came from, and -- with a GitHub token -- filed as an issue in a repository you name. With no token it hands the submitter a prefilled issue form to file themselves, so no credential is stored. Point it at a private repository if evaluation guests can submit.' },
       { key: 'mcp_server',   label: 'MCP Server',                group: 'platform', hasConfig: false, enabled: false,
         desc: 'Expose read-only dashboard tools to an MCP-compatible AI client (Claude Desktop, Claude Code, Cursor) at /mcp, authenticated with a Personal Access Token. Each tool returns only what the token owner could see in the UI. Off by default; turning it on serves an endpoint that reads your estate.' },
+      { key: 'cloud_identity_discovery', label: 'Discover cloud access keys', group: 'cloud', hasConfig: false, enabled: false,
+        desc: 'List the long-lived access keys on AWS IAM users, with their age and when each was last used. Read-only: nothing is rotated, disabled or deleted, and no secret is ever shown. Off by default because it reads IAM for the whole account. Admin-only. Azure and GCP are not covered yet.' },
       { key: 'vm_spend_cap', label: 'VM spend caps', group: 'governance', hasConfig: false, enabled: false,
         desc: 'Give a cloud VM a dollar cap. Spend is accrued every sweep at the provider list price and, when the cap is reached, the VM is warned about or suspended — never destroyed. The estimate excludes reservations, credits, free tier, transfer and snapshots, so it errs high, which is the safe direction for a cap. Off by default; a cap is per-VM, so turning this on accrues nothing until you set one. A cap is refused on a VM whose region has no price source, rather than stored and silently never firing.' },
       { key: 'cloud_unmanaged_discovery', label: 'Discover unmanaged cloud VMs', group: 'cloud', hasConfig: false, enabled: false,
@@ -175,6 +177,7 @@ function settingsIntegrations() {
           remote_agents: features.remote_agents,
           mcp_server: features.mcp_server,
           cloud_unmanaged_discovery: features.cloud_unmanaged_discovery,
+          cloud_identity_discovery: features.cloud_identity_discovery,
           vm_spend_cap: features.vm_spend_cap,
         };
         for (const intg of this.integrations) {

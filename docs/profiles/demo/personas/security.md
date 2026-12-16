@@ -69,8 +69,8 @@ taking the stream on trust. Pick the families with `notify_audit_forward_prefixe
 ### Raise a ticket when a change needs approval
 
 A change that cannot run until a second person approves it posts to the customer's ticket
-queue, with the job and the approval call in the payload. Approval itself stays in the
-dashboard; closing the ticket does not release the change.
+queue, with the job in the payload, and closing the ticket can release the change through a signed
+callback that names the approver and the ticket.
 
 **Guide:** [Routing change approvals to a ticket queue](../../../admin/notifications.md#routing-change-approvals-to-a-ticket-queue)
 

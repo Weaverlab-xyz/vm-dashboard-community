@@ -93,6 +93,7 @@ reads from the database only; exporting an equivalently-named env var has no eff
 | Mint PRA Vault accounts for tunnel credentials | [Privileged Remote Access](beyondtrust/privileged-remote-access.md) |
 | Deploy or inventory more Gateway hosts | [Gateway hosts](beyondtrust/gateways.md) |
 | Build EPM-L agent packages or mint installation tokens | [EPM-L](beyondtrust/epml.md) |
+| Register a customer's EPM for Windows instance as a tenant | [EPM for Windows](beyondtrust/epmw.md) |
 | Request just-in-time cloud access | [Entitle](beyondtrust/entitle.md) |
 | Grant dashboard permissions just-in-time, instead of standing admins | [Entitle dashboard permissions](beyondtrust/entitle/dashboard-permissions.md) |
 | Let people request a directory's groups by a clear name, under an approval tier | [Entitle virtual applications](beyondtrust/entitle/virtual-apps.md) |

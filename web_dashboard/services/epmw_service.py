@@ -1,0 +1,228 @@
+"""BeyondTrust Endpoint Privilege Management for Windows (EPM-W) Management API client.
+
+Unlike EPM for Linux (``epml_service``) this is NOT the Pathfinder gateway and NOT a
+Personal Access Token. The Management API lives on the customer's own EPM instance:
+
+    https://<tenant>-services.pm.beyondtrustcloud.com/management-api/v3/...
+
+and authenticates with OAuth 2.0 client credentials from an *API account* (Configuration →
+Settings → API Settings in the EPM console):
+
+    POST <instance>/oauth/connect/token        grant_type=client_credentials
+    Authorization: Bearer <access_token>       expires_in 3600, scope urn:management:api
+
+No PAT and no workload identity exist for it, so there is no install-wide mode here: the
+only way to reach a site is a registry tenant of kind ``epmw`` (``Target`` below), and no
+function in this module reads the install's own settings. A POV call that quietly fell back
+to somewhere else would manage the wrong customer's endpoints, so there is nothing to fall
+back to.
+
+Slice 1 of ``docs/design/epm-windows.md`` is the read this module makes for Verify,
+``GET /v3/About``. The Policy Editor write and the install play are later slices.
+
+The access token is cached per process. That is a cost optimisation, not state anyone
+relies on: ``gunicorn -w 2`` gives each worker its own copy, a miss costs one token call,
+and a 401 drops the entry and fetches a fresh one. It is keyed on a digest of the secret
+as well as the client id, so rotating the API account's secret cannot keep serving a token
+the old one minted.
+"""
+import hashlib
+import logging
+import time
+from dataclasses import dataclass, field
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+API_PREFIX = "/management-api"
+TOKEN_PATH = "/oauth/connect/token"
+
+# Refetch this long before the token's own expiry so a call that starts a second before it
+# lapses does not arrive with a dead one.
+_EXPIRY_MARGIN = 60
+_DEFAULT_LIFETIME = 3600
+_TIMEOUT = 30.0
+
+# (instance, client id, secret digest) -> (token, monotonic expiry)
+_TOKENS: dict = {}
+
+
+class EpmwError(Exception):
+    """A refusal carrying the remedy, not just the cause."""
+
+
+@dataclass(frozen=True)
+class Target:
+    """One customer's EPM-W instance and the API account that reaches it.
+
+    Both credentials are ``repr=False``: this object is logged and put in tracebacks, and
+    a client secret in either is a leak.
+    """
+    base: str
+    client_id: str = field(repr=False)
+    client_secret: str = field(repr=False)
+
+
+def _instance_root(raw: str) -> str:
+    """The instance host, with whatever an operator pasted after it taken off.
+
+    The console shows the instance URL; people also paste the Swagger URL or the
+    ``/management-api`` path. The token endpoint is on the host root, so trim back to it.
+    """
+    host = (raw or "").strip().rstrip("/")
+    if not host:
+        return ""
+    if not host.lower().startswith("http"):
+        host = f"https://{host}"
+    for marker in (API_PREFIX, "/oauth", "/swagger"):
+        cut = host.lower().find(marker)
+        if cut > host.find("//") + 2:
+            host = host[:cut]
+    return host.rstrip("/")
+
+
+def target_from_tenant(tenant) -> Target:
+    """A :class:`Target` for a registry tenant of kind ``epmw``, or a refusal naming the field."""
+    base = _instance_root(tenant.base_url)
+    if not base:
+        raise EpmwError(
+            f"EPM for Windows tenant {tenant.name!r} has no instance URL. Add the one shown "
+            "at the top of Configuration → Settings → API Settings in its EPM console.")
+    if not tenant.client_id:
+        raise EpmwError(
+            f"EPM for Windows tenant {tenant.name!r} has no API account client id. Create an "
+            "API account in that console (Configuration → Settings → API Settings).")
+    if not tenant.secret:
+        raise EpmwError(
+            f"EPM for Windows tenant {tenant.name!r} has no API account client secret. It is "
+            "shown once when the account is created; regenerate it there if it was lost.")
+    return Target(base=base, client_id=tenant.client_id, client_secret=tenant.secret)
+
+
+def _cache_key(target: Target) -> tuple:
+    digest = hashlib.sha256(target.client_secret.encode()).hexdigest()[:16]
+    return (target.base, target.client_id, digest)
+
+
+def _error_text(resp: httpx.Response) -> str:
+    """The server's own words for a refusal, bounded, never the request."""
+    try:
+        data = resp.json()
+    except ValueError:
+        return ""
+    if isinstance(data, dict):
+        for key in ("error_description", "error", "detail", "title", "message"):
+            val = data.get(key)
+            if isinstance(val, str) and val:
+                return val[:200]
+    return ""
+
+
+async def _fetch_token(target: Target) -> tuple:
+    """``(access_token, lifetime_seconds)`` from the instance's token endpoint."""
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        resp = await client.post(
+            f"{target.base}{TOKEN_PATH}",
+            data={"grant_type": "client_credentials",
+                  "client_id": target.client_id,
+                  "client_secret": target.client_secret},
+            headers={"Accept": "application/json"})
+    if resp.status_code in (400, 401):
+        detail = _error_text(resp)
+        raise EpmwError(
+            "EPM for Windows refused the API account's client id or secret"
+            + (f" ({detail})" if detail else "")
+            + ". Check them under Configuration → Settings → API Settings; regenerating "
+              "the secret there invalidates the old one at once.")
+    if resp.status_code == 404:
+        raise EpmwError(
+            f"{target.base} has no token endpoint. The instance URL should be the host "
+            "shown at the top of the API Settings page, with no path.")
+    if resp.status_code != 200:
+        raise EpmwError(f"EPM for Windows token request failed with HTTP {resp.status_code}.")
+    try:
+        body = resp.json()
+        token = body["access_token"]
+    except (ValueError, KeyError, TypeError):
+        raise EpmwError("EPM for Windows answered the token request without an access token.") from None
+    try:
+        lifetime = int(body.get("expires_in") or _DEFAULT_LIFETIME)
+    except (TypeError, ValueError):
+        lifetime = _DEFAULT_LIFETIME
+    return token, lifetime
+
+
+async def get_token(target: Target, *, fresh: bool = False) -> str:
+    """A bearer token for this target, from cache unless ``fresh`` or near expiry."""
+    key = _cache_key(target)
+    cached = _TOKENS.get(key)
+    if cached and not fresh and cached[1] > time.monotonic():
+        return cached[0]
+    token, lifetime = await _fetch_token(target)
+    _TOKENS[key] = (token, time.monotonic() + max(lifetime - _EXPIRY_MARGIN, 0))
+    return token
+
+
+def forget_token(target: Target) -> None:
+    _TOKENS.pop(_cache_key(target), None)
+
+
+def _raise_for_api_error(resp: httpx.Response, action: str) -> None:
+    code = resp.status_code
+    if 200 <= code < 300:
+        return
+    detail = _error_text(resp)
+    suffix = f" ({detail})" if detail else ""
+    if code == 401:
+        raise EpmwError(f"EPM for Windows rejected the API account's token for {action}{suffix}.")
+    if code == 403:
+        raise EpmwError(
+            f"The API account is not allowed to {action}{suffix}. Give it the permission "
+            "group the call needs (Management for reads; Management and Policy Editor at "
+            "Full Access for application changes) under Configuration → Settings → API Settings.")
+    if code == 404:
+        raise EpmwError(f"EPM for Windows has nothing at {action}{suffix}.")
+    if code == 423:
+        raise EpmwError(
+            f"The policy is locked while someone has it open in the EPM console{suffix}. "
+            "Close it there and retry.")
+    if code == 429:
+        wait = resp.headers.get("Retry-After", "")
+        raise EpmwError(
+            "EPM for Windows is rate limiting this API account (1,000 requests per 100 "
+            "seconds)." + (f" Retry after {wait}s." if wait else " Retry shortly."))
+    raise EpmwError(f"EPM for Windows answered HTTP {code} for {action}{suffix}.")
+
+
+async def request(target: Target, method: str, path: str, *, params: dict | None = None,
+                  json_body=None, action: str = "") -> httpx.Response:
+    """One authenticated call. A 401 drops the cached token and retries once."""
+    label = action or f"{method} {path}"
+    url = f"{target.base}{API_PREFIX}{path}"
+    resp = None
+    for attempt in (0, 1):
+        token = await get_token(target, fresh=attempt == 1)
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            resp = await client.request(
+                method, url, params=params, json=json_body,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+        if resp.status_code != 401:
+            break
+        forget_token(target)
+    _raise_for_api_error(resp, label)
+    return resp
+
+
+async def about(target: Target) -> dict:
+    """``GET /v3/About``: a read that proves the instance, the account and the scope.
+
+    Changes nothing, which is the bar ``bt_tenant_service.VERIFIABLE_KINDS`` sets. Its body
+    shape was not confirmed against a live instance, so the caller reads it defensively.
+    """
+    resp = await request(target, "GET", "/v3/About", action="read the instance version")
+    try:
+        data = resp.json()
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}

@@ -27,12 +27,14 @@ that a maintenance window exists is not sensitive; changing one is.
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import ChangeWindow, User, get_db
-from ..services import change_window, change_window_service, job_service
+from ..services import (change_approval_ticket, change_window, change_window_service,
+                        job_service)
 from ..services.suspend_schedule import ScheduleError
 from .auth import get_current_user, require_explicit_permission
 from ..utils.clock import utcnow
@@ -254,6 +256,27 @@ def approve_change(
                                    if job.scheduled_for else ""})
     return {"job_id": job.id, "approved_at": job.approved_at,
             "approved_by": job.approved_by, "already": False}
+
+
+@router.post("/approvals/{job_id}/ticket")
+async def approve_change_from_ticket(job_id: str, request: Request,
+                                     db: Session = Depends(get_db)):
+    """Release a change from the customer's ticket system. No dashboard login.
+
+    Authenticated by the HMAC signature of a notification endpoint that was sent this
+    change, not by a user token, which is why this route takes no user dependency. See
+    :mod:`change_approval_ticket` for what that does and does not allow. Body:
+    ``{"ticket": "CHG0012345", "approver": "jane.doe", "status": "approved"}``.
+    """
+    raw = await request.body()
+    try:
+        out = change_approval_ticket.apply(
+            db, job_id, raw,
+            request.headers.get("x-dashboard-timestamp", ""),
+            request.headers.get("x-dashboard-signature", ""))
+    except change_approval_ticket.CallbackError as exc:
+        return JSONResponse({"detail": exc.message}, status_code=exc.status)
+    return out
 
 
 def _by_name(db: Session, name: str) -> Optional[ChangeWindow]:
