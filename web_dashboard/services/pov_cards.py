@@ -742,10 +742,9 @@ _INSIGHTS_CARDS = (
 )
 
 
-# One card, and it claims only what the Endpoint tab does: list the agent packages the
-# customer's own EPM-L site has built. Activating the agent on a POV guest (a run-time
-# installation token bound into a Config Management run) is the next slice, and its card
-# arrives with it rather than being promised here. `#endpoint` is that tab.
+# Two cards, and each claims only what the Endpoint tab does: list the agent packages the
+# customer's own EPM-L site has built, and activate that agent on a guest against that site
+# (the token minted per run, on the server). `#endpoint` is that tab.
 _EPML_CARDS = (
     UseCase(
         id="pov-endpoint-agent-packages",
@@ -755,6 +754,18 @@ _EPML_CARDS = (
                 "customer's agent against the customer's policies, not a demo tenant's.",
         target="#endpoint",
         minutes=5,
+        docs="beyondtrust/epml",
+        requires_products=("epml",),
+    ),
+    UseCase(
+        id="pov-endpoint-activate-agent",
+        title="Activate the agent against the customer's own site",
+        summary="Register the EPM for Linux agent on a lab guest with this customer's site, "
+                "using an installation token minted for that run alone, so the host appears "
+                "in the customer's console under the customer's policies and the token is "
+                "never shown or kept.",
+        target="#endpoint",
+        minutes=8,
         docs="beyondtrust/epml",
         requires_products=("epml",),
     ),

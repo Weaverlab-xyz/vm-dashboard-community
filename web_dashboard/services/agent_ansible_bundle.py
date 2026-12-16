@@ -254,7 +254,7 @@ BUILTIN_PLAYBOOKS = ("ad-join-computer", "ad-ensure-groups", "ad-dc-health",
                      "pov-windows-functional-account",
                      "pov-vendor-account-windows", "pov-vendor-account-linux",
                      "pov-ad-accounts", "pov-ad-local-admin",
-                     "pov-dc-promote", "pov-domain-join")
+                     "pov-dc-promote", "pov-domain-join", "pov-epml-activate")
 
 
 def builtin_playbook(asset: str) -> str:
@@ -267,6 +267,24 @@ def builtin_playbook(asset: str) -> str:
         raise BundleError(f"{asset!r} is not a built-in playbook.")
     with open(os.path.join(_BUILTIN_DIR, name + ".yml"), encoding="utf-8") as fh:
         return fh.read()
+
+
+def _epml_target_for(db, meta: dict):
+    """The EPM-L ``Target`` an installation token must be minted from, or ``None``.
+
+    ``None`` means "the install's own site", and is right only for a run that is not a POV's.
+    A token bound to a POV run comes from THAT POV's customer tenant, or the run is refused.
+    Never from this install's own settings: the resolver falls back to them when it is given
+    no target, and for a POV that would register the customer's host against our site and
+    report success.
+    """
+    if not (meta.get("epml_token_var") and meta.get("pov_environment_id")):
+        return None
+    from . import pov_epml_agent
+    try:
+        return pov_epml_agent.target_for_env(db, str(meta["pov_environment_id"]))
+    except pov_epml_agent.PovEpmlError as exc:
+        raise BundleError(str(exc)) from None
 
 
 async def build(db, *, job, agent) -> tuple:
@@ -321,6 +339,9 @@ async def build(db, *, job, agent) -> tuple:
     # remote worker's would. The name hint is the VM's own name, which matters because a
     # Password Safe managed system is as often onboarded by NAME as by address.
     cloud = meta.get("cloud") if meta.get("cloud_deploy_job_id") else ""
+
+    epml_target = _epml_target_for(db, meta)
+
     try:
         creds = await ansible_credentials.resolve(
             db,
@@ -328,6 +349,7 @@ async def build(db, *, job, agent) -> tuple:
             secret_become_source=meta.get("secret_become_source"),
             secret_ssh_key_source=meta.get("secret_ssh_key_source"),
             epml_token_var=meta.get("epml_token_var"),
+            epml_target=epml_target,
             managed_account=meta.get("managed_account"),
             managed_become=meta.get("managed_become"),
             target=target, cloud=cloud or "",

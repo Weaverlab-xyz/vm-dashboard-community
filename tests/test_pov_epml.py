@@ -113,12 +113,15 @@ def test_the_route_forwards_no_download_link():
     assert out == {"file": "a.rpm", "version": "1", "arch": "x86_64"}
 
 
-def test_the_route_is_registered_and_read_only():
+def test_the_route_module_has_one_write_and_it_never_mints_or_builds():
     src = open(os.path.join(_ROOT, "web_dashboard", "api", "pov_epml.py"), encoding="utf-8").read()
     assert '"/managed/{env_id}/epml/packages"' in src and "409" in src
-    for verb in ("router.post", "router.put", "router.patch", "router.delete",
+    # The packages read stays read-only; the single write is the activation, which queues a
+    # job and returns an id. The token is minted inside the bundle fetch, never in this module.
+    assert src.count("@router.post(") == 1 and '"/managed/{env_id}/epml/activate"' in src
+    for verb in ("router.put", "router.patch", "router.delete",
                  "trigger_build", "get_installation_token"):
-        assert verb not in src.replace("never builds", "")
+        assert verb not in src, verb
 
 
 class _Patch:
@@ -243,11 +246,11 @@ def _mix(**kw):
 def test_the_card_walks_out_of_scope_then_needs_wiring_then_ready():
     from web_dashboard.services import pov_cards
     cards = list(pov_cards._CARDS["epml"])
-    assert len(cards) == 1 and cards[0].target == "#endpoint"
-    c = cards[0]
-    assert pov_cards.card_state(c, _mix())[0] == "out_of_scope"
-    assert pov_cards.card_state(c, _mix(epml=True))[0] == "needs_wiring"
-    assert pov_cards.card_state(c, _mix(epml=True, epml_ready=True))[0] == "ready"
+    assert len(cards) == 2 and all(c.target == "#endpoint" for c in cards)
+    for c in cards:
+        assert pov_cards.card_state(c, _mix())[0] == "out_of_scope"
+        assert pov_cards.card_state(c, _mix(epml=True))[0] == "needs_wiring"
+        assert pov_cards.card_state(c, _mix(epml=True, epml_ready=True))[0] == "ready"
 
 
 def test_the_migration_has_both_steps():

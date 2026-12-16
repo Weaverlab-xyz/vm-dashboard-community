@@ -11,21 +11,28 @@ Personal Access Token) is resolved here and handed to ``epml_service`` as an exp
 ``Target``; there is no fall-back to the install's own ``epml_*`` settings. A POV with no
 EPM-L tenant is a 409 that says so.
 
-Read-only on purpose. It never triggers a build (``POST /epml/clientpkg``) and never mints
-an installation token: a token activates any host against the customer's site, so it is
-minted per run server-side and never shown in a browser. That is the next slice. The
-pre-signed download ``link`` on each package is dropped from the response for the same
-reason: a 30-minute bearer URL to the customer's agent has no business in a page.
+The packages route is read-only on purpose. It never triggers a build
+(``POST /epml/clientpkg``) and never returns a token. The pre-signed download ``link`` on
+each package is dropped from the response: a 30-minute bearer URL to the customer's agent has
+no business in a page.
+
+POST /api/pov/managed/{env_id}/epml/activate   queue an activation on one guest
+
+The only write. It returns a job id and nothing else: a token activates any host against the
+customer's site, so it is minted per run on the server, inside the control-node agent's
+bundle fetch (``services/pov_epml_agent``), and is never in a request, a response, the job
+row or a browser.
 """
 from fastapi import Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
-from ..services import bt_tenant_service, epml_service, pov_env_service
+from ..services import bt_tenant_service, epml_service, pov_env_service, pov_epml_agent
 from ..services.epml_service import EpmlError
 from .auth import get_current_user
-from .pov import router
+from .pov import _POV_WRITE_OWN, router
 
 # What the tab shows of a package. A whitelist, so a field the gateway adds later (or a
 # URL under another name) is not forwarded by accident.
@@ -71,3 +78,31 @@ async def list_epml_packages(env_id: str, db: Session = Depends(get_db),
     except EpmlError:
         pass
     return {"packages": [_public(p) for p in packages], "building": building}
+
+
+class ActivateRequest(BaseModel):
+    """The guest to activate. A name, not an address: the guest-step list is keyed on it."""
+    vm_name: str
+
+
+@router.post("/managed/{env_id}/epml/activate", status_code=202,
+             dependencies=_POV_WRITE_OWN)
+def activate_epml_agent(env_id: str, payload: ActivateRequest,
+                        db: Session = Depends(get_db),
+                        current_user: User = Depends(get_current_user)):
+    """Queue one EPM for Linux activation on a guest, against this POV's own site."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    ok, why = pov_env_service.may_act_on(env)
+    if not ok:
+        raise HTTPException(status_code=409, detail=why)
+    try:
+        job = pov_epml_agent.queue(
+            db, env, vm_name=payload.vm_name,
+            created_by=getattr(current_user, "username", None))
+    except pov_epml_agent.PovEpmlError as exc:
+        # 409 with the remedy passed through: choose a tenant, open the guest, press Rebuild
+        # control node, install the package.
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"job_id": job.id}
