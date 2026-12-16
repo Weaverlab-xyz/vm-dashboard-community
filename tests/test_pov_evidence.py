@@ -25,17 +25,9 @@ _TMPDB = os.path.join(tempfile.mkdtemp(prefix="pov-evidence-test-"), "test.db")
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TMPDB}")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-pov-evidence")
 
-try:
-    from web_dashboard.database import (PovAccessor, PovEnvironment, PovVendorUser,
-                                        SessionLocal, init_db)
-    from web_dashboard.services import job_service, pov_evidence
-except Exception as exc:  # pragma: no cover
-    try:
-        import pytest
-        pytest.skip(f"app dependencies unavailable: {exc}", allow_module_level=True)
-    except ModuleNotFoundError:
-        print(f"SKIP: {exc}")
-        sys.exit(0)
+from web_dashboard.database import (PovAccessor, PovEnvironment, PovVendorUser,
+                                    SessionLocal, init_db)
+from web_dashboard.services import job_service, pov_evidence
 
 _state = {}
 
