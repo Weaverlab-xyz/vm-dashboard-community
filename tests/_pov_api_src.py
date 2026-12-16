@@ -14,7 +14,7 @@ _API = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                     "web_dashboard", "api")
 #: The router's own module first, so ``router = APIRouter(`` is found before any route.
 POV_ROUTE_MODULES = ("pov.py", "pov_wiring.py", "pov_vms.py", "pov_handoff.py",
-                     "pov_schedule.py", "pov_closeout.py", "pov_insights.py", "pov_epml.py")
+                     "pov_schedule.py", "pov_closeout.py", "pov_insights.py", "pov_epml.py", "pov_epmw.py")
 
 
 def pov_api_paths():

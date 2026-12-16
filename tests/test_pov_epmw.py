@@ -104,6 +104,92 @@ def test_the_tab_and_pickers_are_wired():
     assert idx.count("epmw_field") >= 3 and "epmw_tenant_id: pick('epmw')" in idx
 
 
+class _Patch:
+    def __init__(self, *pairs):
+        self.pairs = pairs
+
+    def __enter__(self):
+        self.orig = [(o, n, getattr(o, n)) for (o, n, _v) in self.pairs]
+        for o, n, v in self.pairs:
+            setattr(o, n, v)
+
+    def __exit__(self, *a):
+        for o, n, v in self.orig:
+            setattr(o, n, v)
+
+
+def test_target_resolution_answers_404_and_409_in_words():
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from web_dashboard.api import pov_epmw
+    from web_dashboard.services import bt_tenant_service, pov_env_service
+    for env, code, word in ((None, 404, "No such POV"),
+                            (SimpleNamespace(epmw_tenant_id=""), 409, "no EPM for Windows tenant")):
+        with _Patch((pov_env_service, "get", lambda db, i, e=env: e)):
+            try:
+                pov_epmw._target(None, "x")
+            except HTTPException as exc:
+                assert exc.status_code == code and word in exc.detail
+            else:
+                raise AssertionError("expected a refusal")
+    env = SimpleNamespace(epmw_tenant_id="t1")
+
+    def boom(db, kind, tid):
+        raise bt_tenant_service.BTTenantError("tenant gone")
+    with _Patch((pov_env_service, "get", lambda db, i: env), (bt_tenant_service, "resolve", boom)):
+        try:
+            pov_epmw._target(None, "x")
+        except HTTPException as exc:
+            assert exc.status_code == 409 and "tenant gone" in exc.detail
+        else:
+            raise AssertionError("expected a refusal")
+    with _Patch((pov_env_service, "get", lambda db, i: env),
+                (bt_tenant_service, "resolve", lambda db, kind, tid: _tenant())):
+        assert pov_epmw._target(None, "x").base == "https://acme-services.pm.beyondtrustcloud.com"
+
+
+def test_the_overview_route_returns_the_three_reads_and_maps_a_failure_to_502():
+    from fastapi import HTTPException
+    from web_dashboard.api import pov_epmw
+    from web_dashboard.services import epmw_service as svc
+
+    async def about(t):
+        return {"version": "26.1"}
+
+    async def computers(t):
+        return [{"name": "W1"}]
+
+    async def policies(t):
+        return []
+    with _Patch((pov_epmw, "_target", lambda db, i: object()), (svc, "about", about),
+                (svc, "list_computers", computers), (svc, "list_policies", policies)):
+        out = asyncio.run(pov_epmw.epmw_overview("e1", db=None, current_user=None))
+    assert out == {"version": "26.1", "computers": [{"name": "W1"}], "policies": [],
+                   "limit": svc.LIST_LIMIT}
+
+    async def bad(t):
+        raise svc.EpmwError("nope")
+    with _Patch((pov_epmw, "_target", lambda db, i: object()), (svc, "about", bad)):
+        try:
+            asyncio.run(pov_epmw.epmw_overview("e1", db=None, current_user=None))
+        except HTTPException as exc:
+            assert exc.status_code == 502 and "nope" in exc.detail
+        else:
+            raise AssertionError("expected a 502")
+
+
+def test_a_non_json_list_body_reads_as_empty():
+    svc = _svc()
+    import httpx
+
+    def handler(req):
+        if req.url.path.endswith("/oauth/connect/token"):
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
+        return httpx.Response(200, text="<html>not json</html>")
+    with _Mock(svc, handler):
+        assert asyncio.run(svc.list_policies(svc.target_from_tenant(_tenant()))) == []
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
