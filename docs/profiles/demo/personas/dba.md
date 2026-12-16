@@ -58,6 +58,16 @@ brokered tunnel — so "private" stops meaning "inconvenient".
 
 **Guide:** [Databases](../../../cloud-services/databases.md)
 
+### Start from the databases Password Safe already found
+
+Password Safe's own discovery scan already knows each database's platform, port and requestable
+accounts. Import the ones you pick and they appear here with nothing typed in. It only reads:
+nothing in Password Safe changes. The scan itself, and its discovery credentials, are set up in
+the Password Safe console beforehand; the public API has no endpoint for them. This card does
+not discover cloud identities, service accounts or SSH keys, because nothing here does.
+
+**Guide:** [Importing databases from Password Safe](../../../cloud-services/databases/import.md)
+
 ### Rotate the token a service uses to reach the database
 
 The non-human identity nobody rotates because nobody is sure what depends on it, rotated on a

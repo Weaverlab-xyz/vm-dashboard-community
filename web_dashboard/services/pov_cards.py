@@ -429,6 +429,19 @@ _PASSWORD_SAFE_CARDS = (
         requires_products=("password_safe",),
     ),
     UseCase(
+        id="pov-itops-discover-and-onboard",
+        title="Let discovery find the systems, and onboard them on its own",
+        summary="Re-run the Smart Rule that onboards what Password Safe's discovery "
+                "scan found, and watch the guests arrive as managed systems with "
+                "nothing typed in. The scan and its credentials are set up in the "
+                "Password Safe console beforehand; this shows what happens after "
+                "it finds something, not the scan itself.",
+        target="#wired",
+        minutes=10,
+        docs="profiles/pov/ps-runbook",
+        requires_products=("password_safe",),
+    ),
+    UseCase(
         id="pov-sre-token-rotation",
         title="Rotate the token a service is using",
         summary="The long-lived token in a CI system or a sidecar, rotated with the "
