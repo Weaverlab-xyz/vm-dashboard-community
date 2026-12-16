@@ -37,6 +37,10 @@ credentials minted on demand, and a `wlc://` secrets backend.
 credential source the other pages use, so its guide lives with the other workload
 mechanisms: [Workload Credentials](beyondtrust/workload-credentials.md).
 
+The same Pathfinder mechanism also lets a **GitHub Actions workflow** fetch a stored
+secret with its OIDC token instead of holding it as a repository secret:
+[GitHub Actions without stored secrets](beyondtrust/github-actions-secrets.md).
+
 All four, plus Workload Credentials, can authenticate with the dashboard's own
 **workload identity** instead of a stored token or client secret — one Pathfinder
 registration scoped to each product. See

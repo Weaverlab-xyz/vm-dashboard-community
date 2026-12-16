@@ -198,7 +198,7 @@ to rotate.
 design: something that could register its own trust would be holding a
 credential that creates credentials. Pathfinder offers three issuer categories —
 **GitHub Actions** (a CI workflow, pinned to `owner/repo` and optionally to
-immutable org/repo IDs), **Azure Entra ID**, and **Custom IDP** (any OIDC issuer,
+immutable org/repo IDs; [a worked example](github-actions-secrets.md)), **Azure Entra ID**, and **Custom IDP** (any OIDC issuer,
 scoped by explicit AND-matched claim conditions). The Azure platform registers
 as Azure Entra ID; every other platform, the dashboard's own SPIFFE identity
 included, registers as a Custom IDP.
