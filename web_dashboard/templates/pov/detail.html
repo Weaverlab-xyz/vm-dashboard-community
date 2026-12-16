@@ -1401,9 +1401,13 @@
           <div class="bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-4 space-y-3">
             <div class="text-sm font-medium text-gray-800">Activate the agent on a guest</div>
             <p class="text-xs text-gray-500">
-              Registers the EPM for Linux agent <strong>already installed</strong> on a Linux guest
-              with this customer's site. The guest must be on the POV's guest-step list.
+              Registers the EPM for Linux agent on a Linux guest with this customer's site. The
+              guest must be on the POV's guest-step list.
             </p>
+            <label class="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" x-model="install" class="rounded border-gray-300">
+              Install the package from this site first, if the guest does not have it
+            </label>
             <div class="flex flex-wrap items-center gap-2">
               <select x-model="vmName" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
                 <option value="">Choose a Linux guest…</option>
@@ -1912,7 +1916,7 @@ function povInsightsPanel(envId) {
 function povEpmlPanel(envId) {
   return {
     packages: [], building: false, loading: false, error: '', _loaded: false,
-    vmName: '', activating: false, activateError: '', activateJob: '',
+    vmName: '', install: false, activating: false, activateError: '', activateJob: '',
     open() {
       if (this._loaded) return;
       this._loaded = true;
@@ -1933,7 +1937,7 @@ function povEpmlPanel(envId) {
       this.activating = true; this.activateError = ''; this.activateJob = '';
       try {
         const r = (await API.post('/api/pov/managed/' + encodeURIComponent(envId) + '/epml/activate',
-                                  { vm_name: this.vmName })) || {};
+                                  { vm_name: this.vmName, install: this.install })) || {};
         this.activateJob = r.job_id || '';
       } catch (e) {
         this.activateError = e.message;

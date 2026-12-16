@@ -278,7 +278,11 @@ def _epml_target_for(db, meta: dict):
     no target, and for a POV that would register the customer's host against our site and
     report success.
     """
-    if not (meta.get("epml_token_var") and meta.get("pov_environment_id")):
+    if meta.get("epml_package_var") and not meta.get("pov_environment_id"):
+        # Package URLs are a POV tenant's. There is no "the install's own" for them.
+        raise BundleError("An EPM-L package can only be bound to a POV run.")
+    wants = meta.get("epml_token_var") or meta.get("epml_package_var")
+    if not (wants and meta.get("pov_environment_id")):
         return None
     from . import pov_epml_agent
     try:
@@ -359,6 +363,18 @@ async def build(db, *, job, agent) -> tuple:
 
     scrub = [v for v in creds.scrub if v]
 
+    # The POV tenant's installable packages, for a run that installs the agent. The URLs are
+    # pre-signed bearer links, so they join the scrub set exactly as the token does.
+    package_vars = {}
+    if meta.get("epml_package_var"):
+        from . import pov_epml_agent
+        try:
+            candidates = await pov_epml_agent.package_candidates(epml_target)
+        except pov_epml_agent.PovEpmlError as exc:
+            raise BundleError(str(exc)) from None
+        package_vars[meta["epml_package_var"]] = candidates
+        scrub.extend(c["link"] for c in candidates)
+
     # A routed cloud VM with no key named on the run: the keypair it was BUILT with, else
     # the cloud's Ansible key — the same rule, in the same function, as the remote worker
     # (ansible_local_run_service.cloud_ssh_key_for_deploy). Read off the deploy job the
@@ -385,6 +401,8 @@ async def build(db, *, job, agent) -> tuple:
     # resolver merged into extra_vars for the inline runners. Those go in typed fields below,
     # so `ansible_*` stays absent from everything this module sends.
     extra_vars = dict(meta.get("extra_vars") or {})
+    extra_vars.update({n: v for n, v in package_vars.items()
+                       if not _RESERVED_VAR.match(str(n))})
     for name, value in (creds.extra_vars or {}).items():
         if not _RESERVED_VAR.match(str(name)):
             extra_vars[name] = value

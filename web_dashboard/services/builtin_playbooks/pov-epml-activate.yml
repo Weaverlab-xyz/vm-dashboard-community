@@ -2,11 +2,16 @@
 # Target: a Linux guest in a POV, over SSH (22), from the POV's control-node agent. Queued by
 # the POV's Endpoint tab (services/pov_epml_agent.py), never by hand.
 #
-# Activates a package that is ALREADY on the guest; it does not install one. A missing agent
-# is refused with what to do, not worked around.
+# Activates the agent. When the job also binds `epml_packages` (an "install" run) and the
+# agent is missing, it installs the matching package from the customer's site first. Without
+# `epml_packages`, a missing agent is refused with what to do, not worked around.
 # Required (bound by the job, never typed):
 #   epml_installation_token: a registration token minted from THIS POV's EPM-L tenant at the
 #                            moment the agent fetched the bundle. Short-lived, never stored.
+#
+# Optional (bound by the job on an install run):
+#   epml_packages: [{file, arch, link}] from THIS POV's site. `link` is a pre-signed URL, so
+#                  every task that touches it is no_log and the dashboard scrubs it too.
 #
 # Idempotent: `pbactivate` is skipped when the agent already reports as activated.
 - name: Activate the EPM for Linux agent against the POV's site
@@ -14,6 +19,17 @@
   gather_facts: false
   become: true
   vars:
+    # Package kind and architecture are the GUEST's to answer, so they are read here, not
+    # guessed by the dashboard. deb builds name the architecture amd64/arm64.
+    epml_ext: "{{ '.deb' if ansible_pkg_mgr | default('') == 'apt' else '.rpm' }}"
+    epml_arches: >-
+      {{ ['x86_64', 'amd64'] if ansible_architecture | default('') == 'x86_64'
+         else ['aarch64', 'arm64'] if ansible_architecture | default('') in ['aarch64', 'arm64']
+         else [ansible_architecture | default('')] }}
+    epml_pick: >-
+      {{ epml_packages | default([])
+         | selectattr('arch', 'in', epml_arches)
+         | selectattr('file', 'search', (epml_ext | regex_escape) ~ '$') | list }}
     epml_activate_binary: /opt/pbul/bin/pbactivate
     # "not activated" CONTAINS "activated", so a bare substring test would skip the very
     # guest that needs this. Already-active means the word is there and no negation is.
@@ -34,13 +50,66 @@
         path: "{{ epml_activate_binary }}"
       register: pbactivate_bin
 
-    - name: Refuse with the remedy when the package is missing
+    - name: Refuse with the remedy when the package is missing and none was supplied
       ansible.builtin.assert:
-        that: pbactivate_bin.stat.exists
+        that: pbactivate_bin.stat.exists or (epml_packages | default([]) | length > 0)
         fail_msg: >-
           {{ epml_activate_binary }} was not found on this guest. Install the EPM for Linux
-          agent package first (the Endpoint tab lists the packages the customer's site has
-          built) and run this again. This only activates an agent that is already there.
+          agent package first, or run this again with "Install the package if it is missing"
+          ticked. The Endpoint tab lists the packages the customer's site has built.
+
+    - name: Install the agent package from the customer's site
+      when: not pbactivate_bin.stat.exists
+      block:
+        - name: Learn this guest's package manager and architecture
+          ansible.builtin.setup:
+            gather_subset: [min]
+
+        - name: Choose the package that fits this guest
+          ansible.builtin.assert:
+            that: epml_pick | length > 0
+            fail_msg: >-
+              The customer's site has no {{ epml_ext }} package for
+              {{ ansible_architecture }}. Build one for that platform on the customer's site.
+          no_log: true
+
+        - name: Download it
+          ansible.builtin.get_url:
+            url: "{{ epml_pick[0].link }}"
+            dest: "/tmp/{{ epml_pick[0].file | basename }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Install it (apt)
+          ansible.builtin.apt:
+            deb: "/tmp/{{ epml_pick[0].file | basename }}"
+          when: epml_ext == '.deb'
+
+        - name: Install it (dnf)
+          ansible.builtin.dnf:
+            name: "/tmp/{{ epml_pick[0].file | basename }}"
+            state: present
+            disable_gpg_check: true
+          when: epml_ext == '.rpm' and ansible_pkg_mgr in ['dnf', 'dnf5']
+
+        - name: Install it (yum)
+          ansible.builtin.yum:
+            name: "/tmp/{{ epml_pick[0].file | basename }}"
+            state: present
+            disable_gpg_check: true
+          when: epml_ext == '.rpm' and ansible_pkg_mgr == 'yum'
+
+        - name: Refuse a package manager this play does not drive
+          ansible.builtin.fail:
+            msg: "Package manager {{ ansible_pkg_mgr }} is not supported here; install the agent by hand and run this again."
+          when: epml_ext == '.rpm' and ansible_pkg_mgr not in ['dnf', 'dnf5', 'yum']
+      always:
+        - name: Remove the downloaded package
+          ansible.builtin.file:
+            path: "/tmp/{{ epml_pick[0].file | basename }}"
+            state: absent
+          when: epml_pick | length > 0
+          no_log: true
 
     - name: Read the current activation state
       ansible.builtin.command: "{{ epml_activate_binary }} -s"
