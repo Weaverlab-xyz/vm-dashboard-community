@@ -169,9 +169,35 @@ async def _verify_password_safe(tenant: Tenant) -> tuple[bool, str]:
     return True, f"Password Safe at {base} issued a token and signed in."
 
 
+async def _verify_insights(tenant: Tenant) -> tuple[bool, str]:
+    """``GET /v1/identities?page_size=1`` with the tenant's Personal Access Token.
+
+    One read that proves the site id, the token and that the site serves Insights, and
+    changes nothing -- which is the bar this module sets for a verifiable kind. The call
+    is the SAME one the POV's Insights tab makes (``insights_service``), so a green Verify
+    cannot pass while the tab fails. A refusal is a return value, with the gateway's own
+    wording already translated by ``insights_service.raise_for_api_error``.
+    """
+    from . import insights_service
+    try:
+        target = insights_service.target_from_tenant(tenant)
+        page = await insights_service.list_resource(
+            "identities", [("page_size", 1), ("include_total_size", "true")], target)
+    except insights_service.InsightsError as exc:
+        # Authored text, no exception from the transport interpolated.
+        return False, str(exc)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Insights verify against %s failed", tenant.api_base, exc_info=True)
+        return False, f"Insights at {tenant.api_base}: {_http_reason(exc)}"
+    total = page.get("total_size") if isinstance(page, dict) else None
+    return True, ("Insights answered and the token can read identities"
+                  + (f" ({total} on this site)." if total is not None else "."))
+
+
 _VERIFIERS = {
     "pra": _verify_pra,
     "password_safe": _verify_password_safe,
+    "insights": _verify_insights,
 }
 
 

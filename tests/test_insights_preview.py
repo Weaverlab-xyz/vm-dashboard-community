@@ -206,7 +206,7 @@ def _wired(handler):
     cfg = _Cfg(svc, {"insights_auth_mode": "pat", "insights_pat": "PAT_x", "insights_site_id": "s1"})
     cfg.__enter__()
     orig = svc._client
-    svc._client = lambda: httpx.AsyncClient(
+    svc._client = lambda target=None: httpx.AsyncClient(
         base_url=svc.api_base(), headers={**svc.auth_headers(), "Accept": "application/json"},
         transport=httpx.MockTransport(handler))
 

@@ -50,6 +50,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 
 import httpx
@@ -64,6 +65,38 @@ AUTH_PAT = "pat"
 
 class InsightsError(Exception):
     """A refusal carrying the remedy, not just the cause."""
+
+
+@dataclass(frozen=True)
+class Target:
+    """Where one call goes and how it authenticates, when it is NOT this install's own.
+
+    The module's functions default to the install's settings (the demo profile's one site,
+    workload identity first). A POV talks to the CUSTOMER'S site, whose Personal Access
+    Token and site id live on a registry tenant, so those callers pass a ``Target`` built by
+    :func:`target_from_tenant` and nothing here reads ``insights_*`` config for them. That
+    is the point of the argument: a POV call that silently fell back to the install's own
+    site would show the SE's estate findings in a customer's evaluation.
+    """
+    base: str
+    headers: dict = field(default_factory=dict, repr=False)   # holds the PAT: never repr
+    workload: bool = False
+
+
+def target_from_tenant(tenant) -> Target:
+    """A :class:`Target` for a registry tenant of kind ``insights``. PAT only."""
+    site = sanitize_site_id(tenant.option("site_id"))
+    if not site:
+        raise InsightsError(
+            f"Insights tenant {tenant.name!r} has no Pathfinder site ID. Add it on the "
+            "tenant (Settings → BeyondTrust tenants).")
+    if not tenant.secret:
+        raise InsightsError(
+            f"Insights tenant {tenant.name!r} has no Personal Access Token. Create one in "
+            "that customer's Pathfinder under Manage Profile → Personal Access Tokens.")
+    host = (tenant.api_base or DEFAULT_BASE_URL).rstrip("/")
+    base = host if "/sites/" in host else f"{host}/sites/{site}/insights"
+    return Target(base=base, headers={"Authorization": f"Bearer {tenant.secret}"})
 
 
 def _cfg(key: str, default: str = "") -> str:
@@ -154,12 +187,16 @@ def describe() -> dict:
     return out
 
 
-def _client() -> httpx.AsyncClient:
+def _client(target: Target | None = None) -> httpx.AsyncClient:
     return httpx.AsyncClient(
-        base_url=api_base(),
-        headers={**auth_headers(), "Accept": "application/json"},
+        base_url=target.base if target else api_base(),
+        headers={**(target.headers if target else auth_headers()), "Accept": "application/json"},
         timeout=30.0,
     )
+
+
+def _is_workload(target: Target | None) -> bool:
+    return target.workload if target else _uses_workload()
 
 
 # ── what the API accepts ─────────────────────────────────────────────────────
@@ -251,19 +288,20 @@ def raise_for_api_error(status: int, body: str, action: str, workload: bool | No
                         + (f" {code}" if code else "") + f" — {(message or body)[:400]}")
 
 
-async def get(path: str, params: Any = None) -> Any:
+async def get(path: str, params: Any = None, target: Target | None = None) -> Any:
     """``GET {api_base}/{path}``. Read-only; the door every list call goes through.
 
     ``params`` is a dict or a list of pairs (see :func:`check_query`).
     """
     path = "/" + path.lstrip("/")
     try:
-        async with _client() as client:
+        async with _client(target) as client:
             resp = await client.get(path, params=params or None)
     except httpx.HTTPError as exc:
         raise InsightsError(f"Could not reach the Insights API: {exc}") from exc
     if resp.status_code != 200:
         raise_for_api_error(resp.status_code, resp.text, f"GET {path}",
+                            workload=_is_workload(target),
                             retry_after=resp.headers.get("Retry-After", ""))
     try:
         return resp.json()
@@ -271,23 +309,24 @@ async def get(path: str, params: Any = None) -> Any:
         raise InsightsError("The Insights API answered 200 with a body that is not JSON.") from exc
 
 
-async def list_resource(resource: str, pairs: list | None = None) -> dict:
+async def list_resource(resource: str, pairs: list | None = None,
+                        target: Target | None = None) -> dict:
     """One page of ``identities``, ``recommendations``, ``detections`` or ``paths``.
 
     The envelope is ``{items, next_page_token, total_size}``; ``total_size`` is null unless
     ``include_total_size=true`` was sent.
     """
     checked = check_query(resource, pairs or [])   # also refuses an unknown resource
-    return await get(PATHS[resource], checked)
+    return await get(PATHS[resource], checked, target)
 
 
-async def site_features() -> Any:
+async def site_features(target: Target | None = None) -> Any:
     """``GET /v1/site/features`` — the features enabled on this site.
 
     Named by the reference's gating notes (a 403 ``feature_disabled`` means a feature is
     off here, and AI explanations need ``insights_ai``); its response shape was not read.
     """
-    return await get("/v1/site/features")
+    return await get("/v1/site/features", None, target)
 
 
 def explain_body(kind: str, object_id: str) -> dict:
@@ -299,7 +338,8 @@ def explain_body(kind: str, object_id: str) -> dict:
     return {kind: object_id}
 
 
-async def stream_explanation(kind: str, object_id: str) -> AsyncIterator[bytes]:
+async def stream_explanation(kind: str, object_id: str,
+                             target: Target | None = None) -> AsyncIterator[bytes]:
     """The AI explanation as upstream NDJSON lines (``text`` events, then one ``end`` or
     ``error``), passed through untouched.
 
@@ -310,12 +350,13 @@ async def stream_explanation(kind: str, object_id: str) -> AsyncIterator[bytes]:
     """
     body = explain_body(kind, object_id)
     try:
-        async with _client() as client:
+        async with _client(target) as client:
             async with client.stream("POST", "/v1/ai-explanations", json=body,
                                      headers={"Accept": "application/x-ndjson"}) as resp:
                 if resp.status_code != 200:
                     text = (await resp.aread()).decode("utf-8", "replace")
                     raise_for_api_error(resp.status_code, text, "POST /v1/ai-explanations",
+                                        workload=_is_workload(target),
                                         retry_after=resp.headers.get("Retry-After", ""))
                 async for line in resp.aiter_lines():
                     if line.strip():

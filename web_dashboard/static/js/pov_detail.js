@@ -73,6 +73,7 @@
         { key: 'pra', label: 'PRA', tenant: 'pra_tenant_id' },
         { key: 'password_safe', label: 'Password Safe', tenant: 'ps_tenant_id' },
         { key: 'entitle', label: 'Entitle', tenant: 'entitle_tenant_id' },
+        { key: 'insights', label: 'Insights', tenant: 'insights_tenant_id' },
       ],
       scopeOpen: false,
       scopeSaving: false,
@@ -86,6 +87,7 @@
         { id: 'wired',     label: 'Wired' },
         { id: 'share',     label: 'Share' },
         { id: 'use-cases', label: 'Use cases' },
+        { id: 'insights',  label: 'Insights' },
         { id: 'access',    label: 'Access' },
         { id: 'summary',   label: 'Summary' },
       ],
@@ -515,7 +517,7 @@
         const power = [{ text: e.runstate || '—' }, { text: this.seenAgo(), tone: 'muted' }];
         if (e.rate_limited) power.push({ text: 'rate-limited', tone: 'warn' });
         if (e.platform_missing) power.push({ text: 'gone from the platform', tone: 'bad' });
-        const tenants = [['pra', 'PRA'], ['password_safe', 'PS'], ['entitle', 'Entitle']]
+        const tenants = [['pra', 'PRA'], ['password_safe', 'PS'], ['entitle', 'Entitle'], ['insights', 'Insights']]
           .map(([k, short]) => {
             const name = this.tenantName(k);
             return { text: short + ': ' + (name || '—'), tone: name ? '' : 'muted' };
@@ -1683,6 +1685,8 @@
           { key: 'pra',           label: 'Privileged Remote Access', tenant: !!p.pra,           wired: !!p.wired },
           { key: 'password_safe', label: 'Password Safe',            tenant: !!p.password_safe, wired: !!p.onboarded },
           { key: 'entitle',       label: 'Entitle',                  tenant: !!p.entitle,       wired: !!p.entitle_wired },
+          // Nothing is wired for Insights: the tenant is the whole of it.
+          { key: 'insights',      label: 'Identity Security Insights', tenant: !!p.insights,    wired: !!p.insights_ready },
         ];
       },
 

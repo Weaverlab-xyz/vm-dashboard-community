@@ -50,7 +50,7 @@ resource's allowlist. Filters are `name[op]=value` (`status[in]=open,in_progress
 Not built, deliberately: changing the status of findings (the API takes up to 100 per
 request). It is a write against your own findings and needs its own permission decision
 first. Also not built: a detail route for one path (`/v1/paths/{id}`), and any use of the
-data by a POV card or the health page.
+data by the health page.
 
 **Read-only caveat on the reference.** The `/v1/paths` page was truncated when it was read,
 so a few of its filters (`provider`, `type`, `privilege_escalation`) came from a summary.
@@ -81,13 +81,25 @@ Note `sites/`: EPM-L's gateway path is `site/<id>/epm/linux`.
 
 ## Estate instances only
 
-The flag is masked on a POV instance. It reads one site through this install's own identity,
-and showing it beside a customer's POV is the cross-tenant mistake the
-[profile gate](../profiles/README.md#the-gate) exists to prevent.
+The `insights_enabled` flag is masked on a POV instance. The page reads one site through
+this install's own identity, and showing it beside a customer's POV is the cross-tenant
+mistake the [profile gate](../profiles/README.md#the-gate) exists to prevent.
+
+## On a POV: the fourth product
+
+A POV reads the **customer's** Insights site instead, through a tenant of kind `insights`
+in the BeyondTrust tenant registry (Pathfinder site ID plus a Personal Access Token; there
+is no workload identity here, because the customer's site does not trust this install).
+Choose it on the POV's Setup tab. The POV's **Insights** tab then lists identities,
+recommendations, detections and paths to privilege, with the same AI explanation, through
+`/api/pov/managed/<id>/insights/...`. It is read-only, and a request never falls back to this
+install's own settings. Five POV cards, under the security persona, open that tab; without
+an Insights tenant they read as out of scope, and with one but no verified artifact as
+needing wiring. The install's own PAT is never copied into a tenant.
 
 ## Limits
 
 - Administrators only. No new RBAC scope was added, because adding one silently revokes it
   from every explicitly-permissioned user until it is backfilled.
 - Rate limits and pagination are not documented upstream; a `429` is reported as such.
-- Five demo persona cards use it; no POV card does yet.
+- Five demo persona cards use it, and five POV cards use it through a POV's own tenant.

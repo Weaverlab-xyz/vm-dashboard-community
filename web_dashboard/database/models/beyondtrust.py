@@ -45,7 +45,7 @@ class BeyondTrustTenant(Base):
     __tablename__ = "beyondtrust_tenants"
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    # pra | password_safe | entitle — bt_tenant_service.VALID_KINDS
+    # pra | password_safe | entitle | insights — bt_tenant_service.VALID_KINDS
     kind = Column(String(16), nullable=False, index=True)
     name = Column(String(64), nullable=False)               # operator slug, unique per kind
 

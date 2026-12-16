@@ -85,7 +85,7 @@ def _now() -> datetime:
 def products_for(db: Session, env: PovEnvironment, wireup: dict | None = None) -> dict:
     """The booleans ``pov_cards.catalog`` resolves cards against.
 
-    Six keys in two halves, and the split is the whole point. The three tenant keys answer
+    Keys in two halves, and the split is the whole point. The three tenant keys answer
     "does this POV INCLUDE the product?" — a question about the evaluation, whose answer an
     operator changes by choosing a tenant. The three artifact keys answer "has the wire-up
     actually run for it?" — a question about this environment's state, whose answer is a
@@ -101,6 +101,10 @@ def products_for(db: Session, env: PovEnvironment, wireup: dict | None = None) -
         "pra": bool(env.pra_tenant_id),
         "password_safe": bool(env.ps_tenant_id),
         "entitle": bool(env.entitle_tenant_id),
+        # The fourth product has nothing to wire, so its two halves are one fact: the
+        # tenant. See pov_cards._PRODUCT_ARTIFACT.
+        "insights": bool(env.insights_tenant_id),
+        "insights_ready": bool(env.insights_tenant_id),
         # Counts, not the `*_ready` booleans beside them: `wireup_ready` means "the wire-up
         # could run", and a card wants to know whether it DID. A POV with a Gateway, a
         # tenant and nothing wired yet is `ready` by that measure and has no jump items.
