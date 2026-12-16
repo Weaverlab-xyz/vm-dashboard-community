@@ -140,7 +140,7 @@ def _tag_map(client, user_name: str) -> dict:
     """
     try:
         out = client.list_user_tags(UserName=user_name)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # silent-ok: an unreadable tag fails towards 'unmanaged'
         return {}
     return {t["Key"]: t["Value"] for t in out.get("Tags", [])}
 
@@ -163,7 +163,7 @@ def list_aws_keys_sync(client, now: datetime) -> dict:
                     try:
                         used = client.get_access_key_last_used(
                             AccessKeyId=key["AccessKeyId"]).get("AccessKeyLastUsed", {})
-                    except Exception:  # noqa: BLE001 — last use is enrichment, not the finding
+                    except Exception:  # noqa: BLE001  # silent-ok: last use is enrichment, not the finding
                         pass
                     rows.append(shape(
                         cloud="aws", identity=name, kind="iam_user",
