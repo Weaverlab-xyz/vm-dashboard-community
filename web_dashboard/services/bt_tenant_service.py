@@ -113,10 +113,10 @@ OPTION_KEYS = {
     # Same shape as Insights: the Pathfinder site UUID the EPM-L gateway is addressed by
     # (`{base_url}/site/<site_id>/epm/linux`), and a Personal Access Token in the secret.
     "epml": ("site_id",),
-    # Nothing yet, deliberately. The enrollment ids the install play needs (tenant id,
-    # installation id, group id) arrive WITH that play (slice 3). A field an operator
-    # fills in and nothing consumes reads as configured, which is worse than absent.
-    "epmw": (),
+    # The enrollment properties the agent MSI takes (`msiexec TENANTID= INSTALLATIONID=
+    # GROUPID= SERVICEURI=`). None is a secret; the installation KEY is the tenant's second
+    # encrypted column. `service_uri` defaults to the instance URL when blank.
+    "epmw": ("tenant_id", "installation_id", "group_id", "service_uri"),
 }
 
 # Kinds whose credentials can be checked without side effects. PRA and Password Safe both
@@ -160,6 +160,10 @@ OPTION_LABELS = {
     "agent_token_name": "Agent token name",
     "ssh_sudo_user": "SSH sudo user",
     "site_id": "Pathfinder site ID",
+    "tenant_id": "Tenant ID (agent installer)",
+    "installation_id": "Installation ID (agent installer)",
+    "group_id": "Computer group ID (agent installer)",
+    "service_uri": "Service URI (agent installer)",
 }
 
 # What a blank field MEANS, for the options where blank is a real choice rather than an
@@ -171,6 +175,10 @@ OPTION_LABELS = {
 # no hint reads as a required field naming something that, on a fresh POV tenant, does not
 # exist yet — which is a question this form should answer rather than provoke.
 OPTION_HINTS = {
+    # EPM for Windows: only needed to install an agent, not to read the instance.
+    "tenant_id": "From the computer group's installation settings in the EPM console. "
+                 "Only needed to install an agent.",
+    "service_uri": "Leave blank to use the instance URL above.",
     "workgroup": "Leave blank for \"Default Workgroup\", which is what a POV tenant "
                  "uses. Named, it must already exist in the tenant.",
     "linux_functional_account": "Leave blank and each POV creates its own, from the "
@@ -222,6 +230,8 @@ REQUIRED_OPTIONS = {
     # Without a site id there is no URL to call.
     "insights": ("site_id",),
     "epml": ("site_id",),
+    # Not required to REGISTER: reading the instance needs only the API account. The install
+    # refuses, naming what is missing, which is where it matters.
     "epmw": (),
 }
 
@@ -260,6 +270,10 @@ class Tenant:
     client_id: str
     secret: str
     options: dict = field(default_factory=dict)
+    # The EPM-W installation key, already decrypted; "" for every other kind. Last, with a
+    # default, so every existing constructor call keeps working. repr=False: a Tenant is
+    # logged and asserted on, and this is a long-lived enrollment credential.
+    install_key: str = field(default="", repr=False)
 
     @property
     def label(self) -> str:
@@ -443,11 +457,30 @@ def _from_settings(kind: str) -> Tenant | None:
 
 # ── resolution ────────────────────────────────────────────────────────────────
 
+def _install_key(row: BeyondTrustTenant) -> str:
+    """The EPM-W installation key, or "" when none is stored or it cannot be read.
+
+    Strict, so a hand-written plain string in the column is never returned as a key; and
+    a failure is "" rather than a raise because every caller that resolves a tenant (Verify
+    included) must keep working without it. The install refuses, naming the missing key.
+    """
+    if not row.install_key_enc:
+        return ""
+    try:
+        return config_service.decrypt_value_strict(row.install_key_enc)
+    except Exception as exc:  # noqa: BLE001 - unreadable == absent, the install says so
+        # Logged by tenant id and error type only: the value never goes near a log line.
+        logger.warning("tenant %s: its installation key could not be decrypted (%s)",
+                       row.id, type(exc).__name__)
+        return ""
+
+
 def to_tenant(row: BeyondTrustTenant) -> Tenant:
     return Tenant(
         id=row.id, kind=row.kind, name=row.name, base_url=row.base_url or "",
         client_id=row.client_id or "", secret=_resolve_secret(row),
-        options=row.options_dict)
+        options=row.options_dict,
+        install_key=_install_key(row))
 
 
 def resolve(db: Session, kind: str, tenant_id: str | None = None) -> Tenant:
@@ -613,6 +646,7 @@ def serialize(db: Session, row: BeyondTrustTenant) -> dict:
         "base_url": row.base_url or "",
         "client_id": row.client_id or "",
         "has_secret": bool(row.secret_enc or row.secret_ref),
+        "has_install_key": bool(row.install_key_enc),
         "secret_ref": row.secret_ref or "",
         "options": opts,
         "missing_options": [k for k in REQUIRED_OPTIONS.get(row.kind, ())
@@ -649,7 +683,8 @@ def environments_using(db: Session, tenant_id: str) -> int:
 
 def create(db: Session, *, kind: str, name: str, created_by: str = "",
            base_url: str = "", client_id: str = "", secret: str = "",
-           secret_ref: str = "", options=None, is_default: bool = False) -> dict:
+           secret_ref: str = "", options=None, is_default: bool = False,
+           install_key: str = "") -> dict:
     """Register a tenant.
 
     ``secret`` is encrypted here and never stored raw; ``secret_ref`` is stored as given
@@ -686,6 +721,8 @@ def create(db: Session, *, kind: str, name: str, created_by: str = "",
         client_id=(client_id or "").strip(),
         secret_enc=config_service.encrypt_value(secret) if secret else None,
         secret_ref=(secret_ref or "").strip() or None,
+        install_key_enc=(config_service.encrypt_value(install_key.strip())
+                         if install_key and install_key.strip() else None),
         options=_clean_options(kind, options),
         is_active=True, created_by=created_by)
     db.add(row)
@@ -759,6 +796,11 @@ def update(db: Session, tenant_id: str, **fields) -> dict:
             # Moving to a vault clears the local copy. Leaving it would mean the
             # credential an operator believes they removed is still in this database.
             row.secret_enc = None
+
+    # Blank KEEPS, like the secret above; there is no way to clear one short of replacing it.
+    install_key = str(fields.get("install_key") or "").strip()
+    if install_key:
+        row.install_key_enc = config_service.encrypt_value(install_key)
 
     # The credential changed or the target moved, so what Verify last said is about a
     # tenant that no longer exists. Stale-green is worse than unknown.

@@ -1410,6 +1410,44 @@
             </template>
             <p x-show="truncated" x-cloak class="text-xs text-gray-500">Showing the first rows only.</p>
           </div>
+
+          <!-- Install. The MSI is one the SE uploaded to Storage (the EPM API cannot hand it
+               out); the enrollment arguments, with the installation key, are built on the
+               server when the control-node agent fetches the run and are never in this page. -->
+          <div class="bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-4 space-y-3">
+            <div class="text-sm font-medium text-gray-800">Install the agent on a Windows guest</div>
+            <p class="text-xs text-gray-500">
+              Installs the EPM for Windows agent you uploaded and enrolls it in <strong>this
+              customer's</strong> instance, using the tenant's installation key and IDs. The
+              guest must be on the POV's guest-step list.
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <select x-model="installVm" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <option value="">Choose a Windows guest…</option>
+                <template x-for="v in (env.vms || []).filter(x => x.os_family === 'windows')" :key="v.id">
+                  <option :value="v.name" x-text="v.name"></option>
+                </template>
+              </select>
+              <select x-model="installAsset" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <option value="">Choose the agent .msi…</option>
+                <template x-for="a in msiAssets" :key="a">
+                  <option :value="a" x-text="a"></option>
+                </template>
+              </select>
+              <button type="button" @click="install()" :disabled="!installVm || !installAsset || installing"
+                      class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-50">
+                <span x-text="installing ? 'Queuing…' : 'Install'"></span>
+              </button>
+            </div>
+            <p x-show="!msiAssets.length" x-cloak class="text-xs text-gray-500">
+              No .msi in Storage yet. Download the agent installer from the customer's EPM
+              console and upload it on the Storage page.
+            </p>
+            <div x-show="installError" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="installError"></div>
+            <div x-show="installJob" x-cloak class="text-sm text-gray-600">
+              Queued as job <a :href="'/jobs/' + installJob" class="text-blue-600 underline font-mono" x-text="installJob"></a>.
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1998,10 +2036,32 @@ function povEpmwPanel(envId) {
   const columnsOf = rows => Array.from(new Set(rows.flatMap(r => Object.keys(r))));
   return {
     version: '', computers: [], policies: [], limit: 0, loading: false, error: '', _loaded: false,
+    msiAssets: [], installVm: '', installAsset: '', installing: false, installError: '', installJob: '',
     open() {
       if (this._loaded) return;
       this._loaded = true;
       this.load();
+      this.loadAssets();
+    },
+    async loadAssets() {
+      try {
+        const r = (await API.get('/api/config-mgmt/assets')) || {};
+        const rows = r.assets || r || [];
+        this.msiAssets = (Array.isArray(rows) ? rows : [])
+          .map(a => (typeof a === 'string' ? a : (a.name || a.key || '')))
+          .filter(n => /\.msi$/i.test(n));
+      } catch (e) { this.msiAssets = []; }
+    },
+    async install() {
+      if (!this.installVm || !this.installAsset || this.installing) return;
+      this.installing = true; this.installError = ''; this.installJob = '';
+      try {
+        const r = (await API.post('/api/pov/managed/' + encodeURIComponent(envId) + '/epmw/install',
+                                  { vm_name: this.installVm, asset: this.installAsset })) || {};
+        this.installJob = r.job_id || '';
+      } catch (e) {
+        this.installError = e.message;
+      } finally { this.installing = false; }
     },
     get groups() {
       return [

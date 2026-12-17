@@ -51,6 +51,8 @@ class TenantCreate(BaseModel):
     # choice decides where a customer's credential lives.
     secret: str = ""
     secret_ref: str = ""
+    # EPM for Windows only: the agent enrollment key. Encrypted at rest, never returned.
+    install_key: str = ""
     options: dict = {}
     is_default: bool = False
 
@@ -67,6 +69,7 @@ class TenantUpdate(BaseModel):
     client_id: str | None = None
     secret: str | None = None
     secret_ref: str | None = None
+    install_key: str | None = None
     options: dict | None = None
     is_active: bool | None = None
     is_default: bool | None = None
@@ -142,7 +145,7 @@ def create_tenant(payload: TenantCreate, db: Session = Depends(get_db),
             db, kind=payload.kind, name=payload.name, base_url=payload.base_url,
             client_id=payload.client_id, secret=payload.secret,
             secret_ref=payload.secret_ref, options=payload.options,
-            is_default=payload.is_default,
+            is_default=payload.is_default, install_key=payload.install_key,
             created_by=getattr(current_user, "username", ""))}
     except bt_tenant_service.BTTenantError as exc:
         raise _refuse(exc) from exc

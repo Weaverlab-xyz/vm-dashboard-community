@@ -84,11 +84,13 @@ def test_the_lists_are_whitelisted_defensive_and_bounded():
     assert svc._rows({"unexpected": 1}) == [] and svc._rows(None) == []
 
 
-def test_the_route_is_get_only_and_has_no_install_wide_fallback():
+def test_the_routes_are_one_read_and_one_gated_install_with_no_fallback():
     src = _read("web_dashboard", "api", "pov_epmw.py")
-    assert "@router.get(" in src
-    for verb in ("@router.post", "@router.put", "@router.patch", "@router.delete"):
+    assert src.count("@router.get(") == 1 and src.count("@router.post(") == 1
+    for verb in ("@router.put", "@router.patch", "@router.delete"):
         assert verb not in src
+    # The install is the only write, and it is the own-POV write gate.
+    assert "dependencies=_POV_WRITE_OWN" in src.split("@router.post(")[1].split("def ")[0]
     assert "config_service" not in src and "settings." not in src
     assert 'resolve(db, "epmw", env.epmw_tenant_id)' in src
 

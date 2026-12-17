@@ -61,6 +61,13 @@ class BeyondTrustTenant(Base):
     secret_enc = Column(Text)              # Fernet (config_service.encrypt_value)
     secret_ref = Column(String(256))       # aws_sm:// | azure_kv:// | gcp_sm:// | bt_safe://
 
+    # A SECOND credential, for the one kind that needs one: EPM for Windows. The API
+    # account's secret (above) reaches the Management API; the installation key enrolls an
+    # agent against the instance and is a different, long-lived value with no token API.
+    # Fernet only, no vault reference: nothing reads it but the install bundle. Added by
+    # migration 0021 -- not the frozen legacy ALTER list.
+    install_key_enc = Column(Text)
+
     # Per-kind NON-SECRET extras, JSON. Allowlisted per kind by the service and pinned by
     # a test: this is a free-form blob on a row that holds credentials, which is exactly
     # where a password ends up by accident.

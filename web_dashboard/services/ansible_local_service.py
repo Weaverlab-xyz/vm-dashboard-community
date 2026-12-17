@@ -52,6 +52,11 @@ _EXT_TYPE: dict[str, str] = {
 # DATA rather than connection configuration and so is allowed where an `ansible_*` var is
 # not. Kept as a named var so the wrapper is the same shape for every installer.
 WINPKG_ARGS_VAR = "installer_arguments"
+# When a run binds this to true the install task is `no_log`. Conditional rather than fixed
+# because the arguments are usually harmless, and hiding every installer's output would hide
+# the errors operators need; a run whose arguments carry a long-lived credential (the EPM for
+# Windows installation key) sets it, and the generated play then censors that one task.
+WINPKG_NO_LOG_VAR = "installer_no_log"
 
 # Where the installer was told to write its own log, so the play can read it back when the
 # install fails. An MSI-backed installer reports failure as a BARE EXIT CODE -- a live
@@ -201,6 +206,7 @@ def generate_remote_fetch_playbook_yaml(asset_name: str) -> str:
             arguments: "{{{{ {WINPKG_ARGS_VAR} | default('') }}}}"
             state: present
           register: winpkg_result
+          no_log: "{{{{ {WINPKG_NO_LOG_VAR} | default(false) | bool }}}}"
 
         - name: Report {base} result
           ansible.builtin.debug:
@@ -319,6 +325,7 @@ def generate_playbook_yaml(asset_name: str) -> str:
             arguments: "{{{{ {WINPKG_ARGS_VAR} | default('') }}}}"
             state: present
           register: winpkg_result
+          no_log: "{{{{ {WINPKG_NO_LOG_VAR} | default(false) | bool }}}}"
 
         - name: Report {base} result
           ansible.builtin.debug:
