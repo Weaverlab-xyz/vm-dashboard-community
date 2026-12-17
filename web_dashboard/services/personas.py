@@ -1408,6 +1408,17 @@ _IAMOPS = Persona(
             requires_flags=("entitle_user_jit_enabled",),
         ),
         UseCase(
+            id="iamops-entra-admin-role-jit",
+            title="An Entra administrative role for an hour",
+            summary="Request Security Reader, or another Entra directory role, in Entitle "
+                    "and have it assigned when approved and removed when the grant ends — "
+                    "a role on the directory itself, with no standing assignment.",
+            target="/directories",
+            minutes=10,
+            docs="beyondtrust/entitle/entra-admin-roles",
+            requires_flags=("directories_enabled", "entitle_enabled"),
+        ),
+        UseCase(
             id="iamops-privilege-gap",
             title="Who holds more privilege than they were ever granted",
             summary="Identities ranked by true privilege beside what each is granted "
