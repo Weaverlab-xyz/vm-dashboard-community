@@ -1221,6 +1221,53 @@ the last two have the most callers and readers. One PR each, the same protocol a
   the split check and 1 to 12 of the new tests. The four error classes fail only the split
   check.
 
+**Progress (2026-12-16): `aws_ssm` moved.**
+- **The slice.** 335 lines and 21 names moved to `services/aws_ssm.py`, from three ranges:
+  - Parameter Store reads, Run Command and documents, and the online wait;
+  - the endpoint security group;
+  - endpoint find, create and delete, the VPC Lambda count and the security-group delete.
+
+  `aws_service.py` is down to 2,163 lines and re-exports every moved name. The gateway-host
+  banner that headed the first range also covers `_find_instances_by_tag_sync`, which
+  stays, so the banner stays in the core above that function. The moved code has its own
+  banner.
+- **Every caller is in another module:** `ssm_endpoint_service`, `jumpoint_host_service`,
+  `cloud_database_service`, `cloud_db_sql_service`, `domain_join_service`,
+  `agent_host_service`, `portainer_node_service`, `rancher_node_service`,
+  `windows_server_hook` and `pov_cloud_cost`. Tests set two moved names:
+  `get_ssm_parameter_sync` and `ssm_send_document`. Nothing in the slice calls them.
+- **A source reader, as the map said.** `test_managed_by_tag_values` keys its one allowed
+  `dashboard-sandbox` tag by file name. The key moves to `aws_ssm.py`. Its check that the
+  endpoint itself is tagged `vm-dashboard` now reads `service_source("aws_service")`.
+- **The moved code reads 8 core names through `_az`:** the EC2 client, `aws_client`,
+  `_require_boto3`, `_to_thread`, `AWSError` and the botocore errors. The polling loops
+  keep their local `import time` and `import asyncio`.
+- **Tests.** The 141 test files that touch `aws_service` or the slice's callers pass the
+  same before and after (1,786 of 1,786 in the files that print a tally). The split
+  checks pass 24 of 24.
+- **A new test file, `test_aws_ssm`.** The callers' tests replace this code whole. The new
+  file's 13 tests run it against fake EC2, SSM and Lambda clients patched on
+  `aws_service`, with the clock faked so the poll loops finish at once:
+  - a parameter read from async and sync callers, and a read error;
+  - a shell command through the invocation race, a failed command returned rather than
+    raised, a send error, and a command that never finishes;
+  - a document's parameters and its 100-character comment, and a poll error;
+  - the online wait polling to `Online`, and naming the last status at the deadline;
+  - the endpoint security group reused, or created with the sandbox tag and HTTPS from
+    the VPC;
+  - endpoints found by service and created as dashboard-owned;
+  - only the VPC's own Lambdas counted, across pages;
+  - the endpoint delete waiting for them to clear, and skipping an empty list;
+  - the security-group delete retrying a dependency, tolerating "not found", giving up
+    after six tries, and not retrying other errors.
+
+  Diff coverage of the rewritten `_az.` lines is 73%. Every unrun line is a dead
+  credential branch.
+- **The full suite passes 7,272 of 7,272**, the 13 new tests included.
+- **Planted faults are caught.** Binding `_get_ec2`, `aws_client`, `_require_boto3` or
+  `_to_thread` at import time fails the split check and 1 to 8 of the new tests. The four
+  error classes fail only the split check.
+
 ## Process commitments
 
 - **One slice per PR**, always targeting `main`, even if a predecessor is unmerged.
