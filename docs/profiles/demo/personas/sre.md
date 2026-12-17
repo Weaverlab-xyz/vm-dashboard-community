@@ -64,10 +64,27 @@ injected — the platform console that usually has a shared login.
 
 **Guide:** [Rancher](../../../cloud-services/rancher.md) · [Portainer](../../../cloud-services/portainer.md)
 
+### Rancher access that is gone when the grant is
+
+Request access to the Rancher console through Entitle and get an account for the length of the
+grant, removed on revoke — the management plane for every cluster, with nobody holding it
+permanently.
+
+**Guide:** [Rancher: just-in-time access through Entitle](../../../cloud-services/rancher/entitle.md)
+
+### A Portainer account that exists only for the grant
+
+Portainer has no Entitle connector, so a deployed adapter mints a team membership when access is
+approved and removes it on revoke — the way to put a tool with no integration under
+just-in-time access.
+
+**Guide:** [Portainer: just-in-time access through Entitle](../../../cloud-services/portainer/entitle.md)
+
 ## What to enable
 
 **Kubernetes**, **Entitle** and **Privileged Remote Access**. Add **Password Safe** for the
-token-rotation card and **Portainer** for the container-platform card.
+token-rotation card and **Portainer** for the container-platform card. The two Entitle cards
+need **Entitle resource registration**, and the Portainer one also needs **Cloud functions**.
 
 Kubernetes is estate-owned, so this focus **needs an estate instance**; on a
 [POV instance](../../pov/README.md) its cards report as unavailable by design.
