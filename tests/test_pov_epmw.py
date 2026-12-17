@@ -36,7 +36,7 @@ def test_it_is_the_sixth_product_with_a_card_and_an_artifact():
     assert C.POV_PRODUCTS[-1] == "epmw" and s.TENANT_COLUMNS["epmw"] == "epmw_tenant_id"
     assert C._PRODUCT_ARTIFACT["epmw"] == "epmw_ready"
     ids = [c.id for c in C.cards("epmw")]
-    assert ids == ["pov-epmw-instance"]
+    assert ids == ["pov-epmw-instance", "pov-epmw-elevate"]
     env = type("E", (), {"pra_tenant_id": None, "ps_tenant_id": None, "entitle_tenant_id": None,
                          "insights_tenant_id": None, "epml_tenant_id": None,
                          "epmw_tenant_id": "t1"})()
@@ -84,13 +84,14 @@ def test_the_lists_are_whitelisted_defensive_and_bounded():
     assert svc._rows({"unexpected": 1}) == [] and svc._rows(None) == []
 
 
-def test_the_routes_are_one_read_and_one_gated_install_with_no_fallback():
+def test_the_routes_are_reads_plus_two_gated_writes_with_no_fallback():
     src = _read("web_dashboard", "api", "pov_epmw.py")
-    assert src.count("@router.get(") == 1 and src.count("@router.post(") == 1
+    assert src.count("@router.get(") == 2 and src.count("@router.post(") == 2
     for verb in ("@router.put", "@router.patch", "@router.delete"):
         assert verb not in src
-    # The install is the only write, and it is the own-POV write gate.
-    assert "dependencies=_POV_WRITE_OWN" in src.split("@router.post(")[1].split("def ")[0]
+    # Every write is the own-POV write gate.
+    for chunk in src.split("@router.post(")[1:]:
+        assert "dependencies=_POV_WRITE_OWN" in chunk.split("def ")[0]
     assert "config_service" not in src and "settings." not in src
     assert 'resolve(db, "epmw", env.epmw_tenant_id)' in src
 

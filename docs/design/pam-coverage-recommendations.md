@@ -15,9 +15,11 @@
 
 ## What is covered
 
-- **POV:** 36 product cards across PRA, Password Safe, Entitle and OT, plus 14 Password Safe
-  runbook use cases (UC1–11B, 18 and 20). Insights adds five more
-  ([a fourth product](../preview/insights.md#on-a-pov-the-fourth-product)).
+- **POV:** 36 product cards across PRA, Password Safe, Entitle and OT when this note was
+  written, plus 14 Password Safe runbook use cases (UC1–11B, 18 and 20). Insights added five
+  ([a fourth product](../preview/insights.md#on-a-pov-the-fourth-product)), EPM for Linux two
+  and EPM for Windows one; the registry now holds 50 cards: six products, the OT group and five
+  presenter to-dos.
 - **Runbook holes:** UC12–17 and UC19 are documented gaps with no card.
 - **Demo:** 13 personas told through four layers (Provisioning, PRA, Password Safe,
   Entitle), plus the OT, Network, Agent and Custom demo cells.
@@ -61,7 +63,9 @@ cards:
 - `cloud_unmanaged_discovery` lists unmanaged **VMs** only. It does not enumerate identities,
   service accounts or keys, and the VM story already has the `finops-unmanaged` card. A cloud
   identity and key card needs new read-only enumeration first (IAM users and access keys,
-  Azure service principals, GCP service-account keys).
+  Azure service principals, GCP service-account keys). **That enumeration is now built** (the
+  [Cloud credentials](../clouds/cloud-credentials.md) page, #1497, #1505, #1512); a card for
+  it is still open.
 - Service-account and SSH-key discovery into Password Safe has no API and no card. The
   runbook's UC19 (SSH key management) is unwritten.
 
@@ -98,8 +102,9 @@ roles" card for both profiles.
   `job.awaiting_approval` to the ticket webhook, and the ticket system answers on a signed
   callback that releases the job. Card `security-change-approval-ticket`.
 
-Remaining: nothing was run against a real ServiceNow, Jira or SIEM, and the callback route
-has no per-IP rate limit.
+Also built: the callback throttles refused calls (ten for one change or fifty from one
+address in fifteen minutes answer `429`; #1509). Remaining: nothing was run against a real
+ServiceNow, Jira or SIEM.
 
 ### 8. Smaller items
 
@@ -124,8 +129,10 @@ management (UC19), both blocked on the runbook.
    #1494). Windows is planned and its tenant kind merged (#1498); the Windows endpoint cell
    and cards remain.
 2. ~~PRA session-control cards.~~ Done (#1482).
-3. ~~Discovery card.~~ Done in part (#1483); cloud identity and key enumeration remains
-   ([design](cloud-identity-discovery.md)).
+3. ~~Discovery card.~~ Done in part (#1483). Cloud identity and key enumeration is built as a
+   read-only page (#1497, #1505, #1512; [guide](../clouds/cloud-credentials.md),
+   [design](cloud-identity-discovery.md)); a card for it and onboarding into Password Safe
+   remain.
 4. ~~A2A card.~~ Done as cards only (#1503). A guest-side fetch was rejected: workload identity
    is accepted only for the install's own Password Safe, so a guest would need a stored key.
 5. ~~Evidence-pack report.~~ Done (#1484, with the SIEM and ticket cards in #1490, #1495).

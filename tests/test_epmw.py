@@ -207,7 +207,8 @@ def test_verify_reports_a_result_not_an_exception():
 def test_the_kind_is_registered_verifiable_and_a_pov_product():
     from web_dashboard.services import bt_tenant_service as s, bt_tenant_verify as v
     assert "epmw" in s.VALID_KINDS and "epmw" in s.VERIFIABLE_KINDS and "epmw" in v._VERIFIERS
-    assert s.OPTION_KEYS["epmw"] == ("tenant_id", "installation_id", "group_id", "service_uri")
+    assert s.OPTION_KEYS["epmw"] == ("tenant_id", "installation_id", "group_id", "service_uri",
+                                         "policy_id", "assignable_groups")
     assert s.REQUIRED_OPTIONS["epmw"] == ()
     assert s.default_base_url("epmw") == ""
     # Slice 2: a POV holds one, so the pickers offer it.
@@ -237,7 +238,10 @@ def test_the_module_reads_no_install_setting_and_has_no_write_verb():
     assert "config_service." not in src and "getattr(settings" not in src
     assert "client.post" in src and "client.put" not in src and "client.patch" not in src \
         and "client.delete" not in src                          # the token request only
-    assert not [n for n in dir(_svc()) if n.startswith(("create", "update", "delete", "assign"))]
+    # Slice 4 added exactly two writes; no delete, and nothing else that creates or updates.
+    assert not [n for n in dir(_svc()) if n.startswith(("create", "update", "delete"))]
+    assert [n for n in dir(_svc()) if n.startswith(("add_", "assign"))] == \
+        ["add_application", "assign_revision"]
 
 
 def test_the_kinds_endpoint_marks_what_a_pov_can_hold():

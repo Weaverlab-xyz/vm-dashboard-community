@@ -39,6 +39,8 @@ Password Safe Cloud tenant and Entitle tenant — not at your own. They are regi
 the **Tenants** tab, before the POV that uses them is built. You can build a POV and choose
 "later" for a product whose appliance is still being provisioned; the steps for that product sit
 grey in the ladder until a tenant is named, and the step text says so rather than failing.
+A POV can also carry the customer's own Identity Security Insights, EPM for Linux and EPM for
+Windows tenants; they are optional, and each adds a tab and cards for that product.
 
 **A blueprint.** A saved recipe carrying the template, project, control-node VM and idle timer.
 You supply only the name and the tenants. If none fits, **Build by hand** opens the full form.

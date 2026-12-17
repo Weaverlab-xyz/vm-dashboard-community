@@ -48,7 +48,7 @@ registration scoped to each product. See
 
 ---
 
-## Four products, four feature flags
+## Feature flags per product
 
 | Product | Flag | Settings panel | Page |
 |---|---|---|---|
@@ -68,6 +68,15 @@ Upgrading an existing install carries your old setting forward — the first boo
 upgrade copies whatever `beyondtrust_enabled` said into all three new flags, so nothing
 turns on or off by surprise. The legacy key is left in place, not deleted, so rolling
 back to a previous image is a no-op.
+
+Two more products reach a **customer's own site** instead of this install's, and have no
+product flag of their own:
+
+- **EPM for Windows** is registered only as a tenant (a customer's instance) and used on a
+  POV. See [EPM for Windows](beyondtrust/epmw.md).
+- **Identity Security Insights** is a preview (`insights_enabled`, estate-only) for this
+  install's own site, and a fourth product on a POV through a tenant. See
+  [Identity Security Insights](preview/insights.md).
 
 These are all **Settings keys**, not environment variables. The dashboard's config store
 reads from the database only; exporting an equivalently-named env var has no effect.
