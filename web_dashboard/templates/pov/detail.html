@@ -1368,6 +1368,51 @@
         </div>
       </div>
 
+      <!-- ── EPM for Windows ──────────────────────────────────────────────
+           The CUSTOMER's EPM for Windows instance, through this POV's tenant
+           (/api/pov/managed/<id>/epmw/overview). Read-only: it lists the computers and
+           policies and changes nothing. The API account's secret stays on the server. -->
+      <div x-show="tab === 'epmw'" x-data="povEpmwPanel(env.id)"
+           x-effect="if (tab === 'epmw') open()" class="space-y-4">
+        <div x-show="!env.epmw_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+          This POV has no EPM for Windows tenant. Register one under BeyondTrust tenants (its
+          instance URL and an API account's client ID and secret), then choose it on the Setup tab.
+        </div>
+
+        <div x-show="env.epmw_tenant_id" class="space-y-4">
+          <p class="text-sm text-gray-500">
+            The Endpoint Privilege Management for Windows computers and policies of
+            <strong>this customer's</strong> own instance. Nothing here changes them.
+            <span x-show="version" x-cloak>Instance version <span x-text="version"></span>.</span>
+          </p>
+          <div x-show="loading" class="text-sm text-gray-500">Loading…</div>
+          <div x-show="!loading && error" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" x-text="error"></div>
+
+          <div x-show="!loading && !error" x-cloak class="space-y-4">
+            <template x-for="g in groups" :key="g.key">
+              <div class="space-y-2">
+                <div class="text-sm font-medium text-gray-800" x-text="g.label + ' (' + g.rows.length + ')'"></div>
+                <div x-show="!g.rows.length" class="bg-white rounded-xl border border-gray-200 px-4 py-4 text-sm text-gray-500"
+                     x-text="'No ' + g.label.toLowerCase() + ' on this instance.'"></div>
+                <div x-show="g.rows.length" class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+                  <table class="min-w-full text-sm">
+                    <thead class="bg-gray-50 text-left text-xs text-gray-500">
+                      <tr><template x-for="c in g.columns" :key="c"><th class="px-3 py-2 font-medium" x-text="c"></th></template></tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100">
+                      <template x-for="(row, i) in g.rows" :key="i">
+                        <tr><template x-for="c in g.columns" :key="c"><td class="px-3 py-2 text-gray-700" x-text="row[c] ?? ''"></td></template></tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </template>
+            <p x-show="truncated" x-cloak class="text-xs text-gray-500">Showing the first rows only.</p>
+          </div>
+        </div>
+      </div>
+
       <!-- ── Endpoint ─────────────────────────────────────────────────────
            The CUSTOMER's EPM for Linux site, through this POV's tenant
            (/api/pov/managed/<id>/epml/packages). Read-only: it lists the agent packages
@@ -1942,6 +1987,42 @@ function povEpmlPanel(envId) {
       } catch (e) {
         this.activateError = e.message;
       } finally { this.activating = false; }
+    },
+  };
+}
+</script>
+<script>
+// The EPM-W tab's own component. API.get carries the bearer token: this dashboard sets
+// no auth cookie, so a bare fetch() would be anonymous.
+function povEpmwPanel(envId) {
+  const columnsOf = rows => Array.from(new Set(rows.flatMap(r => Object.keys(r))));
+  return {
+    version: '', computers: [], policies: [], limit: 0, loading: false, error: '', _loaded: false,
+    open() {
+      if (this._loaded) return;
+      this._loaded = true;
+      this.load();
+    },
+    get groups() {
+      return [
+        { key: 'computers', label: 'Computers', rows: this.computers, columns: columnsOf(this.computers) },
+        { key: 'policies', label: 'Policies', rows: this.policies, columns: columnsOf(this.policies) },
+      ];
+    },
+    get truncated() {
+      return this.limit > 0 && (this.computers.length >= this.limit || this.policies.length >= this.limit);
+    },
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        const r = (await API.get('/api/pov/managed/' + encodeURIComponent(envId) + '/epmw/overview')) || {};
+        this.version = r.version || '';
+        this.computers = r.computers || [];
+        this.policies = r.policies || [];
+        this.limit = r.limit || 0;
+      } catch (e) {
+        this.computers = []; this.policies = []; this.error = e.message;
+      } finally { this.loading = false; }
     },
   };
 }

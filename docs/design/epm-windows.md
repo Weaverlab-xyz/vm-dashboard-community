@@ -227,7 +227,7 @@ something this design can remove, and the page says so rather than implying othe
 
 | Card | Real now? |
 |---|---|
-| The applications and groups in this customer's policy (read) | yes, after slice 2 |
+| The computers and policies on this customer's instance (read) | built (slice 2) |
 | Install the agent on a lab Windows guest | yes, after slice 3 |
 | Elevate one application by adding it to a group | yes, after slice 4 (the edit and the revision assign, D4) |
 | Block one application by adding it to a group | same |
@@ -288,9 +288,10 @@ settle.
 1. **Tenant kind and Verify** (small). `epmw`, the OAuth client, Verify via `GET /v3/About`,
    the tenant form, the docs page [EPM for Windows](../beyondtrust/epmw.md). No POV column yet. *Proves the
    host, the flow and the scope.*
-2. **POV product and read-only tab** (medium). The sixth product, migration with its FK,
-   a POV tab that lists policies and application groups and recent events, and the two read
-   cards. Same shape as the Insights and EPM-L work.
+2. **POV product and read-only tab** (medium) — **built.** The sixth product, migration
+   0020 with its FK, a POV tab that lists computers and policies, and one read card. Same
+   shape as the Insights and EPM-L work. Application groups and events are not read yet: both
+   need a policy id the SE has not chosen, so they arrive with slice 4's group picker.
 3. **Install the agent** (medium). The `epmw_enrollment_var` binding, a built-in play, the
    second encrypted column, and the Windows guest-step route. One MSI (D1) and the second
    column (D2) are decided, so this is unblocked.

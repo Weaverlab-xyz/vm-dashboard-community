@@ -592,7 +592,8 @@ def test_a_blank_selection_is_allowed_and_comes_back_as_null():
     assert t.validate_selection(db) == {"pra_tenant_id": None, "ps_tenant_id": None,
                                         "entitle_tenant_id": None,
                                         "insights_tenant_id": None,
-                                        "epml_tenant_id": None}
+                                        "epml_tenant_id": None,
+                                        "epmw_tenant_id": None}
     db.close()
 
 

@@ -2,10 +2,11 @@
 
 > **Audience:** operator · **Profile:** `pov` · **Read this when:** you are registering a customer's Endpoint Privilege Management for Windows instance so the dashboard can reach its Management API.
 
-> **Status:** **Registry and Verify only.** You can register an EPM for Windows tenant and
-> press **Verify**. Nothing else uses it yet: there is no install play, no POV tab and no
-> policy write. The plan for those is [EPM for Windows](../design/epm-windows.md). Nothing
-> here has been run against a live EPM-W instance.
+> **Status:** **Read-only.** You can register an EPM for Windows tenant, press **Verify**,
+> choose it on a POV and read the instance's computers and policies on the POV's **EPM-W**
+> tab. There is no install play and no policy write yet; the plan for those is
+> [EPM for Windows](../design/epm-windows.md). Nothing here has been run against a live
+> EPM-W instance, so the computer and policy list shapes are read defensively.
 
 ## How this differs from EPM for Linux
 
@@ -55,8 +56,11 @@ secret, a URL with a path on it, or a rate limit (1,000 requests per 100 seconds
 
 ## Limits
 
-- **Not a POV product yet.** A registered tenant cannot be chosen on a POV, and no card
-  uses it. The POV column, tab and cards are slice 2 of the plan.
+- **Read-only on a POV.** Choose the tenant on the POV's Setup tab and the **EPM-W** tab
+  lists up to 50 computers and 50 policies from `GET /v3/Computers` and `GET /v3/Policies`.
+  One card uses it. Installing the agent and editing application groups are later slices.
+- **A tenant is not required.** A POV without an EPM-W tenant simply does not include the
+  product, and its tab says how to add one.
 - **Windows only here.** The same API covers macOS, but this dashboard targets Windows.
 - **One account's token is cached per process** and refreshed a minute before it expires,
   or on a `401`.

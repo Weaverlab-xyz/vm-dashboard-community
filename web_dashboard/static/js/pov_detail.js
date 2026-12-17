@@ -75,6 +75,7 @@
         { key: 'entitle', label: 'Entitle', tenant: 'entitle_tenant_id' },
         { key: 'insights', label: 'Insights', tenant: 'insights_tenant_id' },
         { key: 'epml', label: 'EPM-L', tenant: 'epml_tenant_id' },
+        { key: 'epmw', label: 'EPM-W', tenant: 'epmw_tenant_id' },
       ],
       scopeOpen: false,
       scopeSaving: false,
@@ -90,6 +91,7 @@
         { id: 'use-cases', label: 'Use cases' },
         { id: 'insights',  label: 'Insights' },
         { id: 'endpoint',  label: 'Endpoint' },
+        { id: 'epmw',      label: 'EPM-W' },
         { id: 'access',    label: 'Access' },
         { id: 'summary',   label: 'Summary' },
       ],
@@ -519,7 +521,7 @@
         const power = [{ text: e.runstate || '—' }, { text: this.seenAgo(), tone: 'muted' }];
         if (e.rate_limited) power.push({ text: 'rate-limited', tone: 'warn' });
         if (e.platform_missing) power.push({ text: 'gone from the platform', tone: 'bad' });
-        const tenants = [['pra', 'PRA'], ['password_safe', 'PS'], ['entitle', 'Entitle'], ['insights', 'Insights'], ['epml', 'EPM-L']]
+        const tenants = [['pra', 'PRA'], ['password_safe', 'PS'], ['entitle', 'Entitle'], ['insights', 'Insights'], ['epml', 'EPM-L'], ['epmw', 'EPM-W']]
           .map(([k, short]) => {
             const name = this.tenantName(k);
             return { text: short + ': ' + (name || '—'), tone: name ? '' : 'muted' };
@@ -1764,6 +1766,7 @@
           // Nothing is wired for Insights: the tenant is the whole of it.
           { key: 'insights',      label: 'Identity Security Insights', tenant: !!p.insights,    wired: !!p.insights_ready },
           { key: 'epml',          label: 'EPM for Linux',            tenant: !!p.epml,        wired: !!p.epml_ready },
+          { key: 'epmw',          label: 'EPM for Windows',          tenant: !!p.epmw,        wired: !!p.epmw_ready },
         ];
       },
 

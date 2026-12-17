@@ -50,10 +50,10 @@ class BTTenantError(Exception):
 # `insights` is the odd one out: nothing is wired into it. It is the customer's own
 # Identity Security Insights site, read-only, so a POV "includes" it by having a tenant and
 # there is no wire-up step behind it.
-# `epmw` is a REGISTRY-ONLY kind for now: it can be registered and verified, but no POV
-# column holds one yet, so it is absent from TENANT_COLUMNS and the POV pickers
-# (`docs/design/epm-windows.md`, slice 1). It is the customer's own EPM for Windows
-# instance, reached with an OAuth API account (client id + secret), not a PAT.
+# `epmw` is the customer's own EPM for Windows instance, reached with an OAuth API
+# account (client id + secret), not a PAT. Since slice 2 a POV holds one
+# (`pov_environments.epmw_tenant_id`), read-only; installing the agent and editing
+# application groups are later slices (`docs/design/epm-windows.md`).
 VALID_KINDS = ("pra", "password_safe", "entitle", "insights", "epml", "epmw")
 
 LABELS = {
@@ -642,7 +642,8 @@ def environments_using(db: Session, tenant_id: str) -> int:
                       | (PovEnvironment.ps_tenant_id == tenant_id)
                       | (PovEnvironment.entitle_tenant_id == tenant_id)
                       | (PovEnvironment.insights_tenant_id == tenant_id)
-                      | (PovEnvironment.epml_tenant_id == tenant_id))
+                      | (PovEnvironment.epml_tenant_id == tenant_id)
+                      | (PovEnvironment.epmw_tenant_id == tenant_id))
               .count())
 
 
@@ -839,7 +840,7 @@ def record_result(db: Session, tenant_id: str, *, error: str = "") -> dict:
 # Which ProvisionRequest / PovEnvironment column holds each kind's tenant id.
 TENANT_COLUMNS = {"pra": "pra_tenant_id", "password_safe": "ps_tenant_id",
                   "entitle": "entitle_tenant_id", "insights": "insights_tenant_id",
-                  "epml": "epml_tenant_id"}
+                  "epml": "epml_tenant_id", "epmw": "epmw_tenant_id"}
 
 
 def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
@@ -855,8 +856,8 @@ def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
     build from a blueprint.
     """
     missing = []
-    # TENANT_COLUMNS, not VALID_KINDS: a registry-only kind (EPM for Windows) has no
-    # column a POV could have chosen it in, so it can never be "missing" from one.
+    # TENANT_COLUMNS, not VALID_KINDS: a kind with no POV column can never be "missing"
+    # from one. Every kind has one today; the guard keeps a future registry-only kind safe.
     for kind in (products if products is not None else tuple(TENANT_COLUMNS)):
         if (chosen.get(TENANT_COLUMNS[kind]) or "").strip():
             continue
@@ -870,8 +871,8 @@ def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
 
 def validate_selection(db: Session, *, pra_tenant_id: str = "", ps_tenant_id: str = "",
                        entitle_tenant_id: str = "", insights_tenant_id: str = "",
-                       epml_tenant_id: str = "") -> dict:
-    """Check the five ids a POV was created with, and hand back what to store.
+                       epml_tenant_id: str = "", epmw_tenant_id: str = "") -> dict:
+    """Check the six ids a POV was created with, and hand back what to store.
 
     Every id is resolved **now**, at the request, rather than inside the provision job.
     A wrong tenant id that surfaces minutes later has already created an environment,
@@ -892,10 +893,11 @@ def validate_selection(db: Session, *, pra_tenant_id: str = "", ps_tenant_id: st
               "ps_tenant_id": (ps_tenant_id or "").strip(),
               "entitle_tenant_id": (entitle_tenant_id or "").strip(),
               "insights_tenant_id": (insights_tenant_id or "").strip(),
-              "epml_tenant_id": (epml_tenant_id or "").strip()}
+              "epml_tenant_id": (epml_tenant_id or "").strip(),
+              "epmw_tenant_id": (epmw_tenant_id or "").strip()}
     kinds = {"pra_tenant_id": "pra", "ps_tenant_id": "password_safe",
              "entitle_tenant_id": "entitle", "insights_tenant_id": "insights",
-             "epml_tenant_id": "epml"}
+             "epml_tenant_id": "epml", "epmw_tenant_id": "epmw"}
     for column, value in chosen.items():
         if not value:
             chosen[column] = None

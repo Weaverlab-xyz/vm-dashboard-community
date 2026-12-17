@@ -56,6 +56,7 @@ def _products(env: PovEnvironment) -> list:
         ("Entitle", env.entitle_tenant_id),
         ("Identity Security Insights", env.insights_tenant_id),
         ("EPM for Linux", env.epml_tenant_id),
+        ("EPM for Windows", env.epmw_tenant_id),
     ) if wired]
 
 

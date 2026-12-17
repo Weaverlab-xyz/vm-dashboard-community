@@ -108,6 +108,9 @@ def products_for(db: Session, env: PovEnvironment, wireup: dict | None = None) -
         # Same: a fifth product with nothing wired yet (agent activation is a later slice).
         "epml": bool(env.epml_tenant_id),
         "epml_ready": bool(env.epml_tenant_id),
+        # And the sixth: EPM for Windows, read-only until the install slice.
+        "epmw": bool(env.epmw_tenant_id),
+        "epmw_ready": bool(env.epmw_tenant_id),
         # Counts, not the `*_ready` booleans beside them: `wireup_ready` means "the wire-up
         # could run", and a card wants to know whether it DID. A POV with a Gateway, a
         # tenant and nothing wired yet is `ready` by that measure and has no jump items.
