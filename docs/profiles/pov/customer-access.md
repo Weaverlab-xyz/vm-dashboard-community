@@ -14,7 +14,7 @@ a demo can run here, and on a POV instance the answer for most of it is "no, thi
 masks that". Correct, and useless in front of a customer — it was twenty-six greyed-out
 cards saying so. So **on a POV instance that page leads with a POV**: pick one from the
 selector and you get its checklist, asking a different question — **can I run this on THIS
-POV?** — whose answer comes from the three tenant columns on the row, which is exactly where
+POV?** — whose answer comes from the tenant columns on the row, which is exactly where
 a Password-Safe-only evaluation differs from an all-three one.
 
 The instance-wide catalog is **not on that page at all** on a POV instance. It answers a

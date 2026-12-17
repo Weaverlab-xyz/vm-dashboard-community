@@ -77,7 +77,7 @@ Two properties worth knowing:
 | Cloud VMs, images, Packer, promote | yes | — |
 | On-prem hypervisors (Proxmox, vSphere, Hyper-V, Nutanix, XCP-ng) | yes | — |
 | Cloud databases, Kubernetes, containers, cloud functions | yes | — |
-| Virtual desktops, EPM-L, cost reporting | yes | — |
+| Virtual desktops, EPM-L, cost reporting, the Insights preview (this install's own site) | yes | — |
 | The AWS / Azure / GCP / OCI consoles and Images | yes | — |
 | Role focus (personas): the lens, the wizard step, the RBAC field | yes | — |
 | POV environments | — | yes |

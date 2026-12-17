@@ -1,6 +1,6 @@
 # Design: discovering cloud identities and keys
 
-> **Audience:** contributor · **Profile:** `demo` · **Read this when:** you are deciding whether to build read-only discovery of unmanaged identities and long-lived keys in AWS, Azure and GCP, or wondering why the existing "unmanaged discovery" does not do it. A scope and a recommendation; nothing in it is built.
+> **Audience:** contributor · **Profile:** `demo` · **Read this when:** you are deciding whether to build read-only discovery of unmanaged identities and long-lived keys in AWS, Azure and GCP, or wondering why the existing "unmanaged discovery" does not do it. A scope and a recommendation. Slices 1 and 2 are built (see [Slices 1 and 2 as built](#slices-1-and-2-as-built); the operator page is [Cloud credentials](../clouds/cloud-credentials.md)); slices 3 and 4 are not.
 
 ## The problem
 
