@@ -36,7 +36,8 @@ def test_it_is_the_sixth_product_with_a_card_and_an_artifact():
     assert C.POV_PRODUCTS[-1] == "epmw" and s.TENANT_COLUMNS["epmw"] == "epmw_tenant_id"
     assert C._PRODUCT_ARTIFACT["epmw"] == "epmw_ready"
     ids = [c.id for c in C.cards("epmw")]
-    assert ids == ["pov-epmw-instance", "pov-epmw-install", "pov-epmw-elevate"]
+    assert ids == ["pov-epmw-instance", "pov-epmw-events", "pov-epmw-install",
+                   "pov-epmw-elevate"]
     env = type("E", (), {"pra_tenant_id": None, "ps_tenant_id": None, "entitle_tenant_id": None,
                          "insights_tenant_id": None, "epml_tenant_id": None,
                          "epmw_tenant_id": "t1"})()
@@ -86,7 +87,7 @@ def test_the_lists_are_whitelisted_defensive_and_bounded():
 
 def test_the_routes_are_reads_plus_two_gated_writes_with_no_fallback():
     src = _read("web_dashboard", "api", "pov_epmw.py")
-    assert src.count("@router.get(") == 2 and src.count("@router.post(") == 2
+    assert src.count("@router.get(") == 3 and src.count("@router.post(") == 2
     for verb in ("@router.put", "@router.patch", "@router.delete"):
         assert verb not in src
     # Every write is the own-POV write gate.
@@ -191,6 +192,89 @@ def test_a_non_json_list_body_reads_as_empty():
         return httpx.Response(200, text="<html>not json</html>")
     with _Mock(svc, handler):
         assert asyncio.run(svc.list_policies(svc.target_from_tenant(_tenant()))) == []
+
+
+def test_event_rows_are_a_scalar_projection_that_tolerates_missing_paths():
+    svc = _svc()
+    ev = {"@timestamp": "2026-12-16T10:00:00Z", "host": {"name": "WIN01"},
+          "EPMWinMac": {"Event": {"Type": "Elevation", "Action": "Allow"},
+                        "Configuration": {"Name": "Lab workstyle",
+                                          "Application": {"Description": "putty"}},
+                        "AuthorizingUser": {"Name": "CORP\\sam"}},
+          "message": "NOT SHOWN", "process": {"name": "ignored.exe"}}
+    row = svc.event_row(ev)
+    assert row == {"time": "2026-12-16T10:00:00Z", "computer": "WIN01", "event": "Elevation",
+                   "action": "Allow", "application": "putty", "user": "CORP\\sam",
+                   "workstyle": "Lab workstyle"}
+    # A different shape falls back, and an absent path is a blank cell, never an error.
+    sparse = svc.event_row({"agent": {"name": "A1"}, "process": {"name": "calc.exe"},
+                            "user": {"name": ["not", "a", "scalar"]}})
+    assert sparse["computer"] == "A1" and sparse["application"] == "calc.exe"
+    assert sparse["user"] == "" and sparse["time"] == ""
+
+
+def test_the_event_window_is_clamped_and_utc():
+    from datetime import datetime, timezone
+    svc = _svc()
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc)
+    assert svc.event_window(24, now) == ("2026-12-15T12:00:00.000Z", "2026-12-16T12:00:00.000Z")
+    assert svc.event_window(9999, now)[0] == "2026-12-09T12:00:00.000Z"      # 168 hours
+    assert svc.event_window(0, now)[0] == "2026-12-16T11:00:00.000Z"         # floor of 1
+
+
+def test_the_search_sends_the_documented_dotted_params_and_reads_defensively():
+    svc = _svc()
+    import httpx
+    seen = {}
+
+    def handler(req):
+        if req.url.path.endswith("/oauth/connect/token"):
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
+        seen["path"], seen["params"] = req.url.path, dict(req.url.params)
+        if seen.get("bad"):
+            return httpx.Response(200, text="<html>")
+        return httpx.Response(200, json={"totalRecordsReturned": 7, "events": [
+            {"host": {"name": "W"}}, "junk"]})
+    target = svc.target_from_tenant(_tenant())
+    with _Mock(svc, handler):
+        out = asyncio.run(svc.search_events(target, hours=1))
+        assert out == {"events": [svc.event_row({"host": {"name": "W"}})], "total": 7}
+        seen["bad"] = True
+        assert asyncio.run(svc.search_events(target)) == {"events": [], "total": 0}
+    assert seen["path"].endswith("/management-api/v3/Events/search")
+    for key in ("TimePeriod.StartDate", "TimePeriod.EndDate", "OperatingSystem",
+                "Pagination.PageSize", "Pagination.PageNumber"):
+        assert key in seen["params"], key
+    assert seen["params"]["OperatingSystem"] == svc.EVENTS_OS
+
+
+def test_the_events_route_clamps_the_window_and_maps_a_failure_to_502():
+    from fastapi import HTTPException
+    from web_dashboard.api import pov_epmw
+    from web_dashboard.services import epmw_service as svc
+    got = {}
+
+    async def fake(target, hours=24):
+        got["hours"] = hours
+        return {"events": [], "total": 0}
+    saved = (pov_epmw._target, svc.search_events)
+    pov_epmw._target = lambda db, eid: object()
+    svc.search_events = fake
+    try:
+        out = asyncio.run(pov_epmw.epmw_events("e1", hours=99999, db=None, current_user=None))
+        assert got["hours"] == svc.MAX_EVENT_HOURS and out["hours"] == svc.MAX_EVENT_HOURS
+
+        async def bad(target, hours=24):
+            raise svc.EpmwError("no")
+        svc.search_events = bad
+        try:
+            asyncio.run(pov_epmw.epmw_events("e1", hours=1, db=None, current_user=None))
+        except HTTPException as exc:
+            assert exc.status_code == 502
+        else:
+            raise AssertionError("expected a 502")
+    finally:
+        pov_epmw._target, svc.search_events = saved
 
 
 if __name__ == "__main__":
