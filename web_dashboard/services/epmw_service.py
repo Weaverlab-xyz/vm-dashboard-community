@@ -434,3 +434,84 @@ async def list_computer_groups(target: Target) -> list:
             if low.get("id"):
                 out.append({"id": str(low["id"]), "name": str(low.get("name") or "")})
     return out
+
+
+# ── events (slice 5) ──────────────────────────────────────────────────────────
+
+# `GET /v3/Events/search` takes dotted query names (TimePeriod.StartDate, Pagination.PageSize,
+# ...) and returns Elastic-Common-Schema events whose BeyondTrust data sits under EPMWinMac.
+# The reference does not list the OperatingSystem values; "Windows" is the obvious one and is
+# UNCONFIRMED against a live instance, so it is a named constant, not a literal at the call.
+EVENTS_OS = "Windows"
+EVENTS_PAGE = 50                         # the reference caps a page at 200
+MAX_EVENT_HOURS = 168                    # a week: the tab shows recent activity, not an export
+
+# Where each shown column lives, first match wins. Paths are into the ECS event; the casing
+# mix (ECS lowercase, EPMWinMac PascalCase) is the reference's own. Anything not found is
+# simply blank, so a path that is wrong shows an empty cell and not an error.
+_EVENT_COLUMNS = (
+    ("time", (("@timestamp",),)),
+    ("computer", (("host", "name"), ("host", "hostname"), ("agent", "name"))),
+    ("event", (("EPMWinMac", "Event", "Type"), ("event", "action"))),
+    ("action", (("EPMWinMac", "Event", "Action"),)),
+    ("application", (("EPMWinMac", "Configuration", "Application", "Description"),
+                     ("process", "name"), ("file", "name"))),
+    ("user", (("EPMWinMac", "AuthorizingUser", "Name"), ("user", "name"))),
+    ("workstyle", (("EPMWinMac", "Configuration", "Name"),)),
+)
+
+
+def _dig(obj, path: tuple):
+    for key in path:
+        if not isinstance(obj, dict):
+            return None
+        obj = obj.get(key)
+    return obj
+
+
+def event_row(event: dict) -> dict:
+    """One shown row from one ECS event: scalars only, blanks where a path is absent."""
+    row = {}
+    for column, paths in _EVENT_COLUMNS:
+        value = ""
+        for path in paths:
+            found = _dig(event, path)
+            if isinstance(found, (str, int, float, bool)) and str(found).strip():
+                value = str(found)[:MAX_FIELD]
+                break
+        row[column] = value
+    return row
+
+
+def event_window(hours: int, now=None) -> tuple[str, str]:
+    """``(start, end)`` UTC ISO strings for the last ``hours`` (1..MAX_EVENT_HOURS)."""
+    from datetime import datetime, timedelta, timezone
+    hours = max(1, min(int(hours), MAX_EVENT_HOURS))
+    end = now or datetime.now(timezone.utc)
+    fmt = "%Y-%m-%dT%H:%M:%S.000Z"
+    return (end - timedelta(hours=hours)).strftime(fmt), end.strftime(fmt)
+
+
+async def search_events(target: Target, *, hours: int = 24) -> dict:
+    """``GET /v3/Events/search`` for the last ``hours``: ``{"events": [...], "total"}``.
+
+    Read-only. The reference marks the time window and OperatingSystem required and gives
+    the paging names as ``Pagination.PageSize`` / ``Pagination.PageNumber``.
+    """
+    start, end = event_window(hours)
+    resp = await request(
+        target, "GET", "/v3/Events/search",
+        params={"TimePeriod.StartDate": start, "TimePeriod.EndDate": end,
+                "OperatingSystem": EVENTS_OS, "Pagination.PageSize": EVENTS_PAGE,
+                "Pagination.PageNumber": 1},
+        action="search the events")
+    try:
+        data = resp.json()
+    except ValueError:
+        return {"events": [], "total": 0}
+    if not isinstance(data, dict):
+        return {"events": [], "total": 0}
+    events = data.get("events") if isinstance(data.get("events"), list) else []
+    total = data.get("totalRecordsReturned")
+    return {"events": [event_row(e) for e in events[:EVENTS_PAGE] if isinstance(e, dict)],
+            "total": total if isinstance(total, int) else len(events)}

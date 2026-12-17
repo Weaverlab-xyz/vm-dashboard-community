@@ -4,6 +4,7 @@ GET  /api/pov/managed/{env_id}/epmw/overview   the instance version, its compute
 POST /api/pov/managed/{env_id}/epmw/install    queue the agent install on one Windows guest
 GET  /api/pov/managed/{env_id}/epmw/policy-targets   the application groups and the computer
                                                      groups the tenant may assign
+GET  /api/pov/managed/{env_id}/epmw/events          recent endpoint events (read-only)
 POST /api/pov/managed/{env_id}/epmw/applications     add an application to a policy group and
                                                      assign the revision (one confirmed action)
 
@@ -120,6 +121,20 @@ async def epmw_policy_targets(env_id: str, db: Session = Depends(get_db),
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {"enabled": True, "application_groups": app_groups,
             "computer_groups": [g for g in groups if g["id"].lower() in allowed]}
+
+
+@router.get("/managed/{env_id}/epmw/events")
+async def epmw_events(env_id: str, hours: int = 24, db: Session = Depends(get_db),
+                      current_user: User = Depends(get_current_user)):
+    """What this customer's endpoints did recently (elevations, blocks), read from their own
+    instance. ``hours`` is clamped to 1..168. Read-only."""
+    target = await run_in_threadpool(_target, db, env_id)
+    hours = max(1, min(hours, epmw_service.MAX_EVENT_HOURS))
+    try:
+        found = await epmw_service.search_events(target, hours=hours)
+    except EpmwError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {**found, "hours": hours}
 
 
 class ApplicationRequest(BaseModel):

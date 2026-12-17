@@ -99,6 +99,16 @@ assigned. If the second call fails the application **was** added and the message
 action is written to the audit log either way. The API has no update, so changing an
 application means deleting it in the console first; this dashboard has no delete.
 
+## Reading the endpoint's events
+
+The **EPM-W** tab's **Recent events** table reads `GET /v3/Events/search` for the last hour,
+day or week (up to 50 rows) and shows time, computer, event, action, application, user and
+Workstyle. Nothing is changed. The events are Elastic-Common-Schema objects with the
+BeyondTrust data under `EPMWinMac`; the dashboard picks the columns out of them, and a column
+it cannot find is blank. The `OperatingSystem` value (`Windows`) and the field paths are
+unconfirmed against a live instance, so an empty table on a busy instance means check those
+first.
+
 ## Limits
 
 - **Read-only on a POV.** Choose the tenant on the POV's Setup tab and the **EPM-W** tab

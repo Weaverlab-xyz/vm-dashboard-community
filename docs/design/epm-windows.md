@@ -230,7 +230,7 @@ something this design can remove, and the page says so rather than implying othe
 | Install the agent on a lab Windows guest | built (slice 3) |
 | Elevate one application by adding it to a group | built (slice 4; never run live) |
 | Block one application by adding it to a group | same |
-| What the endpoint did: elevation and block events (`GET /v3/Events/search`) | yes, read-only; needs `TimePeriod`, `OperatingSystem` |
+| What the endpoint did: elevation and block events (`GET /v3/Events/search`) | built (read-only; `OperatingSystem=Windows` and the event field paths are unconfirmed) |
 
 A card never narrates a console step the dashboard cannot show; where the story depends on
 a Workstyle the SE must have built, the card says so.

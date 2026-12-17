@@ -804,8 +804,8 @@ _EPML_CARDS = (
 )
 
 
-# Three cards, and each claims only what the EPM-W tab does: read the customer's own instance,
-# install the agent on a lab guest, and add one application to its policy (the write, off until the tenant names a policy and
+# Four cards, and each claims only what the EPM-W tab does: read the customer's own instance,
+# read its events, install the agent on a lab guest, and add one application to its policy (the write, off until the tenant names a policy and
 # the computer groups it may assign).
 _EPMW_CARDS = (
     UseCase(
@@ -815,6 +815,18 @@ _EPMW_CARDS = (
                 "instance, read through an API account scoped for the evaluation, so "
                 "the conversation is about the customer's endpoints and nothing is "
                 "changed.",
+        target="#epmw",
+        minutes=5,
+        docs="beyondtrust/epmw",
+        requires_products=("epmw",),
+    ),
+    UseCase(
+        id="pov-epmw-events",
+        title="What the endpoint did: elevations and blocks, from the customer's instance",
+        summary="The recent events the customer's own EPM for Windows instance recorded, "
+                "with computer, event, application, user and Workstyle, read without "
+                "changing anything, so the evaluation can show what the agent allowed or "
+                "stopped after an application was elevated.",
         target="#epmw",
         minutes=5,
         docs="beyondtrust/epmw",
