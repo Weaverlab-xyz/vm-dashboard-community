@@ -8,7 +8,9 @@
 > the integration's own docs page) or **unconfirmed**. Nothing has run against a live
 > Entitle tenant for this note. It ends with a slicing and the decisions needed before any
 > slice starts. **v2:** slice 1 (read the unread pages) is done; §1.3 and §4 now carry what
-> those pages say, and the ranking changed because of it.
+> those pages say, and the ranking changed because of it. **v3:** the remaining pages are
+> read (§1.4) and the BeyondTrust-product integrations (E1) are **demoted to last** at the
+> user's direction; §4 opens with the new order.
 > **Depends on:** [Entitle resource registration](entitle-resource-registration.md),
 > [Entitle user-based JIT](entitle-user-jit.md) and the operator pages under
 > [Entitle](../beyondtrust/entitle.md).
@@ -17,9 +19,8 @@
 
 The index page, [About Entitle integrations](https://docs.beyondtrust.com/entitle/docs/about-entitle-integrations),
 is a two-paragraph intro with no list and no links (updated 2026-05-07). The inventory
-below comes from each integration's own page, found through the docs sitemap. **57 pages
-were read (30 in v1, 27 in v2); about 25 more integration pages exist in the sitemap and
-were not opened.** §1.3 lists both groups so nobody mistakes "not listed" for "not supported".
+below comes from each integration's own page, found through the docs sitemap. **77 pages
+were read (30 in v1, 27 in v2, 20 in v3); only the sub-guides named in §1.4 remain.** §1.3 lists both groups so nobody mistakes "not listed" for "not supported".
 
 Two kinds of integration share the catalog, and the difference decides everything later:
 
@@ -104,13 +105,45 @@ Workflow pages read in v2:
 that restricts API access by source address (Password Safe's API Access Policy, the Atlas
 access list) must allow the region of the Entitle tenant.
 
-**Still not read** (about 25): Bitbucket, Azure DevOps, Jenkins, Cloudflare, Microsoft
-SharePoint and 365 admin center, Google Drive, 1Password, Marketo, NetSuite, Tableau,
-Zendesk, Twingate, DocuSign, Elasticsearch, Grafana, Coralogix, Sumo Logic, Chronicle, the
-JumpCloud admin variant, the pod-based AWS page's siblings, and the Okta, GitHub and AWS
-pages' own sub-guides beyond those above.
+**Not read in v2** (all read in v3, §1.4): Bitbucket, Azure DevOps, Jenkins, Cloudflare,
+SharePoint, Microsoft 365 admin center, Google Drive, 1Password, Marketo, NetSuite, Tableau,
+Zendesk, Twingate, DocuSign, Elasticsearch, Grafana, JumpCloud admin, Coralogix, Sumo Logic
+and Chronicle.
 
-**Still not found after 57 pages:** AKS as its own integration (the Kubernetes page covers
+### 1.4 Read in v3 (confirmed from their pages)
+
+Governed resources:
+
+| Integration | Governs | Setup needs | Agent |
+|---|---|---|---|
+| **Grafana** | Teams (Admins, Members); organizations (Admins, Editors, Viewers). **Self-hosted supported** | a user with *Grafana Admin* and *Organization Admin* on every org; `host`, `port` (usually 3000), `username`, `password`. No token | optional |
+| **Jenkins** | Global, node and item roles | an admin user, the *Role-based Authorization Strategy* plugin, `host`, `port`, `username`, `api_token`, `ssl` flag. (The page says port "433", probably 443.) | optional |
+| Elasticsearch | Roles in **Elastic Cloud** (self-managed not mentioned) | an Elastic Cloud admin; `cloud_id` plus basic auth or a Personal API Key | optional |
+| Bitbucket | Repository permissions in workspaces; has a *Readonly* option | an Atlassian API token with seven Bitbucket scopes; `email`, `app_token` | optional |
+| Azure DevOps | Projects, project groups, repositories. **Only allow-access requests supported** | a PAT with Code Read, Graph Read & manage, Identity Read, Project and Team Read, Security Manage; `access_token`, `organization_name` | optional |
+| Cloudflare | **Unclear.** Two sections, "admin" and "ZeroTrust", with different token permissions and no statement of what each governs | `token`, `account_id` | unconfirmed |
+| Twingate | "Group management features" (no resource list) | a Read & Write API token, `url`, `token` | optional |
+| JumpCloud Admin | Admin roles; **ephemeral accounts supported** | an API key, no scopes named | optional |
+| Microsoft 365 admin center | Admin roles | an Entra app with `RoleManagement.ReadWrite.Directory` and `User.ReadWrite.All`; **can reuse the Entra ID integration's app**; a new secret means a new integration | optional |
+| Microsoft SharePoint | Groups | an Entra app with a *certificate* (no federated credentials) and `Sites.FullControl.All`, a high-privilege permission | optional |
+| Google Drive | Files and folders, plus groups and users; `options.read_only` | the integrator script, domain-wide delegation, scopes including `drive` | optional |
+| 1Password | Vault permissions only. **User and group management not supported** | a Manager in the Owners group, secret key, email, password | optional |
+| Tableau | Groups (Member), sites (five roles). Written for Tableau Cloud | a personal access token from a site admin, `site_id`, `server_url` | optional |
+| NetSuite | Roles | the heaviest setup read: two custom roles, two access tokens, an integration record, token auth and SuiteAnalytics enabled | optional |
+| DocuSign | Groups, signing groups, permission profiles | a **developer** account, JWT consent, **20 API calls and a Go-Live review before it can be promoted to production** | optional |
+| Marketo, Zendesk | **Unconfirmed** (thin pages: credentials only) | Marketo: client id and secret, org URL. Zendesk: email, API token, base URL | unconfirmed |
+
+Audit-log webhooks:
+
+| Receiver | How Entitle authenticates to it |
+|---|---|
+| Coralogix, Sumo Logic | **The URL is the credential.** The receiver generates it and Entitle's form takes only a name and that URL. |
+| Chronicle | Two static API-key headers (`X-Webhook-Access-Key`, `X-goog-api-key`). The Entitle form described has only name and URL, so **how the headers are supplied is unconfirmed.** |
+
+None of these pages mentions a signature. Entitle's form takes a name and a URL, so a
+dashboard receiver should expect **a secret in the URL path**, not a signed body.
+
+**Still not found after 77 pages:** AKS as its own integration (the Kubernetes page covers
 EKS and no page mentions AKS), a Windows server or endpoint integration other than Active
 Directory (GPO local admin and RDP) and Intune (PCs), a standalone Redshift or BigQuery
 integration, and any statement on the Entitle API or Terraform provider on a per-integration
@@ -168,6 +201,10 @@ integration for it. **Demo** and **POV** = a card exists. **Doc** = a page exist
 | **Azure** | yes | **no** | yes | no | yes | |
 | **GCP** | yes | **no** | yes | no | yes | |
 | Google Workspace | no | no | no | no | no | |
+| **Grafana, Jenkins** | **could be stood up in a container** | no | no | no | no | self-hosted supported (Grafana); see E10 |
+| Elasticsearch | no | no | no | no | no | Elastic Cloud only |
+| Bitbucket, Azure DevOps, GitLab, Twingate, Cloudflare | no | no | no | no | no | SaaS the dashboard does not build |
+| Microsoft 365 admin center (Entra admin roles) | partial (Entra directories) | no | no | no | no | E11 |
 | GKE | yes | no (covered by Kubernetes) | no | no | no | |
 | Snowflake, Databricks | no | no | no | no | no | no provisioning at all |
 | GitHub, GitLab, Bitbucket | no | no | no | no | no | |
@@ -190,10 +227,28 @@ write against the customer's Entitle tenant, which needs a deliberate permission
 explicitly-permissioned user. Each write is gated by the existing Entitle flags plus an
 explicit per-action confirmation instead (§5).
 
-### E1. Register the dashboard's own BeyondTrust products as Entitle integrations (highest value, now with confirmed requirements)
+### Priority order (v3)
 
-Entitle lists **Password Safe, Privileged Remote Access and Remote Support**, and the pages
-are now read (§1.3). The dashboard builds PRA and Password Safe tenants for every POV and
+The BeyondTrust-product integrations (E1) are **last**: the user wants other footprint
+first. The order is by demo and POV value against effort, using only what the dashboard
+already builds or can stand up:
+
+1. **E3** cards and docs for what is already registered (no new target).
+2. **E9** local admin on a Windows server through Active Directory (no new target, and it
+   pairs with the EPM-for-Windows work).
+3. **E10** a self-hosted app that Entitle governs (Grafana or Jenkins in a container).
+4. **E2 and E5** guided cloud and directory setup with read-back (unblocks bundles).
+5. **E11** Entra admin roles (the Entitle half of the PAM note's Entra-role gap).
+6. **E4** self-hosted SQL Server.
+7. **E6, E7** guidance and one reference page (E7 is now complete: §1 is the full list).
+8. **E8** the Entitle audit feed (adds an inbound endpoint).
+9. **E1** BeyondTrust products as Entitle integrations (demoted, but its measurement is done).
+
+### E1. Register the dashboard's own BeyondTrust products as Entitle integrations (demoted to last in v3; requirements confirmed)
+
+**Demoted in v3**: kept because the requirements and the measurement below are already
+done, but it is the last item to build. Entitle lists **Password Safe, Privileged Remote
+Access and Remote Support**, and the pages are read (§1.3). The dashboard builds PRA and Password Safe tenants for every POV and
 demo, so "Entitle grants a PRA jump group, a vault account or a Password Safe account" is
 the cleanest one-platform story available, with no new target to build.
 
@@ -322,7 +377,10 @@ Snowflake, Databricks, GitHub, Salesforce, Slack, Teams, Jira: the dashboard bui
 registering one would mean standing up a SaaS tenant or pointing at the customer's. That is
 the customer's Entitle console, not the dashboard's job. Recommend a **single reference
 page** listing what Entitle supports beyond the dashboard, linking each integration's page.
-No code.
+No code. §1 is now the complete list, so the page can be written from it. Notable
+limits to carry over: 1Password cannot manage users and groups, Azure DevOps supports
+allow-access requests only, DocuSign needs a developer account and a Go-Live review, and
+Elasticsearch means Elastic Cloud.
 
 ### E8. Entitle audit-log streaming into the dashboard (read; a possible closeout input)
 
@@ -332,8 +390,9 @@ granted, to whom and when**, beside what the dashboard already records. It needs
 **inbound, credentialed endpoint** on the dashboard (the same class of risk as the ticket
 callback, with the same throttle), and **Entitle disables a webhook after repeated delivery
 failures**, so a dashboard outage silently stops the feed and escalates approvals to
-Entitle administrators. The authentication the webhook sends is defined per SIEM guide and
-was not read. Defer until E1 and E3 are done; it is the one item that adds an inbound
+Entitle administrators. **Read in v3:** for Coralogix and Sumo Logic the URL is the credential
+(the form takes only a name and a URL), and Chronicle uses two API-key headers of which the
+supply path is unconfirmed. So the receiver should be a secret URL path, not a signed body. Defer until E1 and E3 are done; it is the one item that adds an inbound
 surface.
 
 ### E9. Windows endpoints and servers through Active Directory and Intune (new)
@@ -347,6 +406,32 @@ the Windows counterpart to the SSH card, with no new target. Needs the AD integr
 optional GPO feature enabled and SMB open to the domain controller; whether the agent is
 required is "might need" on the page. Intune is for PCs, not servers, so it fits a laptop
 story, not the lab. Cannot be verified without a live domain and tenant.
+
+### E10. A self-hosted app that Entitle governs (new in v3)
+
+Two integrations can be pointed at software the dashboard can stand up itself:
+**Grafana** (teams and organization roles; the page says self-hosted is supported; a
+username and password, no token) and **Jenkins** (global, node and item roles; needs the
+Role-based Authorization Strategy plugin and an API token). The dashboard already runs
+containers (Portainer, Kubernetes, k3s), so a lab could deploy one with an admin it
+controls and register it, showing Entitle governing an *application's* roles rather than
+infrastructure. That is a different story from SSH and databases and needs no customer
+SaaS. Effort is medium: a deploy path, a registration function in the style of
+`register_kubernetes`, a teardown, a card, a doc. **Reachability is the catch:** Entitle's
+cloud must reach the app, or the Entitle agent must, which is the same "agent-brokered
+reach" trap as every private target. Entitle's page says nothing about Grafana version
+limits. Pick one app first; **Grafana is simpler** (one admin login, no plugin). Cannot be
+verified without a live Entitle tenant and a reachable instance.
+
+### E11. Entra administrative roles (new in v3)
+
+Entitle's Azure integration lists admin roles, and the **Microsoft 365 admin center** page
+governs Entra admin roles directly (`RoleManagement.ReadWrite.Directory`), reusing the Entra
+ID integration's app. The PAM coverage note's gap 6 asks for an Entra role-elevation story.
+The dashboard already registers Entra as a directory and uses Entra groups for user JIT, so
+a card "an hour of *Security Reader* in Entra" is mostly doc and wiring, and **the
+permission is a standing high-privilege one on the customer's Entra** (the app can assign
+directory roles). Treat it as guided setup, never automatic, like E2.
 
 ## 5. Constraints that apply to every slice
 
@@ -388,17 +473,18 @@ Entitle's role ARN and external id are available to a script is unconfirmed.
 3. **Guided cloud and directory setup with read-back (E2, E5).** A page per cloud showing the
    exact script and permissions, a Verify that confirms the integration exists and synced.
    Read-only against Entitle.
-4. **BeyondTrust products as Entitle integrations (E1)**: PRA first (unblocked), then Remote Support, then a Password Safe **preflight** that reports each missing prerequisite, then Password Safe itself.
+4. **Self-hosted app (E10)**, one of Grafana or Jenkins; then **Entra admin roles (E11)** as guided setup.
 5. **Self-hosted SQL Server (E4)** if Windows demand is real.
 6. **Workflow guidance (E6)** as a doc, then decide on code.
 7. **Windows local admin through Active Directory (E9)** as one card, after the EPM-W work lands.
-8. **Entitle audit-log feed (E8)**, last, because it adds an inbound endpoint.
+8. **Entitle audit-log feed (E8)**, because it adds an inbound endpoint.
+9. **BeyondTrust products as Entitle integrations (E1)**, last by decision: PRA first (unblocked), then Remote Support, then a Password Safe **preflight** that names each missing prerequisite, then Password Safe itself.
 
 Slices 1 and 2 need no write against a customer tenant and can start immediately.
 
 ## 8. Decisions needed
 
-1. **Is E1 the priority?** The pages are now read. It is still the highest value, but Password Safe is Cloud only and 24.3+, so confirm that matches the tenants you present on.
+1. ~~Is E1 the priority?~~ **Decided: no, last.** Open instead: is E10 (a Grafana or Jenkins lab) the right first *new* target, or would you rather start with the cards (E3) and E9?
 2. **E2 and E5: guided with read-back, or automatic?** Automatic means the dashboard holds
    a standing, high-privilege credential in each customer cloud and directory. Recommended: guided.
 3. **A second SSH mode (standing accounts):** acceptable as a per-VM option?
