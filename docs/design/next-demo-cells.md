@@ -2,8 +2,10 @@
 
 > **Audience:** contributor · **Profile:** `demo` · **Read this when:** you are deciding what to build after the network cell, or wondering why a role you expected to find has no page.
 
-> **Status:** Design note, v1. **Nothing here is built.** It records a measurement, a
-> definition, and three candidates in the order they are worth doing — so the next person
+> **Status:** Design note, v1. Candidates A and B are built (their sections say so);
+> **Candidate C, the Windows endpoint cell, is not**, although EPM for Windows has since
+> been planned and partly built as a POV product ([EPM for Windows](epm-windows.md)). It
+> records a measurement, a definition, and three candidates in the order they are worth doing — so the next person
 > to ask "what else could we demo?" starts from evidence rather than from a brainstorm.
 > **Corrected after review, twice.** (1) An earlier draft called the Windows endpoint
 > story blocked. It is not — EPM for Windows is a shipping product; what is missing is
