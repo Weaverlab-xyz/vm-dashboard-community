@@ -2,7 +2,7 @@
 
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are about to build EPM for Windows (EPM-WM) into the dashboard, or deciding whether a Windows endpoint story needs its own tenant kind, play or API client.
 
-> **Status:** Plan, v2: decisions D1, D2, D4 and D6 are answered (§10). **Nothing here is built.** It was written from the public API
+> **Status:** Plan, v2: decisions D1, D2, D4 and D6 are answered (§10). **Slices 1 to 4 are built and have never run against a live EPM-W instance;** slice 5 (the persona card) and slice 6 are not. It was written from the public API
 > reference and the dashboard's own code, not from a live EPM for Windows tenant, so every
 > claim about the product is marked **confirmed** (a page was read) or **unconfirmed**.
 > Where the two disagree with what [EPM for Linux](../beyondtrust/epml.md) taught us, this
@@ -301,7 +301,7 @@ settle.
    column (D2) are decided, so this is unblocked.
 4. **Add an application to a group and assign the revision** (medium to large) — **built, add only, never run live** (no delete yet). The write
    route (definition, then assign, as one confirmed action), its payload builder, the tenant's
-   assignable-group allow-list and the audit entry, with delete; the two policy cards.
+   assignable-group allow-list and the audit entry; the policy card (`pov-epmw-elevate`). Delete is not built.
    Unblocked by D4's answer and the assign body above, but **one live edit-then-assign
    call must confirm the revision hand-off and the edit casing before it is presented**.
 5. **Persona card and docs sweep** (small): the `itops` Windows card.
