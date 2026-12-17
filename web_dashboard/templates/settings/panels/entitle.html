@@ -209,6 +209,34 @@
             <div x-show="error" class="text-sm text-red-600 mb-2" x-text="error"></div>
             <div x-show="!configured && loaded" class="text-sm text-amber-700 mb-2">Set the Entitle API URL and token first.</div>
 
+            <div class="mb-4 border border-gray-200 rounded-lg p-3">
+              <div class="flex items-center justify-between">
+                <div class="text-sm font-medium text-gray-700">Setup check
+                  <span class="text-xs font-normal text-gray-400">read-only; creates nothing</span></div>
+                <button type="button" @click="checkReady()" :disabled="readyBusy"
+                        class="text-xs border border-gray-300 rounded px-2 py-1 hover:bg-gray-50 disabled:opacity-50">
+                  <span x-show="!readyBusy">Check</span><span x-show="readyBusy">Checking…</span></button>
+              </div>
+              <p class="text-xs text-gray-500 mt-1">Are the integrations pinned below, and on the Directories page, present in
+                your Entitle tenant? Entitle creates them, not the dashboard:
+                <a href="/docs/beyondtrust/entitle/guided-setup" class="text-blue-600 hover:underline">guided setup</a>.
+                This does not report whether an integration has synced.</p>
+              <div x-show="ready && ready.error" class="text-xs text-red-600 mt-2" x-text="ready && ready.error"></div>
+              <template x-if="ready && !ready.error && ready.configured">
+                <table class="w-full text-xs mt-2">
+                  <template x-for="r in readyRows()" :key="r.key">
+                    <tr class="border-t border-gray-100">
+                      <td class="py-1 pr-2 text-gray-700" x-text="r.label"></td>
+                      <td class="py-1 pr-2 text-gray-500" x-text="r.integration_name || r.integration_id || '—'"></td>
+                      <td class="py-1 text-right"
+                          :class="r.status === 'ok' ? 'text-green-700' : (r.status === 'not_pinned' ? 'text-gray-400' : 'text-amber-700')"
+                          x-text="readyText[r.status]"></td>
+                    </tr>
+                  </template>
+                </table>
+              </template>
+            </div>
+
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
               <template x-for="c in cloudKeys" :key="c">
                 <div class="border border-gray-200 rounded-lg p-3 space-y-1">

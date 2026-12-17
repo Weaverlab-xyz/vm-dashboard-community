@@ -34,6 +34,20 @@ function entitleBundles() {
       } catch (e) { this.error = e.message; }
       finally { this.loaded = true; }
     },
+    ready: null, readyBusy: false,
+    readyText: { ok: 'Found in Entitle', not_pinned: 'Not pinned', missing_in_tenant: 'Not in this tenant',
+                 app_mismatch: 'Found, unexpected application' },
+    readyRows() {
+      if (!this.ready) return [];
+      return [...(this.ready.clouds || []).map(r => ({ ...r, key: 'c-' + r.cloud, label: this.cloudLabel[r.cloud] || r.cloud })),
+              ...(this.ready.directories || []).map(r => ({ ...r, key: 'd-' + r.directory_id, label: r.name }))];
+    },
+    async checkReady() {
+      this.readyBusy = true; this.error = '';
+      try { this.ready = await API.get('/api/entitle/persona-bundles/readiness'); }
+      catch (e) { this.error = e.message; }
+      finally { this.readyBusy = false; }
+    },
     async candidates(c) {
       if (this.cands[c]) return;
       try { const r = await API.get('/api/entitle/persona-bundles/cloud-candidates?cloud=' + c);
