@@ -491,6 +491,24 @@ def test_the_page_is_flag_gated_in_the_route_and_the_nav():
     assert 'x-show="$store.auth.isAdmin" data-nav="identities"' in nav
 
 
+def test_the_page_handler_renders_its_template():
+    from web_dashboard import main
+    seen = {}
+
+    class _T:
+        def TemplateResponse(self, request, name, ctx):
+            seen["name"], seen["ctx"] = name, ctx
+            return "rendered"
+    saved = main.templates
+    main.templates = _T()
+    try:
+        out = _run(main.identities_page("req"))
+    finally:
+        main.templates = saved
+    assert out == "rendered" and seen["name"] == "identities/index.html"
+    assert seen["ctx"]["request"] == "req"
+
+
 def test_the_page_compiles_and_only_reads():
     from web_dashboard.main import templates
     templates.env.get_template("identities/index.html")
