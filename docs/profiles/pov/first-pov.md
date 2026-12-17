@@ -67,6 +67,11 @@ out a step that depends on an unfinished one — naming the step to finish first
 itself while a step is running. Each row carries a **Guide →** link to the page explaining that
 step, which is the fastest way out of this page and into the detail.
 
+The **Refresh** button at the right of the tab bar re-reads whichever tab you are on, so you can
+pick up a change made elsewhere (a teammate, a job that finished) without reloading the page. It
+reads stored state only: the live Password Safe reads on the Readiness tab stay behind their own
+buttons, and Refresh never clears a form you are typing in.
+
 Only a real dependency locks a step. **Only "Environment running" holds up the customer share
 link** — the Resource Broker, the Entitle agent and the Password Safe link are optional halves,
 and a correctly scoped evaluation finishes without them.
