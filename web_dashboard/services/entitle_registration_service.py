@@ -96,6 +96,9 @@ _APP_SLUG = {
     # a different connection shape — never a database-login connector.
     "oracle":     "oracle database",
     "kubernetes": "kubernetes",
+    # Self-hosted Grafana (docs.beyondtrust.com Entitle Grafana integration). The
+    # connector takes an admin login, so the dashboard mints one for the stack it deploys.
+    "grafana":    "grafana",
 }
 
 _DEFAULT_DURATIONS = "3600,43200,86400"  # 1h, 12h, 24h (all valid Entitle values)
@@ -621,6 +624,38 @@ def _rancher_api_url(server_url: str) -> str:
     if urlsplit(base if "//" in base else "//" + base).path.strip("/"):
         return base
     return base + "/" + path.strip("/")
+
+
+def _generate_grafana_hcl(*, name: str, host: str, port: int, username: str,
+                          private: bool) -> str:
+    """Entitle **Grafana** integration. connection_json = ``{host, port, username,
+    password}`` — a Grafana admin login (Grafana Admin + Organization Admin), the
+    password a sensitive TF_VAR. ``host`` is a bare hostname/IP, never a URL.
+
+    The key set follows Entitle's connector doc and has NOT been confirmed against a
+    live tenant; as with Rancher, Entitle matches the payload's key SET and says only
+    "Didn't find matching connection schema" on a miss — :func:`register_grafana` names
+    the keys it sent when that happens."""
+    label = _safe_name(name)
+    header = _provider_header('variable "grafana_password" { sensitive = true }\n')
+    conn = (
+        "  connection_json = jsonencode({\n"
+        f"    host     = {json.dumps(host)}\n"
+        f"    port     = {int(port)}\n"
+        f"    username = {json.dumps(username)}\n"
+        "    password = var.grafana_password\n"
+        "  })\n"
+    )
+    return header + f"""
+resource "entitle_integration" {json.dumps(label)} {{
+  name        = {json.dumps(name[:50])}
+  application = {{ name = {json.dumps(_APP_SLUG["grafana"])} }}
+{conn}{_common_attrs_hcl(private)}}}
+
+output "integration_id" {{
+  value = entitle_integration.{label}.id
+}}
+"""
 
 
 def _generate_rancher_hcl(*, name: str, url: str, verify: bool, private: bool) -> str:
@@ -1350,6 +1385,36 @@ async def register_rancher(*, name: str, server_url: str, api_token: str,
             f"authority over the published connector docs. The application slug is "
             f"overridable with entitle_rancher_app_slug, though a wrong one fails "
             f"differently, as a 404 'Application not found'."
+        ) from exc
+
+
+async def register_grafana(*, name: str, host: str, port: int = 3000,
+                           username: str = "admin", password: str,
+                           private: bool = False) -> dict:
+    """Register a self-hosted Grafana as an Entitle **Grafana** integration. ``host`` is a
+    bare hostname or IP (a URL is refused: the connector wants host and port apart).
+    ``private`` attaches the Entitle agent token for a Grafana Entitle's cloud cannot
+    dial. Returns ``{integration_id, tf_state_json}``; stash the state so
+    :func:`deregister` can remove it."""
+    host = (host or "").strip()
+    if not host or "://" in host or "/" in host:
+        raise EntitleRegistrationError(
+            f"Grafana host must be a bare hostname or IP, not a URL (got {host!r})")
+    if not password:
+        raise EntitleRegistrationError("Grafana registration needs the admin password")
+    hcl = _generate_grafana_hcl(name=name, host=host, port=port, username=username,
+                                private=private)
+    try:
+        return await asyncio.to_thread(_apply_hcl_sync, hcl, {"grafana_password": password})
+    except EntitleRegistrationError as exc:
+        if "connection schema" not in str(exc):
+            raise
+        raise EntitleRegistrationError(
+            f"{exc}\n\nEntitle matched no connection schema for application "
+            f"{_APP_SLUG['grafana']!r}. Sent keys: host, port, username, password "
+            f"(host={host!r}, port={int(port)}, agent_token={'yes' if private else 'no'}). "
+            f"Compare against Integrations -> Add Integration -> Grafana in your own tenant, "
+            f"which is the authority over the published connector docs."
         ) from exc
 
 

@@ -29,6 +29,7 @@ Each part has a page:
 | [Entitle virtual applications](entitle/virtual-apps.md) | you registered Active Directory or an identity provider and want people to request its groups in Entitle by a clear name, under an approval tier |
 | [Entitle persona bundles](entitle/persona-bundles.md) | you want people to request everything one job function needs on one cloud, or on-premises through Active Directory, in a single Entitle request |
 | [Local administrator on a Windows server](entitle/windows-local-admin.md) | you want local admin or RDP on a domain-joined Windows server to last only as long as an Entitle grant |
+| [Grafana governed by Entitle](entitle/grafana.md) | you want to deploy a self-hosted app and put it under just-in-time access in one step |
 | [Troubleshooting Entitle](entitle/troubleshooting.md) | a resource will not register in Entitle, or a request is granted and nothing changes |
 
 ---

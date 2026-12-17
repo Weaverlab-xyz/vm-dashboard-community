@@ -508,6 +508,23 @@ async def deploy_stack(
     return resp.json()
 
 
+@_wrap_transport_errors
+async def delete_stack(stack_id: int, endpoint_id: int) -> None:
+    """Remove a stack and its containers (DELETE /api/stacks/{id}?endpointId=...)."""
+    if _EXECUTION_MODE == "automation":
+        url, headers = await _portainer_url_and_headers()
+        await _proxy_request(
+            "DELETE", f"{url}/api/stacks/{int(stack_id)}?endpointId={int(endpoint_id)}", headers)
+        await cache_service.invalidate_prefix("portainer_stacks")
+        return
+    async with await _client() as client:
+        resp = await client.delete(
+            f"/api/stacks/{int(stack_id)}", params={"endpointId": int(endpoint_id)})
+        if not resp.is_success:
+            _raise(resp, f"delete_stack({stack_id})")
+    await cache_service.invalidate_prefix("portainer_stacks")
+
+
 # ── Access management: users, teams, memberships ─────────────────────────────
 #
 # The building blocks for just-in-time Portainer access (Cloud Functions Phase 2,

@@ -55,6 +55,11 @@ function containersDashboard() {
       env: [],
     },
 
+    // Grafana governed by Entitle (deploy + register)
+    showGrafanaModal: false,
+    grafanaDeploying: false,
+    grafanaForm: { public_host: '', stack_name: 'grafana-entitle', port: 3000, private: false },
+
     // Deploy compose to cloud (ECS / ACI / GCE)
     showComposeModal: false,
     composeDeploying: false,
@@ -418,6 +423,26 @@ function containersDashboard() {
 
     _resetStackForm() {
       this.stackForm = { name: '', compose_content: '', env: [] };
+    },
+
+    // ── Grafana governed by Entitle ────────────────────────────────────────
+    async submitGrafana() {
+      this.grafanaDeploying = true;
+      try {
+        const resp = await API.post('/api/containers/portainer/grafana-entitle', {
+          endpoint_id: parseInt(this.selectedEndpointId),
+          public_host: this.grafanaForm.public_host.trim(),
+          stack_name: this.grafanaForm.stack_name.trim(),
+          port: this.grafanaForm.port,
+          private: !!this.grafanaForm.private,
+        });
+        this.showGrafanaModal = false;
+        window.location.href = `/jobs/${resp.job_id}`;
+      } catch (e) {
+        toast(e.message, 'error');
+      } finally {
+        this.grafanaDeploying = false;
+      }
     },
 
     // ── Deploy compose to cloud (ECS / ACI / GCE) ──────────────────────────

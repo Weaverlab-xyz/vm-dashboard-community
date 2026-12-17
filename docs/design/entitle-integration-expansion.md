@@ -236,13 +236,14 @@ already builds or can stand up:
 1. **E3** cards and docs for what is already registered (no new target).
 2. **E9** local admin on a Windows server through Active Directory (no new target, and it
    pairs with the EPM-for-Windows work).
-3. **E10** a self-hosted app that Entitle governs (Grafana or Jenkins in a container).
+3. **E10** a self-hosted app that Entitle governs (Grafana or Jenkins in a container). **Grafana built** (PR #1519).
 4. **E2 and E5** guided cloud and directory setup with read-back (unblocks bundles).
 5. **E11** Entra admin roles (the Entitle half of the PAM note's Entra-role gap).
 6. **E4** self-hosted SQL Server.
 7. **E6, E7** guidance and one reference page (E7 is now complete: §1 is the full list).
 8. **E8** the Entitle audit feed (adds an inbound endpoint).
 9. **E1** BeyondTrust products as Entitle integrations (demoted, but its measurement is done).
+10. **E12** authenticate to Entitle with a Pathfinder workload identity instead of a stored key (not yet read; see E12).
 
 ### E1. Register the dashboard's own BeyondTrust products as Entitle integrations (demoted to last in v3; requirements confirmed)
 
@@ -420,7 +421,11 @@ optional GPO feature enabled and SMB open to the domain controller; whether the 
 required is "might need" on the page. Intune is for PCs, not servers, so it fits a laptop
 story, not the lab. Cannot be verified without a live domain and tenant.
 
-### E10. A self-hosted app that Entitle governs (new in v3)
+### E10. A self-hosted app that Entitle governs (new in v3) — **Grafana built**
+
+Built in PR #1519: a Grafana stack deployed on a Portainer environment and registered as an Entitle
+Grafana integration with a generated admin login; retire removes both. Jenkins is not built. The
+application name and connection keys are unconfirmed against a live tenant.
 
 Two integrations can be pointed at software the dashboard can stand up itself:
 **Grafana** (teams and organization roles; the page says self-hosted is supported; a
@@ -445,6 +450,27 @@ The dashboard already registers Entra as a directory and uses Entra groups for u
 a card "an hour of *Security Reader* in Entra" is mostly doc and wiring, and **the
 permission is a standing high-privilege one on the customer's Entra** (the app can assign
 directory roles). Treat it as guided setup, never automatic, like E2.
+
+### E12. Authenticate to Entitle with a Pathfinder workload identity (new, from the user)
+
+The user notes that the Entitle API can use **workload identity on Pathfinder**. Today the
+dashboard holds a stored key: `entitle_api_key` (the Terraform provider key, which outranks
+`entitle_api_token`), and a 401 means rotating both. A workload-identity path could remove that
+stored secret. The platform identity already covers Entitle in part (see the workload-credentials
+work), so some plumbing exists.
+
+**Not yet read or verified, so nothing here is a recommendation yet:**
+
+- Whether the identity authenticates the Entitle **REST API**, the **`entitleio/entitle` Terraform
+  provider** (which takes an API key today), or both. If the provider cannot take a token, registration
+  would still need a key, or a short-lived one minted from the identity.
+- Whether Entitle's own Cedar grants are needed. A new registration on Pathfinder authenticates but
+  returns 403 until it has the right grants, so this is likely.
+- What Entitle's documentation says. Read that page before designing anything, and ask the user for
+  the link if it is not in the sitemap.
+
+Effort is unknown until those are answered. It is a replacement for a stored secret, so a
+fallback to the existing key must stay until it is proven on a tenant.
 
 ## 5. Constraints that apply to every slice
 
