@@ -2,11 +2,12 @@
 
 > **Audience:** operator · **Profile:** `pov` · **Read this when:** you are registering a customer's Endpoint Privilege Management for Windows instance so the dashboard can reach its Management API.
 
-> **Status:** **Read-only.** You can register an EPM for Windows tenant, press **Verify**,
-> choose it on a POV and read the instance's computers and policies on the POV's **EPM-W**
-> tab. There is no install play and no policy write yet; the plan for those is
-> [EPM for Windows](../design/epm-windows.md). Nothing here has been run against a live
-> EPM-W instance, so the computer and policy list shapes are read defensively.
+> **Status:** **Read and install.** You can register an EPM for Windows tenant, press
+> **Verify**, choose it on a POV, read the instance's computers and policies on the POV's
+> **EPM-W** tab, and install the agent on a Windows guest enrolled in that instance. There
+> is no policy write yet; the plan for that is [EPM for Windows](../design/epm-windows.md).
+> Nothing here has been run against a live EPM-W instance: the list shapes are read
+> defensively, and the installer's switches and reboot behaviour are unconfirmed.
 
 ## How this differs from EPM for Linux
 
@@ -54,11 +55,31 @@ changes nothing. It proves the instance URL, the client id and secret, and the
 `urn:management:api` scope in one go. A refusal names the likely cause: a bad client id or
 secret, a URL with a path on it, or a rate limit (1,000 requests per 100 seconds).
 
+## Step 4 — Install the agent on a lab guest
+
+The EPM API cannot hand out the installer, so you provide it:
+
+1. In the customer's console, download the agent installer (one `.msi`; the installed service
+   pulls down its own client and adapter) and **upload it on the Storage page**.
+2. Edit the tenant and fill in the **installation key**, **tenant ID**, **installation ID**
+   and **computer group ID** from the group's installation settings. The key is a second
+   credential: encrypted at rest, never shown again, blank keeps the stored one.
+3. Open the Windows guest for configuration on the POV (the guest-step list) and press
+   **Rebuild control node** if it asks.
+4. On the **EPM-W** tab choose the guest and the `.msi`, then **Install**.
+
+The dashboard runs `msiexec` over WinRM with `TENANTID`, `INSTALLATIONID`, `GROUPID`,
+`SERVICEURI` (the instance URL unless you set one), `INSTALLATIONKEY` and `/qn`. The key is
+long-lived and there is no API to mint one, so it is never stored on the job: the job names
+only the variable, the arguments are built when the control-node agent fetches the run, and
+they are redacted from the output. Whether the console approves a new computer on its own is
+unconfirmed; check the console's computers list afterwards.
+
 ## Limits
 
 - **Read-only on a POV.** Choose the tenant on the POV's Setup tab and the **EPM-W** tab
   lists up to 50 computers and 50 policies from `GET /v3/Computers` and `GET /v3/Policies`.
-  One card uses it. Installing the agent and editing application groups are later slices.
+  One card uses it. Editing application groups is a later slice.
 - **A tenant is not required.** A POV without an EPM-W tenant simply does not include the
   product, and its tab says how to add one.
 - **Windows only here.** The same API covers macOS, but this dashboard targets Windows.

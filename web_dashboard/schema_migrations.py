@@ -432,6 +432,10 @@ MIGRATIONS: tuple = (
                           "VARCHAR(36) REFERENCES beyondtrust_tenants(id) ON DELETE SET NULL"),
                create_index("ix_pov_environments_epmw_tenant_id", "pov_environments",
                             "epmw_tenant_id"))),
+    # The EPM for Windows installation key: a second encrypted credential on a tenant row
+    # (docs/design/epm-windows.md, D2). NULL for every existing tenant and every other kind.
+    Migration("0021_tenant_install_key",
+              (add_column("beyondtrust_tenants", "install_key_enc", "TEXT"),)),
 )
 
 

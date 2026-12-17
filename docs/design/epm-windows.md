@@ -292,7 +292,7 @@ settle.
    0020 with its FK, a POV tab that lists computers and policies, and one read card. Same
    shape as the Insights and EPM-L work. Application groups and events are not read yet: both
    need a policy id the SE has not chosen, so they arrive with slice 4's group picker.
-3. **Install the agent** (medium). The `epmw_enrollment_var` binding, a built-in play, the
+3. **Install the agent** (medium) — **built.** The tenant's second encrypted column (migration 0021), enrollment options, `epmw_enrollment_var`, `pov_epmw_agent` and `POST .../epmw/install`; it reuses the generated `win_package` play, so there is no new built-in play. The `epmw_enrollment_var` binding, a built-in play, the
    second encrypted column, and the Windows guest-step route. One MSI (D1) and the second
    column (D2) are decided, so this is unblocked.
 4. **Add an application to a group and assign the revision** (medium to large). The write

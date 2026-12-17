@@ -207,7 +207,8 @@ def test_verify_reports_a_result_not_an_exception():
 def test_the_kind_is_registered_verifiable_and_a_pov_product():
     from web_dashboard.services import bt_tenant_service as s, bt_tenant_verify as v
     assert "epmw" in s.VALID_KINDS and "epmw" in s.VERIFIABLE_KINDS and "epmw" in v._VERIFIERS
-    assert s.OPTION_KEYS["epmw"] == () and s.REQUIRED_OPTIONS["epmw"] == ()
+    assert s.OPTION_KEYS["epmw"] == ("tenant_id", "installation_id", "group_id", "service_uri")
+    assert s.REQUIRED_OPTIONS["epmw"] == ()
     assert s.default_base_url("epmw") == ""
     # Slice 2: a POV holds one, so the pickers offer it.
     assert s.TENANT_COLUMNS["epmw"] == "epmw_tenant_id"

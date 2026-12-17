@@ -291,6 +291,29 @@ def _epml_target_for(db, meta: dict):
         raise BundleError(str(exc)) from None
 
 
+def _epmw_enrollment(db, meta: dict):
+    """``(var, msiexec arguments, installation key)`` for an EPM-W install, or ``None``.
+
+    The arguments carry the long-lived installation key, so they come from THIS POV's tenant
+    or the run is refused: never an install-wide setting (there is none), and never a run
+    that names no POV.
+    """
+    var = str(meta.get("epmw_enrollment_var") or "")
+    if not var:
+        return None
+    if not meta.get("pov_environment_id"):
+        raise BundleError("An EPM-W install can only be bound to a POV run.")
+    if _RESERVED_VAR.match(var):
+        raise BundleError(f"{var!r} is reserved for Ansible connection configuration.")
+    from . import pov_epmw_agent
+    try:
+        arguments, install_key = pov_epmw_agent.enrollment_for_env(
+            db, str(meta["pov_environment_id"]))
+    except pov_epmw_agent.PovEpmwError as exc:
+        raise BundleError(str(exc)) from None
+    return var, arguments, install_key
+
+
 async def build(db, *, job, agent) -> tuple:
     """``(bundle, scrub)`` for one ``agent_ansible`` job.
 
@@ -374,6 +397,15 @@ async def build(db, *, job, agent) -> tuple:
             raise BundleError(str(exc)) from None
         package_vars[meta["epml_package_var"]] = candidates
         scrub.extend(c["link"] for c in candidates)
+
+    # An EPM for Windows install: the MSI arguments, built from THIS POV's tenant. They carry
+    # the long-lived installation key, so the key and the whole string are scrubbed, and a
+    # run with no POV (or a tenant missing a field) is refused rather than defaulted.
+    enrollment = _epmw_enrollment(db, meta)
+    if enrollment:
+        var, arguments, install_key = enrollment
+        package_vars[var] = arguments
+        scrub.extend([arguments, install_key])
 
     # A routed cloud VM with no key named on the run: the keypair it was BUILT with, else
     # the cloud's Ansible key — the same rule, in the same function, as the remote worker

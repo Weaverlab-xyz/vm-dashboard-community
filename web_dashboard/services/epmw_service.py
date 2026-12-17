@@ -276,3 +276,38 @@ async def list_computers(target: Target) -> list:
 async def list_policies(target: Target) -> list:
     """``GET /v3/Policies``: the policies on this instance. Read-only."""
     return await _list(target, "/v3/Policies", POLICY_FIELDS, "list the policies")
+
+
+# ── enrolling an agent (slice 3) ──────────────────────────────────────────────
+
+# The MSI properties, in the order the console documents them. Property NAMES are the
+# agent installer's; the VALUES come from the tenant, never from the request.
+_ENROLL = (("TENANTID", "tenant_id"), ("INSTALLATIONID", "installation_id"),
+           ("GROUPID", "group_id"))
+
+
+def enrollment_arguments(tenant) -> tuple[str, str]:
+    """``(msiexec arguments, installation key)`` for this tenant, or an :class:`EpmwError`
+    naming what is missing.
+
+    The key is returned beside the string so the caller can scrub it: the whole string is
+    built here and bound to a play variable at bundle assembly, and neither is ever stored.
+    ``/qn`` is appended; whether the agent MSI reboots or needs more switches has not been
+    confirmed against a live instance (docs/design/epm-windows.md).
+    """
+    missing = [label for label, key in _ENROLL if not str(tenant.option(key) or "").strip()]
+    if not (getattr(tenant, "install_key", "") or "").strip():
+        missing.append("the installation key")
+    if missing:
+        raise EpmwError(
+            f"this tenant is missing {', '.join(missing)}, which the agent installer needs. "
+            f"Edit the EPM for Windows tenant under BeyondTrust tenants and fill them in "
+            f"(the console shows them under the computer group's installation settings).")
+    service = (str(tenant.option("service_uri") or "").strip()
+               or _instance_root(tenant.base_url))
+    parts = [f"{prop}={str(tenant.option(key)).strip()}" for prop, key in _ENROLL]
+    parts.append(f"SERVICEURI={service}")
+    key = tenant.install_key.strip()
+    parts.append(f"INSTALLATIONKEY={key}")
+    parts.append("/qn")
+    return " ".join(parts), key

@@ -1,6 +1,7 @@
 """A POV's EPM for Windows tab: the CUSTOMER's instance, read-only.
 
-GET /api/pov/managed/{env_id}/epmw/overview   the instance version, its computers and its policies
+GET  /api/pov/managed/{env_id}/epmw/overview   the instance version, its computers and its policies
+POST /api/pov/managed/{env_id}/epmw/install    queue the agent install on one Windows guest
 
 Registered on ``api/pov.py``'s router, like ``pov_epml``, so the router-level gates apply
 and a POV the caller cannot see is a 404.
@@ -10,18 +11,22 @@ instance URL + an API account's client id and secret) is resolved here and hande
 ``epmw_service`` as an explicit ``Target``. There is no install-wide EPM-W setting to fall
 back to, so a POV with no tenant is a 409 that names the remedy.
 
-Slice 2 of ``docs/design/epm-windows.md``: no write verb exists here. Installing the agent
-and editing application groups are later slices, each with its own gate.
+Slices 2 and 3 of ``docs/design/epm-windows.md``. The overview is read-only. The install
+queues a job and writes nothing to the instance itself; the enrollment arguments, with the
+long-lived installation key, are built at bundle assembly and are never in a request, a
+response or the job row (``services/pov_epmw_agent``). Editing application groups is a later
+slice with its own gate.
 """
+from pydantic import BaseModel
 from fastapi import Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
-from ..services import bt_tenant_service, epmw_service, pov_env_service
+from ..services import bt_tenant_service, epmw_service, pov_env_service, pov_epmw_agent
 from ..services.epmw_service import EpmwError
 from .auth import get_current_user
-from .pov import router
+from .pov import _POV_WRITE_OWN, router
 
 
 def _target(db: Session, env_id: str):
@@ -56,3 +61,33 @@ async def epmw_overview(env_id: str, db: Session = Depends(get_db),
     return {"version": version if isinstance(version, str) else "",
             "computers": computers, "policies": policies,
             "limit": epmw_service.LIST_LIMIT}
+
+
+class InstallRequest(BaseModel):
+    """The guest and the installer. Names, not an address and not a path: the guest-step
+    list is keyed on the name, and the installer is an asset already in Storage."""
+    vm_name: str
+    asset: str
+
+
+@router.post("/managed/{env_id}/epmw/install", status_code=202,
+             dependencies=_POV_WRITE_OWN)
+def install_epmw_agent(env_id: str, payload: InstallRequest,
+                       db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_user)):
+    """Queue one EPM for Windows agent install on a guest, enrolled in this POV's instance."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    ok, why = pov_env_service.may_act_on(env)
+    if not ok:
+        raise HTTPException(status_code=409, detail=why)
+    try:
+        job = pov_epmw_agent.queue(
+            db, env, vm_name=payload.vm_name, asset=payload.asset,
+            created_by=getattr(current_user, "username", None))
+    except pov_epmw_agent.PovEpmwError as exc:
+        # 409 with the remedy passed through: choose a tenant, fill in its enrollment
+        # values, upload the MSI, open the guest, press Rebuild control node.
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"job_id": job.id}

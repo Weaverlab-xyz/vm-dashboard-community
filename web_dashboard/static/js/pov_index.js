@@ -100,7 +100,7 @@ function povPage(tabSlugs) {
     // is the "still reads connected three weeks later" problem this page avoids.
     gatewayCheck: {},
     tenantForm: { kind: 'pra', name: '', base_url: '', client_id: '', secret: '',
-                  secret_ref: '', options: {}, is_default: false },
+                  secret_ref: '', install_key: '', options: {}, is_default: false },
     // The row being edited and the values it had when Edit was pressed, so Save can send
     // only what changed — see saveTenant.
     editingTenantId: '',
@@ -879,6 +879,7 @@ function povPage(tabSlugs) {
           client_id: this.tenantForm.client_id,
           secret: this.tenantForm.secret,
           secret_ref: this.tenantForm.secret_ref,
+          install_key: this.tenantForm.install_key,
           options: this.tenantForm.options,
           is_default: this.tenantForm.is_default,
         });
@@ -891,7 +892,7 @@ function povPage(tabSlugs) {
 
     blankTenantForm(kind) {
       return { kind, name: '', base_url: this.defaultBaseUrl(kind), client_id: '',
-               secret: '', secret_ref: '', options: {}, is_default: false };
+               secret: '', secret_ref: '', install_key: '', options: {}, is_default: false };
     },
 
     startEditTenant(t) {
@@ -900,6 +901,7 @@ function povPage(tabSlugs) {
       // what `update` reads as "keep".
       this.tenantForm = { kind: t.kind, name: t.name, base_url: t.base_url,
                           client_id: t.client_id, secret: '', secret_ref: t.secret_ref || '',
+                          install_key: '',
                           options: { ...(t.options || {}) }, is_default: false };
       this.tenantOriginal = { ...t, options: { ...(t.options || {}) } };
       this.editingTenantId = t.id;
@@ -929,6 +931,7 @@ function povPage(tabSlugs) {
                                .filter(([, v]) => v).sort()));
       if (kept(f.options) !== kept(orig.options)) body.options = f.options;
       if (f.secret) body.secret = f.secret;
+      if (f.install_key) body.install_key = f.install_key;
       if (!Object.keys(body).length) { this.notice = 'Nothing to change.'; return; }
 
       this.savingTenant = true; this.error = ''; this.notice = '';

@@ -1213,6 +1213,16 @@
                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
             <p class="text-xs text-gray-400 mt-1">One or the other, never both.</p>
           </div>
+          <!-- EPM for Windows only: the agent enrollment key. A second credential, encrypted
+               at rest and never shown again; blank keeps the stored one. -->
+          <div x-show="tenantForm.kind === 'epmw'">
+            <label class="block text-xs font-medium text-gray-700 mb-1">Installation key (agent installer)</label>
+            <input type="password" x-model="tenantForm.install_key" autocomplete="new-password"
+                   :placeholder="editingTenantId && (tenantOriginal || {}).has_install_key
+                                 ? 'Leave blank to keep the stored one' : ''"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+            <p class="text-xs text-gray-400 mt-1">Only needed to install an agent. Long-lived: treat it like a password.</p>
+          </div>
           <template x-for="key in optionKeysFor(tenantForm.kind)" :key="'opt-' + key">
             <div>
               <label class="block text-xs font-medium text-gray-700 mb-1" x-text="optionLabel(tenantForm.kind, key)"></label>
