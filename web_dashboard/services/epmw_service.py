@@ -511,7 +511,8 @@ async def search_events(target: Target, *, hours: int = 24) -> dict:
         return {"events": [], "total": 0}
     if not isinstance(data, dict):
         return {"events": [], "total": 0}
-    events = data.get("events") if isinstance(data.get("events"), list) else []
+    raw_events = data.get("events")
+    events: list = raw_events if isinstance(raw_events, list) else []
     total = data.get("totalRecordsReturned")
     return {"events": [event_row(e) for e in events[:EVENTS_PAGE] if isinstance(e, dict)],
             "total": total if isinstance(total, int) else len(events)}
