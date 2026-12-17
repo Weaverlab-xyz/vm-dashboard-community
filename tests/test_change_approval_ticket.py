@@ -179,6 +179,47 @@ def test_missing_fields_are_a_400():
     db.close()
 
 
+class _Req:
+    """The slice of a Starlette request the route reads."""
+    def __init__(self, raw, ts, sig, ip="203.0.113.9"):
+        self._raw = raw
+        self.headers = {"x-dashboard-timestamp": ts, "x-dashboard-signature": sig}
+        self.client = type("C", (), {"host": ip})()
+
+    async def body(self):
+        return self._raw
+
+
+def _route(db, job, body, *, sig=None, ip="203.0.113.9"):
+    import asyncio
+    from web_dashboard.api import change_windows
+    raw = json.dumps(body).encode()
+    ts = str(int(time.time()))
+    sig = notify_transports.sign(SECRET, ts, raw) if sig is None else sig
+    return asyncio.run(change_windows.approve_change_from_ticket(
+        job.id, _Req(raw, ts, sig, ip), db))
+
+
+def test_repeated_failures_throttle_the_route_and_a_valid_call_is_not_counted():
+    _setup()
+    db = SessionLocal()
+    good = {"ticket": "CHG1", "approver": "bob", "status": "approved"}
+    job = _job(db)
+    for _ in range(9):          # under the default cap of 10 failures
+        assert _route(db, job, good, sig="sha256=bad").status_code == 401
+    # a valid call still works and does not spend budget
+    assert isinstance(_route(db, job, good), dict)
+    assert _route(db, job, good, sig="sha256=bad").status_code == 401   # the 10th failure
+    r = _route(db, job, good)                                           # now over the cap
+    assert r.status_code == 429
+    assert int(r.headers["retry-after"]) >= 1
+    assert b"signature" not in r.body.lower()
+    # another change from another address is untouched
+    other = _job(db)
+    assert isinstance(_route(db, other, good, ip="198.51.100.7"), dict)
+    db.close()
+
+
 def test_the_route_has_no_user_token_dependency():
     with open(os.path.join(_ROOT, "web_dashboard", "api", "change_windows.py"),
               encoding="utf-8") as fh:
