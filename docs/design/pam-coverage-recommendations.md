@@ -2,10 +2,14 @@
 
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are deciding which privileged-access use case to build a card, cell or runbook for next, or someone asks "do we cover X?".
 
-> **Status:** Recommendation note, v1. Built so far: the Identity Security Insights work it
-> points at and the discovery (#1483) and workflow and compliance (item 7) slices. The counts come from keyword searches of the POV
-> card registry, the Password Safe runbook, the demo personas and the design notes, so they
-> show where the gaps are, not exactly how big they are. Re-measure before sizing any item.
+> **Status:** Recommendation note, v2. Items 2, 4, 5, 6 and 7 are built, item 3 is built in
+> part, and item 1 is built for EPM for Linux with EPM for Windows planned
+> ([design](epm-windows.md), tenant kind merged in #1498). What is left is item 8 and the
+> remainder of items 1 and 3; see [Suggested order](#suggested-order). The counts below were
+> taken before that work, from keyword searches of the POV card registry, the Password Safe
+> runbook, the demo personas and the design notes, so they show where the gaps were, not
+> exactly how big they are. The current picture is the
+> [PAM capability matrix](../profiles/capability-matrix.md). Re-measure before sizing any item.
 > **Depends on:** [The demo cells we do not have](next-demo-cells.md) (item 1 is its
 > Candidate C) and [Identity Security Insights](../preview/insights.md) (item 5).
 
@@ -116,11 +120,17 @@ management (UC19), both blocked on the runbook.
 
 ## Suggested order
 
-1. EPM for Windows cell plus EPM cards.
-2. PRA session-control cards.
-3. ~~Discovery card.~~ Done in part (#1483); cloud identity and key enumeration remains.
-4. A2A card.
+1. EPM: ~~Linux cards and POV tenant, activation and install~~ done (#1481, #1487, #1493,
+   #1494). Windows is planned and its tenant kind merged (#1498); the Windows endpoint cell
+   and cards remain.
+2. ~~PRA session-control cards.~~ Done (#1482).
+3. ~~Discovery card.~~ Done in part (#1483); cloud identity and key enumeration remains
+   ([design](cloud-identity-discovery.md)).
+4. ~~A2A card.~~ Done as cards only (#1503). A guest-side fetch was rejected: workload identity
+   is accepted only for the install's own Password Safe, so a guest would need a stored key.
 5. ~~Evidence-pack report.~~ Done (#1484, with the SIEM and ticket cards in #1490, #1495).
-6. Capability matrix.
+6. ~~Capability matrix.~~ Done (#1508), in [docs/profiles](../profiles/capability-matrix.md).
 
-Items 2, 3 and 6 are mostly cards and docs.
+Item 6 of the gaps (cloud privilege and Entra role JIT) needed no work: the Demo profile has
+`cloudops-console-jit` and the POV has four Entitle JIT cards. What is left is item 8 and the
+two remainders above, which depend on infrastructure that is not in the repo.
