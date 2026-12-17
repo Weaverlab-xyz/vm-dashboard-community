@@ -11,6 +11,9 @@ capability; this folder describes which of the two instances that capability bel
 | **demo** | running my own estate — deploying cloud VMs, building images, standing up clusters and databases, whether to operate them or to show them to people | [Demo profile](demo/README.md) |
 | **pov** | running proof-of-value sandboxes for customer evaluations, each wired into the customer's own BeyondTrust tenant | [POV profile](pov/README.md) |
 
+To see which privileged-access capabilities each profile tells, and where the gaps are,
+read the [PAM capability matrix](capability-matrix.md).
+
 If you are not sure, you are on `demo`: it is the default, and what every existing install
 already is.
 

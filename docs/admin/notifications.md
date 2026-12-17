@@ -130,6 +130,9 @@ setting; what may call it is narrow on purpose:
   approved and changes nothing.
 - **`"status": "rejected"` (or anything but `approved`) releases nothing.** It is audited and the
   change keeps waiting.
+- **Failures are throttled.** Ten refused calls for one change, or fifty from one address, inside
+  fifteen minutes answer `429` with `Retry-After` until they age out (the same budget the sign-in
+  page uses). A refused call is any `4xx`; a correct call never counts, and the limit lifts by itself.
 
 The approver of record becomes `jane.doe via CHG0012345`, the ticket number is kept on the job,
 and `change_approved` in the [audit log](audit-log.md) carries `via: ticket`.

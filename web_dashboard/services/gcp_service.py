@@ -2311,6 +2311,28 @@ async def mint_service_account_key(service_account_email: str) -> tuple:
     return await _to_thread(_mint_service_account_key_sync, service_account_email)
 
 
+def _list_service_account_keys_sync(project_id: str) -> dict:
+    """User-managed service-account keys in ``project_id``; blocking. Read-only."""
+    from datetime import datetime, timezone
+    from . import cloud_identity_discovery as cid
+    session = _authed_session()
+
+    def get_json(url):
+        resp = session.get(url, timeout=30)
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        return resp.status_code, body
+
+    return cid.list_gcp_keys_sync(get_json, project_id, datetime.now(timezone.utc))
+
+
+async def list_service_account_keys() -> dict:
+    """Service-account keys of the configured project, as ``listing`` output."""
+    return await _to_thread(_list_service_account_keys_sync, _gcp_project())
+
+
 def _delete_service_account_key_sync(resource_name: str) -> bool:
     """Best-effort delete of a service-account key by resource name. Returns whether it
     is gone.
