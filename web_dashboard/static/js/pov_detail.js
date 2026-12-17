@@ -1758,6 +1758,27 @@
         }
       },
 
+      // The Refresh button beside the tabs. Re-reads the STORED state the page loads on
+      // init (never the live tenant reads, which stay behind their own buttons) so a tab
+      // can be brought current without a reload. The product tabs are their own Alpine
+      // components, so they are reached by an event, not a method call: each listener
+      // pushes its promise onto `jobs` and the spinner waits for all of them.
+      refreshing: false,
+      async refreshTab() {
+        if (this.refreshing) return;
+        this.refreshing = true;
+        try {
+          const jobs = [this.loadEnv(), this.loadUseCases(), this.loadSummary(),
+                        this.loadAccessors(), this.readyLoad(), this.seedLoad()];
+          // Only if it was already read: it is a live call into the customer's tenant.
+          if (this.tab === 'wired' && this.psConfig) jobs.push(this.loadPsConfig());
+          window.dispatchEvent(new CustomEvent('pov-refresh', { detail: { tab: this.tab, jobs } }));
+          await Promise.all(jobs);
+        } finally {
+          this.refreshing = false;
+        }
+      },
+
       select(id) {
         this.tab = id;
         // Written so a card's link is copyable and a reload lands where you were.
