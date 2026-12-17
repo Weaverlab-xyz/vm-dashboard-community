@@ -474,6 +474,53 @@ def test_the_routes_are_get_only_and_admin_gated():
         assert not re.search(r"@router\.(post|put|patch|delete)\(\"/identities", src), cloud
 
 
+# ── the page ──────────────────────────────────────────────────────────────────
+
+def test_the_page_is_flag_gated_in_the_route_and_the_nav():
+    from _routes import all_routes
+    from web_dashboard.main import app
+    assert "/identities" in {getattr(r, "path", "") for r in all_routes(app)}
+    main = _read("web_dashboard", "main.py")
+    block = main.split('@app.get("/identities"', 1)[1].split("@app.get(", 1)[0]
+    assert '_feature_gate("cloud_identity_discovery_enabled")' in main.split(
+        'async def identities_page', 1)[0].rsplit('@app.get("/identities"', 1)[1]
+    assert "identities/index.html" in block
+    nav = _read("web_dashboard", "templates", "_nav_links.html")
+    link = nav.split('data-nav="identities"', 1)[0].rsplit("{%", 1)[-1]
+    assert "cloud_identity_discovery_enabled" in link
+    assert 'x-show="$store.auth.isAdmin" data-nav="identities"' in nav
+
+
+def test_the_page_handler_renders_its_template():
+    from web_dashboard import main
+    seen = {}
+
+    class _T:
+        def TemplateResponse(self, request, name, ctx):
+            seen["name"], seen["ctx"] = name, ctx
+            return "rendered"
+    saved = main.templates
+    main.templates = _T()
+    try:
+        out = _run(main.identities_page("req"))
+    finally:
+        main.templates = saved
+    assert out == "rendered" and seen["name"] == "identities/index.html"
+    assert seen["ctx"]["request"] == "req"
+
+
+def test_the_page_compiles_and_only_reads():
+    from web_dashboard.main import templates
+    templates.env.get_template("identities/index.html")
+    src = _read("web_dashboard", "templates", "identities", "index.html")
+    # Every call goes through API.get: no write verb, and no bare fetch (anonymous here).
+    assert "API.get(" in src
+    assert not re.search(r"API\.(post|put|patch|delete)\(|\bfetch\(|\bmethod:", src)
+    # It names the three clouds' routes and never prints a secret-shaped field.
+    assert "'/api/' + c.key + '/identities'" in src
+    assert not re.search(r"secretText|privateKeyData|secret_key", src, re.I)
+
+
 # ── the flag ──────────────────────────────────────────────────────────────────
 
 def test_the_flag_ships_off_and_is_served_to_the_ui():

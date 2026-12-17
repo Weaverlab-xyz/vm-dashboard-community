@@ -1958,6 +1958,15 @@ async def insights_page(request: Request):
     return templates.TemplateResponse(request, "insights/index.html", {"request": request})
 
 
+@app.get("/identities", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("cloud_identity_discovery_enabled")])
+async def identities_page(request: Request):
+    """Cloud credential discovery: long-lived keys per cloud, read-only. Administrator-only,
+    enforced by the /api/{aws,azure,gcp}/identities routes the page reads, the same shape as
+    /health and /insights. No action exists on the page or behind it."""
+    return templates.TemplateResponse(request, "identities/index.html", {"request": request})
+
+
 @app.get("/workload-lab", response_class=HTMLResponse, include_in_schema=False,
          dependencies=[_feature_gate("workload_lab_enabled")])
 async def workload_lab_page(request: Request):

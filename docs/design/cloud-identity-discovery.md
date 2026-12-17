@@ -139,6 +139,8 @@ rather than discovered:
   show as findings until the mint is changed to leave a marker. Failing towards unmanaged is
   the safe direction, but it is a known false positive.
 
+The page is `/identities` ("Cloud credentials" in the Admin nav group): one card per cloud, reading the three routes through `API.get`, showing the three states as three different banners. It has no button that changes anything, and a transport failure is shown as an error, never as an empty list.
+
 None of this has run against a real tenant. The Graph and IAM calls follow the providers'
 documentation and are tested on dicts only.
 
