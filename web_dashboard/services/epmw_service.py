@@ -311,3 +311,126 @@ def enrollment_arguments(tenant) -> tuple[str, str]:
     parts.append(f"INSTALLATIONKEY={key}")
     parts.append("/qn")
     return " ".join(parts), key
+
+
+# ── the policy write (slice 4) ────────────────────────────────────────────────
+
+# The application types the Policy Editor API can CREATE (the reference lists `ocx svc appx
+# unin dll cont` as readable but not creatable). Closed, so a type the API would refuse is
+# refused here with a sentence instead of a 400.
+CREATABLE_TYPES = ("bat", "com", "cpl", "exe", "msc", "msi", "ps1", "reg", "rpsc", "rpss",
+                   "unex", "wsh")
+MAX_FIELD = 256            # the API's cap on a matcher value (DUPLICATE/INVALID otherwise)
+
+# Request field -> matcher name. The matcher NAMES are the API's; the casing of the body
+# was not confirmed (PascalCase in the reference's examples, lowercase in its schema), so
+# it is built here in one place and pinned by a test rather than spelled at call sites.
+_MATCHERS = (("file_name", "FileName"), ("sha256", "FileHashSHA256"),
+             ("publisher", "Publisher"), ("product_name", "ProductName"),
+             ("command_line", "CommandLine"))
+
+
+def application_payload(app: dict) -> dict:
+    """The application definition for ``Applications.Add``, from an allowlisted request.
+
+    Refuses an unknown type, no matcher at all (an application that matches everything of
+    its type would elevate far more than the operator named) and an over-long value.
+    """
+    kind = str(app.get("type") or "").strip().lower()
+    if kind not in CREATABLE_TYPES:
+        raise EpmwError(f"{kind or 'no type'!r} cannot be created through the API. "
+                        f"Creatable types: {', '.join(CREATABLE_TYPES)}.")
+    out = {"Type": kind}
+    description = str(app.get("description") or "").strip()
+    if description:
+        out["Description"] = description[:MAX_FIELD]
+    matched = 0
+    for field_name, matcher in _MATCHERS:
+        value = str(app.get(field_name) or "").strip()
+        if not value:
+            continue
+        if len(value) > MAX_FIELD:
+            raise EpmwError(f"{field_name} is longer than the API's {MAX_FIELD}-character limit.")
+        out[matcher] = {"Disabled": False, "Value": value, "DoesNotMatch": False,
+                        "MatchType": "Exact", "MatchCase": False}
+        matched += 1
+    if not matched:
+        raise EpmwError("name at least one thing the application is matched by (file name, "
+                        "SHA-256, publisher, product name or command line): an application "
+                        "with no matcher would match everything of its type.")
+    return out
+
+
+async def add_application(target: Target, policy_id: str, application_group_id: str,
+                          application: dict) -> dict:
+    """``POST .../Policy/{policyId}/Windows/ApplicationGroups/Applications`` (Add one).
+
+    Returns ``{"revision_id", "created"}``. Policy Editor writes need Management and Policy
+    Editor at Full Access; a locked policy answers 423 (named by the error mapper).
+    """
+    body = {"ApplicationGroups": {"Edit": [
+        {"Id": application_group_id, "Applications": {"Add": [application_payload(application)]}}]}}
+    resp = await request(
+        target, "POST",
+        f"/PolicyEditor/v3/Policy/{policy_id}/Windows/ApplicationGroups/Applications",
+        json_body=body, action="add the application to the policy")
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    lowered = {str(k).lower(): v for k, v in data.items()}
+    return {"revision_id": str(lowered.get("revisionid") or ""),
+            "created": lowered.get("created") if isinstance(lowered.get("created"), list) else []}
+
+
+async def assign_revision(target: Target, group_id: str, revision_id: str) -> str:
+    """``POST /v3/Groups/{id}/AssignPolicyRevision`` with ``{"policyRevisionId": ...}``.
+
+    The call answers a bare uuid string; whether it is the revision just assigned is not
+    stated by the reference, so it is returned for the audit entry and not relied on.
+    """
+    resp = await request(target, "POST", f"/v3/Groups/{group_id}/AssignPolicyRevision",
+                         json_body={"policyRevisionId": revision_id},
+                         action="assign the policy revision to the computer group")
+    try:
+        data = resp.json()
+    except ValueError:
+        return ""
+    return data if isinstance(data, str) else ""
+
+
+async def list_application_groups(target: Target, policy_id: str) -> list:
+    """``GET .../Policy/{policyId}/Windows/ApplicationGroups``: ``[{id, name}]``. Read-only."""
+    resp = await request(
+        target, "GET", f"/PolicyEditor/v3/Policy/{policy_id}/Windows/ApplicationGroups",
+        action="list the policy's application groups")
+    try:
+        data = resp.json()
+    except ValueError:
+        return []
+    out = []
+    for row in _rows(data):
+        if isinstance(row, dict):
+            low = {str(k).lower(): v for k, v in row.items()}
+            if low.get("id"):
+                out.append({"id": str(low["id"]), "name": str(low.get("name") or "")})
+    return out
+
+
+async def list_computer_groups(target: Target) -> list:
+    """``GET /v3/Groups``: ``[{id, name}]``. Read-only."""
+    resp = await request(target, "GET", "/v3/Groups",
+                         params={"pageSize": LIST_LIMIT, "pageNumber": 1},
+                         action="list the computer groups")
+    try:
+        data = resp.json()
+    except ValueError:
+        return []
+    out = []
+    for row in _rows(data):
+        if isinstance(row, dict):
+            low = {str(k).lower(): v for k, v in row.items()}
+            if low.get("id"):
+                out.append({"id": str(low["id"]), "name": str(low.get("name") or "")})
+    return out

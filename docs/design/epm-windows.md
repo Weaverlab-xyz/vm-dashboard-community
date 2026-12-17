@@ -294,7 +294,7 @@ settle.
 3. **Install the agent** (medium) — **built.** The tenant's second encrypted column (migration 0021), enrollment options, `epmw_enrollment_var`, `pov_epmw_agent` and `POST .../epmw/install`; it reuses the generated `win_package` play, so there is no new built-in play. The `epmw_enrollment_var` binding, a built-in play, the
    second encrypted column, and the Windows guest-step route. One MSI (D1) and the second
    column (D2) are decided, so this is unblocked.
-4. **Add an application to a group and assign the revision** (medium to large). The write
+4. **Add an application to a group and assign the revision** (medium to large) — **built, add only, never run live** (no delete yet). The write
    route (definition, then assign, as one confirmed action), its payload builder, the tenant's
    assignable-group allow-list and the audit entry, with delete; the two policy cards.
    Unblocked by D4's answer and the assign body above, but **one live edit-then-assign

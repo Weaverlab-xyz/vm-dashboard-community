@@ -2,12 +2,14 @@
 
 > **Audience:** operator · **Profile:** `pov` · **Read this when:** you are registering a customer's Endpoint Privilege Management for Windows instance so the dashboard can reach its Management API.
 
-> **Status:** **Read and install.** You can register an EPM for Windows tenant, press
-> **Verify**, choose it on a POV, read the instance's computers and policies on the POV's
-> **EPM-W** tab, and install the agent on a Windows guest enrolled in that instance. There
-> is no policy write yet; the plan for that is [EPM for Windows](../design/epm-windows.md).
-> Nothing here has been run against a live EPM-W instance: the list shapes are read
-> defensively, and the installer's switches and reboot behaviour are unconfirmed.
+> **Status:** **Read, install and add an application.** You can register an EPM for Windows
+> tenant, press **Verify**, choose it on a POV, read the instance's computers and policies on
+> the POV's **EPM-W** tab, install the agent on a Windows guest enrolled in that instance, and
+> add one application to the tenant's policy and assign the new revision. The plan is
+> [EPM for Windows](../design/epm-windows.md). **Nothing here has been run against a live
+> EPM-W instance**: the list shapes are read defensively, the installer's switches and reboot
+> behaviour are unconfirmed, and the policy write's body casing and revision hand-off are
+> unconfirmed. Try it on a lab instance first.
 
 ## How this differs from EPM for Linux
 
@@ -75,11 +77,33 @@ only the variable, the arguments are built when the control-node agent fetches t
 they are redacted from the output. Whether the console approves a new computer on its own is
 unconfirmed; check the console's computers list afterwards.
 
+## Step 5 — Add an application to the policy
+
+This is the one step that **changes what a customer's endpoints may run**, so it is off until
+you turn it on per tenant:
+
+1. Create a **dedicated API account** whose Policy Editor access is scoped to the one policy
+   (Management and Policy Editor at Full Access). Use it as the tenant's API account.
+2. Edit the tenant and set **Policy ID** (that one policy) and **Assignable computer group
+   IDs** (the groups a revision may be assigned to; use a lab group). Blank for either turns
+   the write off.
+3. In the console, build the Workstyle and application group the rule needs. The API adds an
+   application to an *existing* group; it cannot create a rule.
+4. On the **EPM-W** tab choose the application group, the computer group, the type and at
+   least one matcher (file name, SHA-256, publisher, product name or command line), tick the
+   confirmation, and press **Add and assign**.
+
+It makes two calls: the Policy Editor edit, then `AssignPolicyRevision` with the revision the
+edit returned, because a computer group stays on its prior revision until the latest is
+assigned. If the second call fails the application **was** added and the message says so. The
+action is written to the audit log either way. The API has no update, so changing an
+application means deleting it in the console first; this dashboard has no delete.
+
 ## Limits
 
 - **Read-only on a POV.** Choose the tenant on the POV's Setup tab and the **EPM-W** tab
   lists up to 50 computers and 50 policies from `GET /v3/Computers` and `GET /v3/Policies`.
-  One card uses it. Editing application groups is a later slice.
+  Two cards use it.
 - **A tenant is not required.** A POV without an EPM-W tenant simply does not include the
   product, and its tab says how to add one.
 - **Windows only here.** The same API covers macOS, but this dashboard targets Windows.

@@ -804,8 +804,9 @@ _EPML_CARDS = (
 )
 
 
-# One card, and it claims only what the EPM-W tab does: read the customer's own instance.
-# Installing the agent and editing application groups are later slices with their own cards.
+# Two cards, and each claims only what the EPM-W tab does: read the customer's own instance,
+# and add one application to its policy (the write, off until the tenant names a policy and
+# the computer groups it may assign). Installing the agent has no card of its own.
 _EPMW_CARDS = (
     UseCase(
         id="pov-epmw-instance",
@@ -816,6 +817,18 @@ _EPMW_CARDS = (
                 "changed.",
         target="#epmw",
         minutes=5,
+        docs="beyondtrust/epmw",
+        requires_products=("epmw",),
+    ),
+    UseCase(
+        id="pov-epmw-elevate",
+        title="Elevate one application by adding it to a policy group",
+        summary="Add one application to an application group in the customer's own EPM "
+                "for Windows policy and assign the new revision to a computer group the "
+                "tenant allows, as a single confirmed action that is audited, so the "
+                "evaluation shows the application running elevated on a lab guest.",
+        target="#epmw",
+        minutes=10,
         docs="beyondtrust/epmw",
         requires_products=("epmw",),
     ),
