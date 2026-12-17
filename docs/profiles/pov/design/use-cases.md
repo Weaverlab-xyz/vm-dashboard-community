@@ -65,7 +65,7 @@ the OT cards pulled out on their own. Eight groups, in this order:
 | `entitle` — Entitle | 6 | Access that arrives when asked for and leaves on its own |
 | `epml` — EPM for Linux | 2 | The agent packages built for the customer's own EPM site, and activating that agent on a guest against it with a per-run token ([guide](../../../beyondtrust/epml.md#on-a-pov-the-customers-own-site)) |
 | `insights` — Identity Security Insights | 5 | What the customer's own identities can reach, and what is attacking them (read from their site; [preview](../../../preview/insights.md#on-a-pov-the-fourth-product)) |
-| `epmw` — EPM for Windows | 1 | The customer's own Windows endpoint estate, read from their own instance ([guide](../../../beyondtrust/epmw.md)) |
+| `epmw` — EPM for Windows | 2 | The customer's own Windows endpoint estate, read from their own instance, and adding one application to a policy group ([guide](../../../beyondtrust/epmw.md)) |
 | `ot` — Operational Technology (OT) | 7 | The plant floor: process-network devices, the HMI, the PLC, the integrator |
 | `environment` — Presenter to-do | 5 | **Not a customer use case.** The POV itself: who can reach it, what runs inside the customer's network, what teardown removes |
 

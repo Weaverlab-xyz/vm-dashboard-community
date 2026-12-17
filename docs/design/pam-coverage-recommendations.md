@@ -3,8 +3,8 @@
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are deciding which privileged-access use case to build a card, cell or runbook for next, or someone asks "do we cover X?".
 
 > **Status:** Recommendation note, v2. Items 2, 4, 5, 6 and 7 are built, item 3 is built in
-> part, and item 1 is built for EPM for Linux with EPM for Windows planned
-> ([design](epm-windows.md), tenant kind merged in #1498). What is left is item 8 and the
+> part, and item 1 is built for EPM for Linux and, as a POV product, for EPM for Windows
+> ([design](epm-windows.md), slices 1 to 4, never run live). What is left is item 8 and the
 > remainder of items 1 and 3; see [Suggested order](#suggested-order). The counts below were
 > taken before that work, from keyword searches of the POV card registry, the Password Safe
 > runbook, the demo personas and the design notes, so they show where the gaps were, not
@@ -18,7 +18,7 @@
 - **POV:** 36 product cards across PRA, Password Safe, Entitle and OT when this note was
   written, plus 14 Password Safe runbook use cases (UC1–11B, 18 and 20). Insights added five
   ([a fourth product](../preview/insights.md#on-a-pov-the-fourth-product)), EPM for Linux two
-  and EPM for Windows one; the registry now holds 50 cards: six products, the OT group and five
+  and EPM for Windows two; the registry now holds 51 cards: six products, the OT group and five
   presenter to-dos.
 - **Runbook holes:** UC12–17 and UC19 are documented gaps with no card.
 - **Demo:** 13 personas told through four layers (Provisioning, PRA, Password Safe,
@@ -126,8 +126,9 @@ management (UC19), both blocked on the runbook.
 ## Suggested order
 
 1. EPM: ~~Linux cards and POV tenant, activation and install~~ done (#1481, #1487, #1493,
-   #1494). Windows is planned and its tenant kind merged (#1498); the Windows endpoint cell
-   and cards remain.
+   #1494). Windows: tenant kind, read-only tab, agent install and an add-one-application
+   write are built as a POV product (#1498, #1502, #1510, #1517; never run live); the
+   Windows endpoint cell and the `itops` persona card remain.
 2. ~~PRA session-control cards.~~ Done (#1482).
 3. ~~Discovery card.~~ Done in part (#1483). Cloud identity and key enumeration is built as a
    read-only page (#1497, #1505, #1512; [guide](../clouds/cloud-credentials.md),
