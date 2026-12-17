@@ -36,7 +36,7 @@ def test_it_is_the_sixth_product_with_a_card_and_an_artifact():
     assert C.POV_PRODUCTS[-1] == "epmw" and s.TENANT_COLUMNS["epmw"] == "epmw_tenant_id"
     assert C._PRODUCT_ARTIFACT["epmw"] == "epmw_ready"
     ids = [c.id for c in C.cards("epmw")]
-    assert ids == ["pov-epmw-instance", "pov-epmw-elevate"]
+    assert ids == ["pov-epmw-instance", "pov-epmw-install", "pov-epmw-elevate"]
     env = type("E", (), {"pra_tenant_id": None, "ps_tenant_id": None, "entitle_tenant_id": None,
                          "insights_tenant_id": None, "epml_tenant_id": None,
                          "epmw_tenant_id": "t1"})()

@@ -804,9 +804,9 @@ _EPML_CARDS = (
 )
 
 
-# Two cards, and each claims only what the EPM-W tab does: read the customer's own instance,
-# and add one application to its policy (the write, off until the tenant names a policy and
-# the computer groups it may assign). Installing the agent has no card of its own.
+# Three cards, and each claims only what the EPM-W tab does: read the customer's own instance,
+# install the agent on a lab guest, and add one application to its policy (the write, off until the tenant names a policy and
+# the computer groups it may assign).
 _EPMW_CARDS = (
     UseCase(
         id="pov-epmw-instance",
@@ -817,6 +817,18 @@ _EPMW_CARDS = (
                 "changed.",
         target="#epmw",
         minutes=5,
+        docs="beyondtrust/epmw",
+        requires_products=("epmw",),
+    ),
+    UseCase(
+        id="pov-epmw-install",
+        title="Install the agent on a lab Windows guest, enrolled in the customer's instance",
+        summary="Put the EPM for Windows agent you uploaded on a lab Windows guest and "
+                "enroll it with this customer's own instance, using the tenant's "
+                "installation key, which is never shown or kept on the job, so the "
+                "computer appears in the customer's console under the customer's policies.",
+        target="#epmw",
+        minutes=8,
         docs="beyondtrust/epmw",
         requires_products=("epmw",),
     ),

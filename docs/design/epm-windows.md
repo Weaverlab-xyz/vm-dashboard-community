@@ -227,15 +227,20 @@ something this design can remove, and the page says so rather than implying othe
 | Card | Real now? |
 |---|---|
 | The computers and policies on this customer's instance (read) | built (slice 2) |
-| Install the agent on a lab Windows guest | yes, after slice 3 |
-| Elevate one application by adding it to a group | yes, after slice 4 (the edit and the revision assign, D4) |
+| Install the agent on a lab Windows guest | built (slice 3) |
+| Elevate one application by adding it to a group | built (slice 4; never run live) |
 | Block one application by adding it to a group | same |
 | What the endpoint did: elevation and block events (`GET /v3/Events/search`) | yes, read-only; needs `TimePeriod`, `OperatingSystem` |
 
 A card never narrates a console step the dashboard cannot show; where the story depends on
 a Workstyle the SE must have built, the card says so.
 
-**Demo persona.** `itops` already has the EPM-L cards. Add **one** Windows card, "Remove
+**Demo persona — blocked on a design question, not built.** A demo persona card is gated on
+an install-wide feature flag (the EPM-L cards require `epml_enabled`), and EPM-W
+deliberately has **no install-wide settings**: the only way to reach an instance is a registry
+tenant, so a demo card would need either a new flag plus a *default* tenant it may use (the
+fall-back this design refuses for POVs) or a card that only links to the docs. Decide which
+before building it. The text below is the original plan. `itops` already has the EPM-L cards. Add **one** Windows card, "Remove
 local admin from a Windows server and elevate per application", targeting the same Config
 Management page. It is the card [Candidate C](next-demo-cells.md#5-candidate-c--a-windows-endpoint-cell)
 named; it needs no cell.
