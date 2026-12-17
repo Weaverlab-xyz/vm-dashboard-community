@@ -285,6 +285,171 @@ def test_gcp_private_key_data_never_reaches_a_row():
     assert SECRET not in repr(out)
 
 
+def test_the_app_cap_is_reported_not_silent():
+    saved = cid.MAX_APPS
+    cid.MAX_APPS = 1
+    try:
+        page = {"value": [_app("a", [_cred("s1", 1, 9)]), _app("b", [_cred("s2", 1, 9)])]}
+        out = cid.list_azure_secrets_sync(_graph([page]), NOW)
+    finally:
+        cid.MAX_APPS = saved
+    assert out["truncated"] is True and out["count"] == 1
+
+
+def test_gcp_pages_through_accounts_and_reports_odd_statuses():
+    seen = []
+
+    def get_json(url):
+        seen.append(url)
+        if "/keys" in url:
+            return 200, {"keys": []}
+        if "pageToken=t2" in url:
+            return 200, {"accounts": [{"email": "b@p.iam"}]}
+        return 200, {"accounts": [{"email": "a@p.iam"}], "nextPageToken": "t2"}
+    out = cid.list_gcp_keys_sync(get_json, "p", NOW)
+    assert out["state"] == cid.STATE_OK
+    assert sum("/keys" in u for u in seen) == 2
+
+    out = cid.list_gcp_keys_sync(_iam([], {}, account_status=500), "p", NOW)
+    assert out["state"] == cid.STATE_ERROR and "500" in out["detail"]
+    out = cid.list_gcp_keys_sync(_iam([{"email": "a@p.iam"}], {}, key_status=500), "p", NOW)
+    assert out["state"] == cid.STATE_ERROR
+    # An account deleted between the two calls is skipped, not an error.
+    out = cid.list_gcp_keys_sync(_iam([{"email": "a@p.iam"}], {}, key_status=404), "p", NOW)
+    assert out["state"] == cid.STATE_OK and out["count"] == 0
+
+
+# ── the routes and the service wrappers, on stubs ─────────────────────────────
+
+def _run(coro):
+    import asyncio
+    return asyncio.run(coro)
+
+
+def _route_case(module, fn_name, svc_attr, error_cls):
+    from fastapi import HTTPException
+    from web_dashboard.services import cache_service, feature_flags
+    route = getattr(module, fn_name)
+    saved = (feature_flags.flags, cache_service.get_or_refresh)
+
+    async def fake_refresh(key, ttl, fetch):
+        return await fetch(), "now"
+    cache_service.get_or_refresh = fake_refresh
+    try:
+        feature_flags.flags = lambda: {"cloud_identity_discovery_enabled": False}
+        try:
+            _run(route(None))
+            raise AssertionError("flag off must be a 404")
+        except HTTPException as exc:
+            assert exc.status_code == 404
+
+        feature_flags.flags = lambda: {"cloud_identity_discovery_enabled": True}
+        svc = getattr(module, svc_attr)
+        fetch_name = {"azure_service": "list_app_credentials",
+                      "gcp_service": "list_service_account_keys"}[svc_attr]
+        original = getattr(svc, fetch_name)
+
+        async def good():
+            return cid.listing([])
+        setattr(svc, fetch_name, good)
+        out = _run(route(None))
+        assert out["state"] == cid.STATE_OK and out["cached_at"] == "now"
+
+        async def bad():
+            raise error_cls("boom")
+        setattr(svc, fetch_name, bad)
+        try:
+            _run(route(None))
+            raise AssertionError("a provider failure must be a 503")
+        except HTTPException as exc:
+            assert exc.status_code == 503
+        setattr(svc, fetch_name, original)
+    finally:
+        feature_flags.flags, cache_service.get_or_refresh = saved
+
+
+def test_azure_route_is_404_off_503_on_error_and_serves_the_listing():
+    from web_dashboard.api import azure
+    from web_dashboard.services.azure_service import AzureError
+    _route_case(azure, "azure_identities", "azure_service", AzureError)
+
+
+def test_gcp_route_is_404_off_503_on_error_and_serves_the_listing():
+    from web_dashboard.api import gcp
+    from web_dashboard.services.gcp_service import GCPError
+    _route_case(gcp, "gcp_identities", "gcp_service", GCPError)
+
+
+class _Resp:
+    def __init__(self, status, body):
+        self.status_code, self._body = status, body
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("no body")
+        return self._body
+
+
+def test_the_azure_wrapper_asks_graph_with_a_bearer_token_and_reads_the_answer():
+    import httpx
+    from web_dashboard.services import azure_service
+    asked = []
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get(self, url, headers=None):
+            asked.append((url, headers))
+            if sum(a[0] != "scope" for a in asked) == 1:
+                return _Resp(200, {"value": [_app("a", [_cred("s", 1, 9)])]})
+            return _Resp(200, None)
+
+    class _Cred:
+        def get_token(self, scope):
+            asked.append(("scope", scope))
+            return type("T", (), {"token": "tok"})()
+
+    async def fake_creds():
+        return _Cred(), "sub"
+    saved = (httpx.Client, azure_service._ensure_creds)
+    httpx.Client, azure_service._ensure_creds = _Client, fake_creds
+    try:
+        out = _run(azure_service.list_app_credentials())
+    finally:
+        httpx.Client, azure_service._ensure_creds = saved
+    assert out["count"] == 1 and out["identities"][0]["cloud"] == "azure"
+    assert any(a[0] == "scope" and a[1].endswith("/.default") for a in asked)
+    bearer = [a[1]["Authorization"] for a in asked if a[0] != "scope"]
+    assert bearer and bearer[0] == "Bearer tok"
+
+
+def test_the_gcp_wrapper_lists_the_configured_project_and_survives_a_bodyless_reply():
+    from web_dashboard.services import gcp_service
+    asked = []
+
+    class _Session:
+        def get(self, url, timeout=None):
+            asked.append(url)
+            if "/keys" in url:
+                return _Resp(200, None)  # no JSON body: treated as no keys, not a crash
+            return _Resp(200, {"accounts": [{"email": "a@p.iam"}]})
+    saved = (gcp_service._authed_session, gcp_service._gcp_project)
+    gcp_service._authed_session, gcp_service._gcp_project = (lambda: _Session()), (lambda: "proj-1")
+    try:
+        out = _run(gcp_service.list_service_account_keys())
+    finally:
+        gcp_service._authed_session, gcp_service._gcp_project = saved
+    assert out["state"] == cid.STATE_OK and out["count"] == 0
+    assert asked[0].startswith("https://iam.googleapis.com/v1/projects/proj-1/serviceAccounts")
+
+
 # ── no action path ────────────────────────────────────────────────────────────
 
 def _read(*parts):
