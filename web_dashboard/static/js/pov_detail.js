@@ -82,19 +82,24 @@
       scopeGroups: [],
       scopeDraft: { products: [], excluded: [] },
       _stepPoll: null,
-      tabs: [
+      // Every tab the page can show. The product tabs (Insights, Endpoint, EPM-W) belong to
+      // a tenant this POV may not have: they appear only once one is chosen on Setup.
+      _tabs: [
         { id: 'setup',     label: 'Setup' },
         { id: 'overview',  label: 'Overview' },
         { id: 'vms',       label: 'VMs' },
         { id: 'wired',     label: 'Readiness' },
         { id: 'share',     label: 'Share' },
         { id: 'use-cases', label: 'Use cases' },
-        { id: 'insights',  label: 'Insights' },
-        { id: 'endpoint',  label: 'Endpoint' },
-        { id: 'epmw',      label: 'EPM-W' },
+        { id: 'insights',  label: 'Insights', tenant: 'insights_tenant_id' },
+        { id: 'endpoint',  label: 'Endpoint', tenant: 'epml_tenant_id' },
+        { id: 'epmw',      label: 'EPM-W', tenant: 'epmw_tenant_id' },
         { id: 'access',    label: 'Access' },
         { id: 'summary',   label: 'Summary' },
       ],
+      get tabs() {
+        return this._tabs.filter(t => !t.tenant || (this.env && this.env[t.tenant]));
+      },
 
       async init() {
         requireAuth();
@@ -102,7 +107,7 @@
         // this page links to /pov/<id>#wired, and landing on Overview instead would make
         // every card on the page point at the same screen.
         const hash = window.location.hash.slice(1);
-        if (this.tabs.some(t => t.id === hash)) this.tab = hash;
+        if (this._tabs.some(t => t.id === hash)) this.tab = hash;
         await Promise.all([this.loadEnv(), this.loadUseCases(), this.loadAccessors(),
                            this.loadSummary(), this.loadStepAssets(), this.loadTenants(),
                            this.readyLoad(), this.seedLoad()]);
@@ -112,8 +117,10 @@
         await this.loadTemplates();
         // A POV still being set up opens on the guided ladder; a finished one on Overview.
         // A deep link always wins.
-        if (!this.tabs.some(t => t.id === hash) && this.env && this.env.setup
+        if (!this._tabs.some(t => t.id === hash) && this.env && this.env.setup
             && !this.env.setup.complete) this.tab = 'setup';
+        // A deep link to a product tab this POV has no tenant for lands on Overview.
+        if (!this.tabs.some(t => t.id === this.tab)) this.tab = 'overview';
         this.watchSetup();
         this.loading = false;
       },
