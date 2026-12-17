@@ -329,17 +329,24 @@ Terraform provider does not return them, the dashboard cannot script the AWS sid
 which is another reason to keep it guided. In the dashboard's *own* sandbox account the
 trust is the dashboard's to write; the open question is only where Entitle's ARN comes from.
 
-### E3. Close the card gaps for what is already registered (small, no new infrastructure)
+### E3. Close the card gaps for what is already registered (small, no new infrastructure) — **partly built**
 
-- **Rancher and Kubernetes POV cards:** both register today; neither has a POV card. A
-  "request a namespace for an hour" card reuses the agent already installed.
-- **SSH standing accounts** versus ephemeral: a side-by-side card ("standing user versus
-  one that exists for the run") on the VMs the dashboard already builds. This needs a
-  **second registration mode** per VM, which is a small change to `register_ssh_host`.
-- **MongoDB Atlas** is registered but only partly documented.
-- **Bundles and virtual apps on POV:** demo-only today. A POV that has a directory and a
-  cloud could carry one bundle card.
-Effort: small. Risk: none new. Needs the cards and docs only, except the second SSH mode.
+**Correction after reading the code (v3):** the first draft proposed Rancher and Kubernetes
+*POV* cards. A POV does not provision Kubernetes, Rancher or Portainer (its only cluster is
+the single-node k3s that hosts the Entitle agent), so a POV card for them would describe
+something the POV does not have. They are **demo-only**, and the demo already had a Kubernetes
+card (`sre-k8s-jit-rbac`).
+
+Built on `claude/entitle-cards-k8s-ad`, **uncommitted to any PR at the time of writing**:
+- `sre-rancher-jit` and `sre-portainer-jit` (demo, SRE persona): both integrations were already
+  registered and documented, and neither had a card. Portainer's goes through the
+  `portainer_access` Cloud Function adapter, so it also needs **Cloud functions**.
+- `itops-windows-local-admin` (E9): see E9.
+
+Still open: an **SSH standing versus ephemeral** card, which needs a second registration mode
+per VM and is therefore code, not a card; the MongoDB Atlas doc; and bundles and virtual apps
+on a POV that has a directory and a cloud.
+Effort: small. Risk: none new.
 
 ### E4. Self-hosted SQL Server on a VM (unblocks a gated-off connector)
 
@@ -395,7 +402,13 @@ Entitle administrators. **Read in v3:** for Coralogix and Sumo Logic the URL is 
 supply path is unconfirmed. So the receiver should be a secret URL path, not a signed body. Defer until E1 and E3 are done; it is the one item that adds an inbound
 surface.
 
-### E9. Windows endpoints and servers through Active Directory and Intune (new)
+### E9. Windows endpoints and servers through Active Directory and Intune (new) — **card built**
+
+The demo card `itops-windows-local-admin` and the operator page
+`beyondtrust/entitle/windows-local-admin.md` are on `claude/entitle-cards-k8s-ad`. The dashboard
+registers nothing for it: the Entitle integration and its computer-access option are made in
+the Entitle console, and the card says so. Unrun against a live domain.
+
 
 No Windows-specific Entitle integration exists, but two cover it: **Active Directory can
 grant local administrator and RDP on computers through Group Policy over SMB**, and
