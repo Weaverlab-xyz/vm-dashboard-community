@@ -561,6 +561,33 @@ async def service_principal_object_id(app_id: str) -> str:
     return ""
 
 
+async def list_app_credentials() -> dict:
+    """Every app registration's client secrets and certificates, via Microsoft Graph.
+
+    Read-only; ``cloud_identity_discovery.listing`` output. Needs the same Graph
+    application permission as :func:`service_principal_object_id`, and a refusal comes back
+    as the listing's ``no_permission`` state, never as an empty list.
+    """
+    import httpx
+    from datetime import datetime, timezone
+    from . import cloud_identity_discovery as cid
+    credential, _sub = await _ensure_creds()
+
+    def _run():
+        token = credential.get_token(f"{_GRAPH}/.default").token
+        with httpx.Client(timeout=30) as client:
+            def get_json(url):
+                resp = client.get(url, headers={"Authorization": f"Bearer {token}"})
+                try:
+                    body = resp.json()
+                except ValueError:
+                    body = {}
+                return resp.status_code, body
+            return cid.list_azure_secrets_sync(get_json, datetime.now(timezone.utc))
+
+    return await _to_thread(_run)
+
+
 async def ensure_role_assignment(*, scope: str, role: str, principal_id: str,
                                  principal_type: str = "ServicePrincipal") -> dict:
     """Idempotently assign ``role`` on ``scope`` to ``principal_id``.

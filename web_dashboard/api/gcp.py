@@ -407,6 +407,26 @@ async def _gcp_instances_unfiltered(db, project_id: str) -> list:
     return await _build_gcp_instances(db, project_id)
 
 
+_IDENTITY_CACHE_KEY = "gcp_identity_keys"
+_IDENTITY_TTL = 60
+
+
+@router.get("/identities", summary="Service account keys: age and expiry, read-only")
+async def gcp_identities(_: User = Depends(require_admin)) -> dict:
+    from ..services import feature_flags
+    if not feature_flags.flags().get("cloud_identity_discovery_enabled"):
+        # 404, not 403: with the flag off the capability does not exist.
+        raise HTTPException(status_code=404,
+                            detail="Cloud identity discovery is not enabled on this instance.")
+    try:
+        result, cached_at = await cache_service.get_or_refresh(
+            _IDENTITY_CACHE_KEY, _IDENTITY_TTL, gcp_service.list_service_account_keys)
+    except gcp_service.GCPError as exc:
+        logger.warning("Service account keys discovery failed: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {**result, "cached_at": cached_at, "cloud": "gcp"}
+
+
 @router.get("/dashboard-stats")
 async def gcp_dashboard_stats(
     db: Session = Depends(get_db),
