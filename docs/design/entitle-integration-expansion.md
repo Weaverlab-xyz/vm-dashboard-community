@@ -73,7 +73,7 @@ Two kinds of integration share the catalog, and the difference decides everythin
 | Integration | Governs | Setup needs | Agent |
 |---|---|---|---|
 | **Password Safe** | Managed Accounts (and application-type accounts). Access starts as an SSH link, an RDP file or a copied password | **Password Safe Cloud only; not on-prem. Version 24.3 or later.** Each managed account must have *API Enabled* = Yes or it is invisible. An API Registration with an API Access Policy that has at least one authentication rule (an IP range). An Application User (client id and secret). A delegation group (the app user and the requester must share one). Group feature permissions, Read Only: Password Safe Account Management, Password Safe System Management, User Account Management. A smart group with the Requestor and Approver roles and the Active session reviewer role. Connection fields `url` (must include `/BeyondTrust/api/public/v3`), `client_id`, `client_secret`. **Slack or Teams must already be integrated with Entitle** | no (Entitle cloud or a hosted agent) |
-| **Privileged Remote Access** | Jump groups, group policies, vault accounts, vault account groups, teams | An administrator user with an API account: **Command API Full Access; Configuration API Allow Access plus Manage Vault Accounts**; OAuth client id and secret. PRA 24.3.1 or later is *recommended*. `host` (no scheme), `client_id`, `client_secret`, optional `options.exclude_asset_types` | no |
+| **Privileged Remote Access** | Asset groups (the integration's own name for them is older), group policies, vault accounts, vault account groups, teams | An administrator user with an API account: **Command API Full Access; Configuration API Allow Access plus Manage Vault Accounts**; OAuth client id and secret. PRA 24.3.1 or later is *recommended*. `host` (no scheme), `client_id`, `client_secret`, optional `options.exclude_asset_types` | no |
 | **Remote Support** | The same five asset types as PRA | The same as PRA (the page still says "Privileged Remote Access user" in places) | no |
 | Active Directory (v1) with the page's GPO detail | Groups; optionally **local admin and RDP on computers**, applied through Group Policy over SMB | service account, base DN, delegated OU control, SMB | "might need" |
 | **Intune** | **Remote Desktop and Administrator permissions on PCs** | Entra app with a client secret (federated credentials unsupported); Graph `DeviceManagementConfiguration.ReadWrite.All`, `DeviceManagementManagedDevices.Read.All`, `Directory.ReadWrite.All`, `Group.ReadWrite.All`; sync every 8 h unless the optional privileged-operations scope is granted | optional |
@@ -249,7 +249,7 @@ already builds or can stand up:
 **Demoted in v3**: kept because the requirements and the measurement below are already
 done, but it is the last item to build. Entitle lists **Password Safe, Privileged Remote
 Access and Remote Support**, and the pages are read (§1.3). The dashboard builds PRA and Password Safe tenants for every POV and
-demo, so "Entitle grants a PRA jump group, a vault account or a Password Safe account" is
+demo, so "Entitle grants a PRA asset group, a vault account or a Password Safe account" is
 the cleanest one-platform story available, with no new target to build.
 
 What the pages settle:
@@ -277,9 +277,9 @@ What the pages settle:
 
 Calls and cost: one `entitle_integration` through the existing Terraform path, with
 `exclude_asset_types` to limit what Entitle sees (a cheap way to keep a POV's integration
-to jump groups only). Teardown destroys it with the POV. **Write:** yes, one integration per
+to asset groups only; the option's literal value is `jump-group`). Teardown destroys it with the POV. **Write:** yes, one integration per
 tenant, plus a client secret stored for it. **Cannot verify without a live tenant:**
-whether an approved request actually changes a jump group's membership or releases a
+whether an approved request actually changes an asset group's membership or releases a
 password.
 
 Recommended order: PRA first (no agent, no version wall, fewest prerequisites), then
@@ -334,7 +334,7 @@ trust is the dashboard's to write; the open question is only where Entitle's ARN
 **Correction after reading the code (v3):** the first draft proposed Rancher and Kubernetes
 *POV* cards. A POV does not provision Kubernetes, Rancher or Portainer (its only cluster is
 the single-node k3s that hosts the Entitle agent), so a POV card for them would describe
-something the POV does not have. They are **demo-only**, and the demo already had a Kubernetes
+something the POV does not have. They are **estate-only**, and the persona cards already had a Kubernetes
 card (`sre-k8s-jit-rbac`).
 
 Built on `claude/entitle-cards-k8s-ad`, **uncommitted to any PR at the time of writing**:
