@@ -69,6 +69,15 @@ into one compromised endpoint rather than all of them.
 
 **Guide:** [Password Safe](../../../beyondtrust/password-safe.md)
 
+### Local administrator on a Windows server, for an hour
+
+Request local administrator or RDP on a domain-joined server through Entitle's Active Directory
+integration, which applies it with Group Policy and takes it back when the grant ends. No
+standing admin group on the server. The integration and its computer-access option are made in
+Entitle; the dashboard links the directory.
+
+**Guide:** [Local administrator on a Windows server through Entitle](../../../beyondtrust/entitle/windows-local-admin.md)
+
 ### Power a workstation on and off without RDP
 
 Start, stop and reboot a machine through the agent — an operator who can manage the endpoint

@@ -605,6 +605,18 @@ _ITOPS = Persona(
             requires_flags=("password_safe_enabled", "vmware_enabled"),
         ),
         UseCase(
+            id="itops-windows-local-admin",
+            title="Local administrator on a Windows server, for an hour",
+            summary="Request local admin or RDP on a domain-joined server through "
+                    "Entitle's Active Directory integration, which applies it with Group "
+                    "Policy and takes it back when the grant ends — no standing admin "
+                    "group on the server.",
+            target="/directories",
+            minutes=12,
+            docs="beyondtrust/entitle/windows-local-admin",
+            requires_flags=("directories_enabled", "entitle_enabled"),
+        ),
+        UseCase(
             id="itops-agent-power",
             title="Power a workstation on and off without RDP",
             summary="Start, stop and reboot a machine through the agent — an operator "
@@ -1004,6 +1016,31 @@ _SRE = Persona(
             minutes=12,
             docs="cloud-services/rancher",
             requires_flags=("k8s_management_enabled", "pra_enabled"),
+        ),
+        UseCase(
+            id="sre-rancher-jit",
+            title="Rancher access that is gone when the grant is",
+            summary="Request access to the Rancher console through Entitle and get an "
+                    "account for the length of the grant, removed on revoke — the "
+                    "management plane for every cluster, with nobody holding it "
+                    "permanently.",
+            target="/containers#rancher",
+            minutes=12,
+            docs="cloud-services/rancher/entitle",
+            requires_flags=("k8s_management_enabled", "entitle_enabled",
+                            "entitle_registration_enabled"),
+        ),
+        UseCase(
+            id="sre-portainer-jit",
+            title="A Portainer account that exists only for the grant",
+            summary="Portainer has no Entitle connector, so a deployed adapter mints a "
+                    "team membership when access is approved and removes it on revoke — "
+                    "the way to put a tool with no integration under just-in-time access.",
+            target="/containers#portainer",
+            minutes=12,
+            docs="cloud-services/portainer/entitle",
+            requires_flags=("portainer_enabled", "entitle_enabled",
+                            "cloud_functions_enabled"),
         ),
     ),
 )

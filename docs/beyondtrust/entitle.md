@@ -28,6 +28,7 @@ Each part has a page:
 | [Entitle dashboard permissions](entitle/dashboard-permissions.md) | you want dashboard access without standing admins, or you need to tell the two mechanisms apart |
 | [Entitle virtual applications](entitle/virtual-apps.md) | you registered Active Directory or an identity provider and want people to request its groups in Entitle by a clear name, under an approval tier |
 | [Entitle persona bundles](entitle/persona-bundles.md) | you want people to request everything one job function needs on one cloud, or on-premises through Active Directory, in a single Entitle request |
+| [Local administrator on a Windows server](entitle/windows-local-admin.md) | you want local admin or RDP on a domain-joined Windows server to last only as long as an Entitle grant |
 | [Troubleshooting Entitle](entitle/troubleshooting.md) | a resource will not register in Entitle, or a request is granted and nothing changes |
 
 ---
