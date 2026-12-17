@@ -468,7 +468,10 @@ def _install_key(row: BeyondTrustTenant) -> str:
         return ""
     try:
         return config_service.decrypt_value_strict(row.install_key_enc)
-    except Exception:  # noqa: BLE001 - unreadable == absent, the install says so
+    except Exception as exc:  # noqa: BLE001 - unreadable == absent, the install says so
+        # Logged by tenant id and error type only: the value never goes near a log line.
+        logger.warning("tenant %s: its installation key could not be decrypted (%s)",
+                       row.id, type(exc).__name__)
         return ""
 
 
