@@ -51,9 +51,11 @@ def test_every_declared_cloud_has_an_ingress_primitive_behind_it():
         "gcp": ("gcp_service.py", "async def ensure_instance_inbound_rule("),
         "aws": ("aws_service.py", "async def ensure_instance_inbound_rule("),
     }
+    from _service_src import service_source
     for cloud, (module, signature) in expected.items():
         assert f'"{cloud}": _' in svc, f"{cloud} has no entry in _HOST_BACKENDS"
-        assert signature in _read("web_dashboard", "services", module), \
+        # The module plus the ones split out of it, which it re-exports.
+        assert signature in service_source(module), \
             f"{cloud}'s backend calls a function {module} does not define"
 
 
@@ -74,7 +76,8 @@ def test_every_cloud_fails_closed_on_an_empty_source_set():
     assert "firewalls.delete(" in gcp_block
     assert '"opened": False' in gcp_block
 
-    aws = _read("web_dashboard", "services", "aws_service.py")
+    from _service_src import service_source
+    aws = service_source("aws_service")    # aws_service.py + the modules split out of it
     aws_block = aws.split("def _ensure_instance_inbound_rule_sync(")[1].split("\nasync def ")[0]
     assert "if not source_cidrs:" in aws_block
     assert "revoke_security_group_ingress" in aws_block

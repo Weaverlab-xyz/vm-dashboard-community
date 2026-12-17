@@ -7,16 +7,15 @@ CONTRIBUTING.md, "Splitting a large service module"). This note began as the ana
 the three that remained: a proposed map for each, the risks the call graph and the tests
 exposed, and the order to do them in. It now also records how each slice went.
 
-**Status (2026-12-15):** all four are done; each section ends with its progress notes.
+**Status (2026-12-17):** all five are done; each section ends with its progress notes.
 - `cloud_database_service.py`: 5,404 → 1,216 lines, in two rounds.
 - `k8s_service.py`: 4,904 → 1,569.
 - The remote agent: `runners/agent/agent.py`, 6,936 lines, became the `dashboard_agent`
   package once its prerequisites were met. Ten slices took `__init__.py` to 2,111 lines.
 - `gcp_service.py`: 4,889 → 2,489, in six slices mapped on 2026-12-14. Each slice that
   moved code no test ran added a test file that runs it.
-
-**Next (proposed 2026-12-16):** `aws_service.py`, now the largest service module. Its map
-is the last section before the process commitments.
+- `aws_service.py`: 3,859 → 1,712, in six slices mapped on 2026-12-16. Every slice added a
+  test file that runs the code it moved.
 
 ## How the maps were found
 
@@ -957,7 +956,7 @@ fault, `ruff` and the gates.
   `_JUMPOINT_LABEL`, the split check and one. Binding `_container_image_from_metadata`
   breaks the import.
 
-## `aws_service.py` — split map (3,859 lines)
+## `aws_service.py` — split (3,859 lines)
 
 ### Split map (proposed 2026-12-16)
 
@@ -1267,6 +1266,60 @@ the last two have the most callers and readers. One PR each, the same protocol a
 - **Planted faults are caught.** Binding `_get_ec2`, `aws_client`, `_require_boto3` or
   `_to_thread` at import time fails the split check and 1 to 8 of the new tests. The four
   error classes fail only the split check.
+
+**Progress (2026-12-17): `aws_security_groups` moved. The `aws_service` split is done.**
+- **The slice.** 478 lines and 21 names moved to `services/aws_security_groups.py`, from
+  two ranges:
+  - the managed node's group, the OT demo cell's Purdue-zone groups, instance group
+    assignment and the lookup by name;
+  - the inbound rule for an instance the dashboard already launched.
+
+  `aws_service.py` is down to 1,712 lines, from 3,859 when it was mapped, and re-exports
+  every moved name.
+- **Every caller is in another module:** `managed_node_service`, `ot_service`,
+  `portainer_node_service`, `rancher_node_service`, `spire_lab_service`,
+  `ssm_endpoint_service` and `aws_vm_service`. Tests name three moved functions
+  (`ensure_node_security_group`, `release_node_security_group`,
+  `set_instance_security_groups`), only to read their source.
+- **One call now stays inside the new module.** `delete_ot_zone_security_group` calls
+  `release_node_security_group`. Both moved, so a patch of the release on `aws_service`
+  no longer reaches the delete. No test patches it; the one caller, `aws_vm_service`,
+  calls the delete itself.
+- **The two source readers from the map.** `test_ot_multicloud_zones` parsed the zone
+  group and `set_instance_security_groups` out of `aws_service.py`. Its `_AWS` is now every
+  file `service_files("aws_service")` lists, and its AST helpers search each in turn.
+  `test_spire_lab_wiring` read `ensure_instance_inbound_rule` and its sync body from
+  `aws_service.py`. Both reads now go through `service_source()`, for all three clouds.
+- **The moved code reads 8 core names through `_az`:** the EC2 client, `_to_thread`,
+  `logger`, `_NODE_MANAGED_TAG`, `AWSError` and the botocore errors. The release retry
+  keeps its local `import time`.
+- **Tests.** The 116 test files that touch `aws_service` or the slice's callers pass the
+  same before and after (1,432 of 1,432 in the files that print a tally). The split
+  checks pass 24 of 24.
+- **A new test file, `test_aws_security_groups`.** Its 13 tests run the moved code against
+  a fake EC2 client patched on `aws_service`:
+  - a node group not created just to hold nothing; a new one tagged and opened one entry
+    per port, with ACME on 80;
+  - an existing node group diffed on its own ports only, and emptied rather than deleted
+    on an empty source set;
+  - a failed tag logged, and an API error as `AWSError`;
+  - the release retrying a lingering ENI, giving up with a warning after twelve tries, and
+    never raising an API error, which the OT zone delete shares;
+  - a new zone group taking its ingress (CIDRs and groups) and revoking AWS's default
+    egress, and its tagging failure logged;
+  - an existing zone converging, with drift on ports it does not name removed;
+  - an instance's groups replaced and the old set returned, an empty set refused before
+    any call, and an unknown instance left untouched;
+  - the lookup by name in its VPC;
+  - the inbound rule going to the group that already holds one, closing on every attached
+    group, passing a lookup error through and wrapping an API error.
+
+  Diff coverage of the rewritten `_az.` lines is 78%. Every unrun line is a dead
+  credential branch.
+- **The full suite passes 7,285 of 7,285**, the 13 new tests included.
+- **Planted faults are caught.** Binding `_get_ec2`, `_to_thread`, `logger` or
+  `_NODE_MANAGED_TAG` at import time fails the split check and 2 to 13 of the new tests.
+  The four error classes fail only the split check.
 
 ## Process commitments
 

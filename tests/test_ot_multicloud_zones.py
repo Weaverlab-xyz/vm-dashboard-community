@@ -28,9 +28,13 @@ import os
 import re
 import sys
 
+from _service_src import service_files
+
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _OT = os.path.join(_ROOT, "web_dashboard", "services", "ot_service.py")
-_AWS = os.path.join(_ROOT, "web_dashboard", "services", "aws_service.py")
+# aws_service.py and every module split out of it (the zone groups live in
+# aws_security_groups.py, re-exported by aws_service): _fn_src/_fn_body search each.
+_AWS = tuple(service_files("aws_service"))
 _AZURE = os.path.join(_ROOT, "web_dashboard", "services", "azure_service.py")
 _AWS_VM = os.path.join(_ROOT, "web_dashboard", "services", "aws_vm_service.py")
 _AZURE_VM = os.path.join(_ROOT, "web_dashboard", "services", "azure_vm_service.py")
@@ -42,6 +46,11 @@ def _read(path):
         return fh.read()
 
 
+def _paths(path):
+    """A path, or a tuple of them (a module and its split-out siblings), as a tuple."""
+    return path if isinstance(path, tuple) else (path,)
+
+
 def _fn_src(path, name):
     """One function's source by AST line span.
 
@@ -49,12 +58,13 @@ def _fn_src(path, name):
     obvious `def NAME\\(.*?\\n\\ndef ` pattern does not match -- it would silently run
     to the end of the file and make every assertion below pass on unrelated code.
     """
-    src = _read(path)
-    lines = src.splitlines()
-    for node in ast.walk(ast.parse(src)):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-            return "\n".join(lines[node.lineno - 1:node.end_lineno])
-    raise AssertionError(f"{name}() not found in {os.path.basename(path)}")
+    for one in _paths(path):
+        src = _read(one)
+        lines = src.splitlines()
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+                return "\n".join(lines[node.lineno - 1:node.end_lineno])
+    raise AssertionError(f"{name}() not found in {os.path.basename(_paths(path)[0])}")
 
 
 def _fn_body(path, name):
@@ -64,16 +74,16 @@ def _fn_body(path, name):
     in prose, so a raw-text search for "egress" finds the comment that says egress must
     be revoked and passes on code that never revokes it.
     """
-    src = _read(path)
-    for node in ast.walk(ast.parse(src)):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-            body = node.body
-            if (body and isinstance(body[0], ast.Expr)
-                    and isinstance(body[0].value, ast.Constant)
-                    and isinstance(body[0].value.value, str)):
-                body = body[1:]
-            return "\n".join(ast.unparse(stmt) for stmt in body)
-    raise AssertionError(f"{name}() not found in {os.path.basename(path)}")
+    for one in _paths(path):
+        for node in ast.walk(ast.parse(_read(one))):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+                body = node.body
+                if (body and isinstance(body[0], ast.Expr)
+                        and isinstance(body[0].value, ast.Constant)
+                        and isinstance(body[0].value.value, str)):
+                    body = body[1:]
+                return "\n".join(ast.unparse(stmt) for stmt in body)
+    raise AssertionError(f"{name}() not found in {os.path.basename(_paths(path)[0])}")
 
 
 # ── AWS: the two traps its primitive sets ────────────────────────────────────
