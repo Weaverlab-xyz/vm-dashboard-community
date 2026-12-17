@@ -1042,6 +1042,18 @@ _SRE = Persona(
             requires_flags=("portainer_enabled", "entitle_enabled",
                             "cloud_functions_enabled"),
         ),
+        UseCase(
+            id="sre-grafana-jit",
+            title="Grafana deployed for Entitle to govern",
+            summary="One click deploys Grafana on a Portainer host and registers it in "
+                    "Entitle with a generated admin login, so access to dashboards is "
+                    "requested and approved there and removed with the grant.",
+            target="/containers#portainer",
+            minutes=10,
+            docs="beyondtrust/entitle/grafana",
+            requires_flags=("portainer_enabled", "entitle_enabled",
+                            "entitle_registration_enabled"),
+        ),
     ),
 )
 

@@ -78,6 +78,15 @@ class DeployStackRequest(BaseModel):
     env: list[EnvVar] = []
 
 
+class GrafanaEntitleRequest(BaseModel):
+    """Deploy a Grafana stack on a Portainer environment and register it in Entitle."""
+    endpoint_id: int
+    public_host: str            # bare hostname/IP Entitle dials (or the agent reaches)
+    stack_name: str = "grafana-entitle"
+    port: int = 3000
+    private: bool = False       # True = through the Entitle agent, no direct dial
+
+
 class DeployStackResponse(BaseModel):
     job_id: str
     status: str

@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import ContainerStateCache, User, get_db  # noqa: F401
 from ..models.containers import (
+    GrafanaEntitleRequest,
     ACIContainerInstanceInfo,
     ACIContainerListResponse,
     CloudRunJobInfo,
@@ -443,6 +444,86 @@ async def _run_deploy_stack(
         job_service.set_failed(db, job_id, str(exc))
     except Exception as exc:
         logger.exception("Unexpected error deploying stack %s", name)
+        job_service.set_failed(db, job_id, f"Unexpected error: {exc}")
+    finally:
+        db.close()
+
+
+# ── Self-hosted Grafana governed by Entitle (plan item E10) ─────────────────
+
+@router.post("/portainer/grafana-entitle", response_model=DeployStackResponse)
+def deploy_grafana_for_entitle(
+    req: GrafanaEntitleRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("containers", "write")),
+):
+    """Deploy Grafana as a Portainer stack and register it as an Entitle integration.
+    Background job; follow it at /jobs/{job_id}. Refused when Entitle registration is
+    off, or a Grafana is already registered (a second would orphan the first)."""
+    from ..services import entitle_grafana_service as eg
+
+    if not config_service.get_bool("entitle_registration_enabled", False):
+        raise HTTPException(
+            status_code=400,
+            detail="Entitle registration is off. Enable it in Settings → Entitle first.")
+    if eg.already_registered():
+        raise HTTPException(
+            status_code=409,
+            detail="A Grafana is already registered in Entitle. Retire it before deploying another.")
+    try:
+        eg.validate(stack_name=req.stack_name, public_host=req.public_host, port=req.port)
+    except eg.GrafanaEntitleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    job = job_service.create_job(
+        db, job_type="grafana_entitle_deploy", created_by=current_user.username,
+        metadata={"endpoint_id": req.endpoint_id, "stack_name": req.stack_name,
+                  "host": req.public_host, "port": req.port, "private": req.private})
+    background_tasks.add_task(_run_grafana_entitle, job.id, "deploy", req.model_dump())
+    return DeployStackResponse(
+        job_id=job.id, status="pending",
+        message=f"Deploying Grafana '{req.stack_name}' and registering it in Entitle…")
+
+
+@router.post("/portainer/grafana-entitle/retire", response_model=DeployStackResponse)
+def retire_grafana_for_entitle(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("containers", "write")),
+):
+    """Deregister the Grafana integration and remove its stack."""
+    job = job_service.create_job(
+        db, job_type="grafana_entitle_retire", created_by=current_user.username, metadata={})
+    background_tasks.add_task(_run_grafana_entitle, job.id, "retire", {})
+    return DeployStackResponse(
+        job_id=job.id, status="pending", message="Retiring the Entitle-governed Grafana…")
+
+
+async def _run_grafana_entitle(job_id: str, action: str, params: dict):
+    from ..services import entitle_grafana_service as eg
+
+    db = _get_db_session()
+    try:
+        job_service.set_running(db, job_id)
+
+        def _progress(pct, msg):
+            job_service.update_progress(db, job_id, pct, msg)
+
+        if action == "retire":
+            result = await eg.retire(progress=_progress)
+            if "NOT removed" in str(result):
+                job_service.set_failed(db, job_id, f"Retire incomplete: {result}")
+                return
+        else:
+            result = await eg.deploy_and_register(
+                endpoint_id=int(params["endpoint_id"]), stack_name=params["stack_name"],
+                public_host=params["public_host"], port=int(params["port"]),
+                private=bool(params.get("private")), progress=_progress)
+        job_service.set_completed(db, job_id, result)
+    except (eg.GrafanaEntitleError, PortainerError) as exc:
+        job_service.set_failed(db, job_id, str(exc))
+    except Exception as exc:
+        logger.exception("Unexpected error in grafana entitle %s", action)
         job_service.set_failed(db, job_id, f"Unexpected error: {exc}")
     finally:
         db.close()

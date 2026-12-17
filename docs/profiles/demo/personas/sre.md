@@ -80,11 +80,18 @@ just-in-time access.
 
 **Guide:** [Portainer: just-in-time access through Entitle](../../../cloud-services/portainer/entitle.md)
 
+### Grafana deployed for Entitle to govern
+
+One click deploys Grafana on a Portainer host and registers it in Entitle with a generated admin
+login, so access to dashboards is requested and approved there and removed with the grant.
+
+**Guide:** [Grafana governed by Entitle](../../../beyondtrust/entitle/grafana.md)
+
 ## What to enable
 
 **Kubernetes**, **Entitle** and **Privileged Remote Access**. Add **Password Safe** for the
-token-rotation card and **Portainer** for the container-platform card. The two Entitle cards
-need **Entitle resource registration**, and the Portainer one also needs **Cloud functions**.
+token-rotation card and **Portainer** for the container-platform card. The Entitle cards
+need **Entitle resource registration**, and the Portainer account card also needs **Cloud functions**.
 
 Kubernetes is estate-owned, so this focus **needs an estate instance**; on a
 [POV instance](../../pov/README.md) its cards report as unavailable by design.

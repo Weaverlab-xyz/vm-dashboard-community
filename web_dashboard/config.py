@@ -315,6 +315,11 @@ class Settings(BaseSettings):
     entitle_rancher_token_key: str = "api_token"  # (unused — see above)
     entitle_rancher_integration_id: str = ""      # set by register_rancher_in_entitle
     entitle_rancher_tfstate: str = ""             # terraform state for the Rancher integration (for deregister)
+    # Self-hosted Grafana deployed through Portainer and registered in Entitle (E10).
+    entitle_grafana_integration_id: str = ""
+    entitle_grafana_tfstate: str = ""             # terraform state for the Grafana integration (for deregister)
+    entitle_grafana_stack_name: str = ""          # Portainer stack to remove on retire
+    entitle_grafana_endpoint_id: str = ""         # Portainer environment the stack lives on
     # K8s Phase 4 (Feature D) — in-cluster Password Safe secret delivery via the
     # External Secrets Operator. The BeyondTrust ClusterSecretStore authenticates
     # with the configured Password Safe OAuth client (pscli_api_url / pscli_client_id
