@@ -1411,6 +1411,63 @@
             <p x-show="truncated" x-cloak class="text-xs text-gray-500">Showing the first rows only.</p>
           </div>
 
+          <!-- The policy write. One confirmed action: the policy is the tenant's, the groups
+               are chosen from lists the server built (the computer groups only the
+               assignable ones), and the server refuses a request that was not confirmed. -->
+          <div class="bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-4 space-y-3">
+            <div class="text-sm font-medium text-gray-800">Add an application to the policy</div>
+            <p x-show="!targets.enabled" x-cloak class="text-xs text-gray-500">
+              Off. Set the tenant's <strong>policy ID</strong> and <strong>assignable computer
+              group IDs</strong> under BeyondTrust tenants to turn this on.
+            </p>
+            <div x-show="targets.enabled" x-cloak class="space-y-3">
+              <p class="text-xs text-gray-500">
+                This changes what <strong>this customer's endpoints</strong> are allowed to run:
+                it edits the policy and then assigns the new revision to the computer group.
+              </p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select x-model="appForm.application_group_id" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                  <option value="">Application group…</option>
+                  <template x-for="g in targets.application_groups" :key="g.id">
+                    <option :value="g.id" x-text="g.name || g.id"></option>
+                  </template>
+                </select>
+                <select x-model="appForm.computer_group_id" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                  <option value="">Computer group to assign to…</option>
+                  <template x-for="g in targets.computer_groups" :key="g.id">
+                    <option :value="g.id" x-text="g.name || g.id"></option>
+                  </template>
+                </select>
+                <select x-model="appForm.type" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                  <option value="">Application type…</option>
+                  <template x-for="t in appTypes" :key="t"><option :value="t" x-text="t"></option></template>
+                </select>
+                <input type="text" x-model="appForm.description" placeholder="Description" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <input type="text" x-model="appForm.file_name" placeholder="File name (e.g. putty.exe)" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
+                <input type="text" x-model="appForm.sha256" placeholder="SHA-256" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
+                <input type="text" x-model="appForm.publisher" placeholder="Publisher" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <input type="text" x-model="appForm.product_name" placeholder="Product name" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+              </div>
+              <label class="flex items-start gap-2 text-sm text-gray-700">
+                <input type="checkbox" x-model="appForm.confirm" class="mt-1 rounded border-gray-300">
+                <span>I confirm: add this application to <strong x-text="groupName(targets.application_groups, appForm.application_group_id) || 'the chosen application group'"></strong>
+                  and assign the new policy revision to <strong x-text="groupName(targets.computer_groups, appForm.computer_group_id) || 'the chosen computer group'"></strong>.</span>
+              </label>
+              <button type="button" @click="addApplication()"
+                      :disabled="!appForm.confirm || !appForm.application_group_id || !appForm.computer_group_id || !appForm.type || adding"
+                      class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-50">
+                <span x-text="adding ? 'Applying…' : 'Add and assign'"></span>
+              </button>
+              <div x-show="appError" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="appError"></div>
+              <div x-show="appDone" x-cloak class="bg-green-50 border border-green-200 text-green-800 rounded-lg px-3 py-2 text-sm" x-text="appDone"></div>
+            </div>
+          </div>
+
           <!-- Install. The MSI is one the SE uploaded to Storage (the EPM API cannot hand it
                out); the enrollment arguments, with the installation key, are built on the
                server when the control-node agent fetches the run and are never in this page. -->
@@ -2036,12 +2093,40 @@ function povEpmwPanel(envId) {
   const columnsOf = rows => Array.from(new Set(rows.flatMap(r => Object.keys(r))));
   return {
     version: '', computers: [], policies: [], limit: 0, loading: false, error: '', _loaded: false,
+    targets: { enabled: false, application_groups: [], computer_groups: [] },
+    appTypes: ['exe', 'msi', 'ps1', 'bat', 'com', 'cpl', 'msc', 'reg', 'rpsc', 'rpss', 'unex', 'wsh'],
+    appForm: { application_group_id: '', computer_group_id: '', type: '', description: '', file_name: '',
+               sha256: '', publisher: '', product_name: '', command_line: '', confirm: false },
+    adding: false, appError: '', appDone: '',
     msiAssets: [], installVm: '', installAsset: '', installing: false, installError: '', installJob: '',
     open() {
       if (this._loaded) return;
       this._loaded = true;
       this.load();
       this.loadAssets();
+      this.loadTargets();
+    },
+    groupName(list, id) {
+      const g = (list || []).find(x => x.id === id);
+      return g ? (g.name || g.id) : '';
+    },
+    async loadTargets() {
+      try {
+        this.targets = (await API.get('/api/pov/managed/' + encodeURIComponent(envId) + '/epmw/policy-targets'))
+          || this.targets;
+      } catch (e) { this.targets = { enabled: false, application_groups: [], computer_groups: [] }; }
+    },
+    async addApplication() {
+      if (!this.appForm.confirm || this.adding) return;
+      this.adding = true; this.appError = ''; this.appDone = '';
+      try {
+        const r = (await API.post('/api/pov/managed/' + encodeURIComponent(envId) + '/epmw/applications',
+                                  this.appForm)) || {};
+        this.appDone = 'Added, and revision ' + (r.revision_id || '') + ' assigned.';
+        this.appForm.confirm = false;
+      } catch (e) {
+        this.appError = e.message;
+      } finally { this.adding = false; }
     },
     async loadAssets() {
       try {

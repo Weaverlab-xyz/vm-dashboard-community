@@ -116,7 +116,10 @@ OPTION_KEYS = {
     # The enrollment properties the agent MSI takes (`msiexec TENANTID= INSTALLATIONID=
     # GROUPID= SERVICEURI=`). None is a secret; the installation KEY is the tenant's second
     # encrypted column. `service_uri` defaults to the instance URL when blank.
-    "epmw": ("tenant_id", "installation_id", "group_id", "service_uri"),
+    # `policy_id` and `assignable_groups` switch the policy write on (slice 4): the one policy
+    # the API account is scoped to, and the computer group ids a revision may be assigned to.
+    "epmw": ("tenant_id", "installation_id", "group_id", "service_uri", "policy_id",
+             "assignable_groups"),
 }
 
 # Kinds whose credentials can be checked without side effects. PRA and Password Safe both
@@ -164,6 +167,8 @@ OPTION_LABELS = {
     "installation_id": "Installation ID (agent installer)",
     "group_id": "Computer group ID (agent installer)",
     "service_uri": "Service URI (agent installer)",
+    "policy_id": "Policy ID (the one policy to edit)",
+    "assignable_groups": "Assignable computer group IDs",
 }
 
 # What a blank field MEANS, for the options where blank is a real choice rather than an
@@ -179,6 +184,10 @@ OPTION_HINTS = {
     "tenant_id": "From the computer group's installation settings in the EPM console. "
                  "Only needed to install an agent.",
     "service_uri": "Leave blank to use the instance URL above.",
+    "policy_id": "Leave blank and the POV cannot edit a policy. The API account should be "
+                 "scoped to this one policy.",
+    "assignable_groups": "Comma-separated computer group IDs a policy revision may be "
+                         "assigned to. Blank turns policy editing off.",
     "workgroup": "Leave blank for \"Default Workgroup\", which is what a POV tenant "
                  "uses. Named, it must already exist in the tenant.",
     "linux_functional_account": "Leave blank and each POV creates its own, from the "

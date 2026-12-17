@@ -148,12 +148,11 @@ remove only.
 - **Does the change take effect on its own? Decided (D4): no.** A Policy Editor edit
   produces a new revision, and **the latest revision must be assigned to a computer group**;
   a group stays on its prior revision until then. So "add an application" is two writes:
-  the application definition, then `POST /v3/Groups/{id}/assignPolicyRevision` for the
+  the application definition, then `POST /v3/Groups/{id}/AssignPolicyRevision` for the
   revision the first returned (`revisionId`). That is a larger write against the customer's
   endpoints, so it is **one confirmed action naming the policy, the application group and
   the computer group**, never two separate buttons, and its audit entry records both
-  steps. The assign body shape, and whether a locked policy (`423`) can be assigned, are
-  unconfirmed.
+  steps. **The assign call, read from the API reference:** `POST /management-api/v3/Groups/{id}/AssignPolicyRevision`, `{id}` a group uuid, body `{"policyRevisionId": "<uuid>"}` (the only property; the spec marks nothing required), `200` returns a bare uuid string, `404` and `423` return ProblemDetails (no `401` or `400` is listed). Still unconfirmed: whether the edit's `revisionId` is the value to send, whether the edit makes a revision on its own or leaves a draft that needs publishing (the reference has `DiscardDraft` and `Upload ... AutoAssignToGroup` but no prose on either), and whether a locked policy (`423`) can be assigned. The edit body's casing is PascalCase in the examples but lowercase in the schema; send what a live call accepts.
 - The full application schema (the page was truncated) and which fields are required.
 - **PascalCase versus camelCase** in the body: the examples and the schema summary
   disagreed. Test with a real call.
@@ -295,11 +294,11 @@ settle.
 3. **Install the agent** (medium) — **built.** The tenant's second encrypted column (migration 0021), enrollment options, `epmw_enrollment_var`, `pov_epmw_agent` and `POST .../epmw/install`; it reuses the generated `win_package` play, so there is no new built-in play. The `epmw_enrollment_var` binding, a built-in play, the
    second encrypted column, and the Windows guest-step route. One MSI (D1) and the second
    column (D2) are decided, so this is unblocked.
-4. **Add an application to a group and assign the revision** (medium to large). The write
+4. **Add an application to a group and assign the revision** (medium to large) — **built, add only, never run live** (no delete yet). The write
    route (definition, then assign, as one confirmed action), its payload builder, the tenant's
    assignable-group allow-list and the audit entry, with delete; the two policy cards.
-   Unblocked by D4's answer, but **the assign call's shape needs one live call before it is
-   presented**.
+   Unblocked by D4's answer and the assign body above, but **one live edit-then-assign
+   call must confirm the revision hand-off and the edit casing before it is presented**.
 5. **Persona card and docs sweep** (small): the `itops` Windows card.
 6. *(Later, only if asked)* a baked-image Windows endpoint cell.
 
@@ -325,6 +324,6 @@ Taken as the recommended default, not yet confirmed by the user, and cheap to re
 - **D5: the SE builds the Workstyles and application groups in the console**, because no API
   edits a rule.
 
-Still open, for a live tenant rather than a decision: the assign call's body, whether a
+Still open, for a live tenant rather than a decision: whether the edit's `revisionId` is what the assign takes (its body is `{"policyRevisionId"}`), whether a
 console auto-approves a new computer, `/qn` and reboot behaviour, and the application
 payload's casing.

@@ -2,6 +2,10 @@
 
 GET  /api/pov/managed/{env_id}/epmw/overview   the instance version, its computers and its policies
 POST /api/pov/managed/{env_id}/epmw/install    queue the agent install on one Windows guest
+GET  /api/pov/managed/{env_id}/epmw/policy-targets   the application groups and the computer
+                                                     groups the tenant may assign
+POST /api/pov/managed/{env_id}/epmw/applications     add an application to a policy group and
+                                                     assign the revision (one confirmed action)
 
 Registered on ``api/pov.py``'s router, like ``pov_epml``, so the router-level gates apply
 and a POV the caller cannot see is a 404.
@@ -23,7 +27,8 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
-from ..services import bt_tenant_service, epmw_service, pov_env_service, pov_epmw_agent
+from ..services import (bt_tenant_service, epmw_service, pov_env_service, pov_epmw_agent,
+                        pov_epmw_policy)
 from ..services.epmw_service import EpmwError
 from .auth import get_current_user
 from .pov import _POV_WRITE_OWN, router
@@ -91,3 +96,90 @@ def install_epmw_agent(env_id: str, payload: InstallRequest,
         # values, upload the MSI, open the guest, press Rebuild control node.
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"job_id": job.id}
+
+
+@router.get("/managed/{env_id}/epmw/policy-targets")
+async def epmw_policy_targets(env_id: str, db: Session = Depends(get_db),
+                              current_user: User = Depends(get_current_user)):
+    """What the policy-edit form can choose from. Read-only.
+
+    ``enabled`` is false until the tenant names a policy and at least one assignable computer
+    group, and the computer groups returned are only the assignable ones, so the form cannot
+    offer a group the write would refuse.
+    """
+    target = await run_in_threadpool(_target, db, env_id)
+    tenant = await run_in_threadpool(_tenant, db, env_id)
+    policy_id = str(tenant.option("policy_id") or "").strip()
+    allowed = pov_epmw_policy.assignable_groups(tenant)
+    if not policy_id or not allowed:
+        return {"enabled": False, "application_groups": [], "computer_groups": []}
+    try:
+        app_groups = await epmw_service.list_application_groups(target, policy_id)
+        groups = await epmw_service.list_computer_groups(target)
+    except EpmwError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"enabled": True, "application_groups": app_groups,
+            "computer_groups": [g for g in groups if g["id"].lower() in allowed]}
+
+
+class ApplicationRequest(BaseModel):
+    """The one action. ``confirm`` must be true: the form shows the policy, the application
+    group and the computer group first, and the API refuses a request that skipped that."""
+    application_group_id: str
+    computer_group_id: str
+    type: str
+    description: str = ""
+    file_name: str = ""
+    sha256: str = ""
+    publisher: str = ""
+    product_name: str = ""
+    command_line: str = ""
+    confirm: bool = False
+
+
+def _tenant(db: Session, env_id: str):
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    try:
+        return pov_epmw_agent.tenant_for_env(db, env)
+    except pov_epmw_agent.PovEpmwError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _plan(db: Session, env_id: str, payload: "ApplicationRequest"):
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    ok, why = pov_env_service.may_act_on(env)
+    if not ok:
+        raise HTTPException(status_code=409, detail=why)
+    app = payload.model_dump(exclude={"application_group_id", "computer_group_id", "confirm"})
+    try:
+        return env, pov_epmw_policy.plan(
+            db, env, application_group_id=payload.application_group_id,
+            computer_group_id=payload.computer_group_id, application=app)
+    except pov_epmw_agent.PovEpmwError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/managed/{env_id}/epmw/applications", dependencies=_POV_WRITE_OWN)
+async def add_epmw_application(env_id: str, payload: ApplicationRequest,
+                               db: Session = Depends(get_db),
+                               current_user: User = Depends(get_current_user)):
+    """Add one application to the tenant's policy and assign the new revision to one allowed
+    computer group. The audit entry is written last, for success and failure alike."""
+    if not payload.confirm:
+        raise HTTPException(
+            status_code=400,
+            detail="confirm the policy, application group and computer group first: this "
+                   "changes what the customer's endpoints are allowed to run.")
+    env, p = await run_in_threadpool(_plan, db, env_id, payload)
+    result = await pov_epmw_policy.execute(p)
+    actor = getattr(current_user, "username", "") or ""
+    await run_in_threadpool(pov_epmw_policy.audit, db, env, p, result, actor=actor)
+    if result["error"]:
+        # 502, not 409: the request was valid and the instance refused it. The message says
+        # whether the application WAS added, which decides what the operator does next.
+        raise HTTPException(status_code=502, detail=result["error"])
+    return {"revision_id": result["revision_id"], "added": True, "assigned": True}
