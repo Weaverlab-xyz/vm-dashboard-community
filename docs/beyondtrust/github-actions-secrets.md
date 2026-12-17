@@ -66,7 +66,35 @@ environment. It does not show the token was minted *for this purpose*: a job can
 a token for any audience, and any of them would satisfy the trust. The condition closes
 that.
 
-### 3. Create the GitHub environment
+### 3. Grant the identity read access
+
+Registering the identity lets it **authenticate**. It does not let it **read** anything:
+until a Cedar policy grants an action, every call returns HTTP 403. The Pathfinder GUI has
+no screen for this, so create the policy with the IAM API, using an org-admin personal
+access token minted on the **Administration** site:
+
+```
+@siteId("<site GUID>")
+permit (
+  principal == Pathfinder::WorkloadIdentity::"<identity id>",
+  action == WorkloadCredentials::Action::"ReadSecret",
+  resource == WorkloadCredentials::Secret::"/cicd/dockerhub"
+);
+```
+
+Send it as raw `text/plain`:
+`PUT https://api.beyondtrust.io/site/<org id>/platform/iam/policies/<policy name>`.
+The answer is 202; poll the same URL until `status` is `ACTIVE`. A status of
+`WAITING_FOR_RESOURCE` means the secret path does not exist yet. The identity id is the
+one on the registration's detail page. A wrong id still goes `ACTIVE` and grants nothing,
+so a 403 after an `ACTIVE` policy means check the id first.
+
+Policies are shared across the whole organization, so create a new one and leave the
+others alone. Granting `Pathfinder::Action::"Viewer"` on `WorkloadCredentials::Product`
+instead would let the identity read every secret on the site; the narrow form above is
+the one to use.
+
+### 4. Create the GitHub environment
 
 In the repository's **Settings → Environments**, create the environment named in the
 registration. Under **Deployment branches and tags**, choose *Selected branches and
@@ -77,7 +105,7 @@ rule matches no tag, and every release is then refused deployment.
 This is also what bounds who can reach the secret. A branch that is not allowed to deploy
 to the environment never gets a token with the environment's `sub`.
 
-### 4. Set three repository variables
+### 5. Set three repository variables
 
 Under **Settings → Secrets and variables → Actions → Variables**. They are not secrets:
 
@@ -87,7 +115,7 @@ Under **Settings → Secrets and variables → Actions → Variables**. They are
 | `WLC_SERVICE_NAME` | the registration's Service Name |
 | `WLC_AUDIENCE` | the `aud` string from the claim condition |
 
-### 5. Fetch the secret in the workflow
+### 6. Fetch the secret in the workflow
 
 The job needs `permissions: id-token: write` and `environment: <name>`. The step requests
 the token for the audience, reads the secret, masks both values, and passes them on as
@@ -122,6 +150,7 @@ never echo the response body.
 |---|---|
 | HTTP 401, no detail | The runtime collapses site, scope, Service Name, audience and `sub` mismatches into one answer. Paste a token into Pathfinder's **Validate a token** tab: it names the claim that fails |
 | Validate says a claim is **not present** | The condition names a claim the token does not carry, usually the ID fields above |
+| HTTP 403 | The token was accepted but no Cedar policy grants `ReadSecret` on the secret (step 3), or the policy names the wrong identity id |
 | HTTP 404 | The folder or secret name is wrong, or the site has no such secret |
 | `jq` fails on `.secret.username` | The secret's keys are not the ones the step reads |
 | The job is refused before any step | The environment's deployment rule does not cover the ref. Check it is a **tag** rule |
