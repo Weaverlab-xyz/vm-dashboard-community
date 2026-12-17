@@ -405,6 +405,8 @@ async def build(db, *, job, agent) -> tuple:
     if enrollment:
         var, arguments, install_key = enrollment
         package_vars[var] = arguments
+        # The install task carries the key in its arguments: censor it, not only scrub it.
+        package_vars[ansible_local_service.WINPKG_NO_LOG_VAR] = True
         scrub.extend([arguments, install_key])
 
     # A routed cloud VM with no key named on the run: the keypair it was BUILT with, else

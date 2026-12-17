@@ -243,6 +243,41 @@ def test_the_bundle_binds_the_arguments_and_scrubs_the_key_and_refuses_without_a
     assert "scrub.extend([arguments, install_key])" in src
 
 
+def test_every_task_using_the_installer_arguments_is_no_log_when_the_run_says_so():
+    """The key rides in the arguments, so a task that reads them must censor itself when the
+    run binds installer_no_log. Walks both generated winpkg plays, not a string match."""
+    import yaml
+    from web_dashboard.services import ansible_local_service as als
+    plays = [als.generate_playbook_yaml("agent.msi"),
+             als.generate_remote_fetch_playbook_yaml("agent.msi")]
+
+    def tasks(items):
+        # Leaf tasks only: a block's own dict contains its children and would match them.
+        for t in items or []:
+            nested = [k for k in ("block", "rescue", "always") if k in t]
+            for key in nested:
+                yield from tasks(t[key])
+            if not nested:
+                yield t
+    for text in plays:
+        seen = 0
+        for play in yaml.safe_load(text):
+            for task in tasks(play.get("tasks")):
+                if als.WINPKG_ARGS_VAR in json.dumps(task):
+                    seen += 1
+                    assert als.WINPKG_NO_LOG_VAR in str(task.get("no_log")), task
+        assert seen == 1, "expected exactly one task reading the arguments"
+
+
+def test_the_epmw_bundle_sets_the_no_log_var_and_a_plain_run_does_not():
+    src = open(os.path.join(_ROOT, "web_dashboard", "services", "agent_ansible_bundle.py"),
+               encoding="utf-8").read()
+    assert "package_vars[ansible_local_service.WINPKG_NO_LOG_VAR] = True" in \
+        src.split("enrollment = _epmw_enrollment(db, meta)")[1].split("scrub.extend")[0]
+    # Only the enrollment branch sets it: other installs keep their errors visible.
+    assert src.count("WINPKG_NO_LOG_VAR") == 1
+
+
 def test_the_meta_key_is_registered_and_the_route_and_tab_are_wired():
     from web_dashboard.services import agent_ansible_meta as m
     assert "epmw_enrollment_var" in m.RUN_META_KEYS
