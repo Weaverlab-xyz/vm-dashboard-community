@@ -120,6 +120,7 @@ _FLAG_LABELS = {
     "mcp_server_enabled": "MCP Server",
     "agentcell_enabled": "Agent Demo Cell",
     "insights_enabled": "Identity Security Insights",
+    "epmw_enabled": "EPM for Windows",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",
@@ -583,6 +584,18 @@ _ITOPS = Persona(
             minutes=6,
             docs="beyondtrust/epml",
             requires_flags=("epml_enabled",),
+        ),
+        UseCase(
+            id="itops-epmw-endpoint-estate",
+            title="See the Windows endpoint estate and what the agent just did",
+            summary="The Windows computers and policies of the configured Endpoint "
+                    "Privilege Management instance, and its recent events with the "
+                    "application, user and Workstyle behind each — read-only, so the "
+                    "conversation about taking local admin away starts from real endpoints.",
+            target="/epmw",
+            minutes=6,
+            docs="preview/epmw",
+            requires_flags=("epmw_enabled",),
         ),
         UseCase(
             id="itops-vdi-support",

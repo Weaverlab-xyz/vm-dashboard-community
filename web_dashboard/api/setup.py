@@ -1365,6 +1365,19 @@ class InsightsFeatureConfig(BaseModel):
     insights_auth_mode: str = "workload"
     insights_workload_service_name: str = ""
 
+class EpmwFeatureConfig(BaseModel):
+    """EPM for Windows (preview) -- the demo instance's own connection to an EPM-W instance.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns ``epmw_enabled``;
+    this panel holds the connection. It is an OAuth API account (client id + secret) on the
+    instance's own host, not a PAT and not workload identity. ``epmw_client_secret`` is in
+    ``SECRET_KEYS``, so the panel never returns it and an untouched box leaves it alone.
+    """
+    epmw_base_url: str = ""         # https://<tenant>-services.pm.beyondtrustcloud.com
+    epmw_client_id: str = ""
+    epmw_client_secret: str = ""
+
+
 class PovUiRobotFeatureConfig(BaseModel):
     """The one shared login the POV UI robot (a Playwright browser on the control node) signs
     in with, for every POV: a local Pathfinder account that administers the POV tenants.
@@ -2558,6 +2571,7 @@ _FEATURE_MODELS = {
     "cert_lab": CertLabFeatureConfig,
     "spire_lab": SpireLabFeatureConfig,
     "insights": InsightsFeatureConfig,
+    "epmw": EpmwFeatureConfig,
     "workload_credentials": WorkloadCredentialsFeatureConfig,
     "bt_platform_identity": BtPlatformIdentityFeatureConfig,
     "pov_ui_robot":   PovUiRobotFeatureConfig,
@@ -2575,7 +2589,7 @@ _FEATURE_MODELS = {
 # present, a job with no schedule behaves exactly as it always did, and an enable toggle
 # would be a switch with one position.
 _CONFIG_ONLY_FEATURES = {"vdesktops", "multi_region", "oidc", "worker",
-                         "cert_lab", "spire_lab", "directories", "insights",
+                         "cert_lab", "spire_lab", "directories", "insights", "epmw",
                          "bt_platform_identity", "spiffe",
                          "change_windows", "pov_ui_robot"}
 
@@ -3192,6 +3206,15 @@ _PREVIEW_FLAGS = {
         "public API, using this dashboard's own workload identity (a Personal Access "
         "Token is the fallback). Read-only, administrators only. Needs the Insights "
         "product added to the platform identity's Product Scopes in Pathfinder."),
+    # Preview because no call has been made against a live instance: the list shapes and the
+    # event fields are read defensively (docs/design/epm-windows.md). Off means no route
+    # exists and nothing else changes. Read-only here: installing the agent and editing a
+    # policy are POV features, which use a per-customer tenant and not these settings.
+    "epmw_enabled": (
+        "EPM for Windows",
+        "Preview. Read the computers, policies and recent events of a BeyondTrust Endpoint "
+        "Privilege Management for Windows instance, over its Management API, with an API "
+        "account you create in its console. Read-only, administrators only."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "
@@ -3217,6 +3240,7 @@ _PREVIEW_FLAG_CONFIG = {
     "directories_enabled": "directories",
     "spire_lab_enabled": "spire_lab",
     "insights_enabled": "insights",
+    "epmw_enabled": "epmw",
 }
 
 

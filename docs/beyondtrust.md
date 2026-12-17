@@ -72,8 +72,9 @@ back to a previous image is a no-op.
 Two more products reach a **customer's own site** instead of this install's, and have no
 product flag of their own:
 
-- **EPM for Windows** is registered only as a tenant (a customer's instance) and used on a
-  POV. See [EPM for Windows](beyondtrust/epmw.md).
+- **EPM for Windows** is a tenant (a customer's instance) used on a POV, and a preview
+  (`epmw_enabled`, estate-only) for this install's own instance. See
+  [EPM for Windows](beyondtrust/epmw.md) and [EPM for Windows preview](preview/epmw.md).
 - **Identity Security Insights** is a preview (`insights_enabled`, estate-only) for this
   install's own site, and a fourth product on a POV through a tenant. See
   [Identity Security Insights](preview/insights.md).
