@@ -203,6 +203,20 @@ finding in the new file and fails CI, while the old entry goes stale. `split_mod
 its source file has baselined findings; move those entries to the new file in the same PR (the
 baseline has no line numbers, so check which ones belong to the block).
 
+Expect the `diff-coverage` check (see [Other checks CI runs](#other-checks-ci-runs)) to ask for
+a new test file. It excuses moved lines but not the `_az.NAME` rewrites, and the existing tests
+often never run the moved code: callers' tests replace these functions whole, and some tests
+only read their source. The `gcp_service` and `aws_service` splits added several
+(`tests/test_aws_vpc.py`, `tests/test_aws_ssm.py`, ...), and they share a shape:
+- **A fake cloud client**, returned by the shared client helper patched **on the original
+  module** (`aws_service._get_ec2 = fake`), with the code called through the original's name.
+  The test then also proves that a patch on the original still reaches the moved code.
+- **The SDK's real error types** (botocore's `ClientError`), so the error handling runs as
+  it does in production.
+- **A planted fault.** Replace one `_az.NAME` with a direct import and check that both the
+  new tests and `test_service_split` fail. If a plant only reorders lines, delete
+  `__pycache__` first: a same-size file rewritten within the second keeps its stale bytecode.
+
 ## What to avoid
 
 - Adding dependencies to [web_dashboard/requirements.txt](web_dashboard/requirements.txt)

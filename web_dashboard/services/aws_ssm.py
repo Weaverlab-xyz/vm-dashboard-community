@@ -31,10 +31,10 @@ async def get_ssm_parameter(region: str, name: str) -> str:
     """Read an SSM parameter value (used to resolve the ECS-optimized AMI id)."""
     try:
         return await _az._to_thread(_get_ssm_parameter_sync, region, name)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to read SSM parameter {name}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to read SSM parameter {name}: {e}") from e
 
 
 def _run_ssm_command_sync(region: str, instance_id: str, commands: list,
@@ -100,10 +100,10 @@ async def ssm_send_document(region: str, instance_id: str, document: str,
     try:
         return await _az._to_thread(_run_ssm_document_sync, region, instance_id, document,
                                 parameters, timeout, poll_interval, comment)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"SSM SendCommand ({document}) to {instance_id} failed: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"SSM SendCommand ({document}) to {instance_id} failed: {e}") from e
 
 
 def _ssm_ping_status_sync(region: str, instance_id: str) -> str:
@@ -148,10 +148,10 @@ async def ssm_send_command(region: str, instance_id: str, commands: list, *,
     try:
         return await _az._to_thread(
             _run_ssm_command_sync, region, instance_id, commands, timeout, poll_interval)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"SSM SendCommand to {instance_id} failed: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"SSM SendCommand to {instance_id} failed: {e}") from e
 
 
 # ── SSM interface VPC-endpoint primitives (on-demand private-subnet SSM; see
@@ -197,10 +197,10 @@ async def ensure_ssm_vpce_security_group(region: str, *, vpc_id: str, vpc_cidr: 
     """Find-or-create the SSM-endpoint SG (443 ingress from ``vpc_cidr``)."""
     try:
         return await _az._to_thread(_ensure_ssm_vpce_security_group_sync, region, vpc_id, vpc_cidr, name)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to ensure SSM endpoint security group: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to ensure SSM endpoint security group: {e}") from e
 
 
 def _find_ssm_endpoints_sync(region: str, vpc_id: str, service_names: list) -> dict:
@@ -219,10 +219,10 @@ async def find_ssm_endpoints(region: str, *, vpc_id: str, service_names: list) -
     """Return {service_name: {endpoint_id, state}} for the given VPC + service names."""
     try:
         return await _az._to_thread(_find_ssm_endpoints_sync, region, vpc_id, service_names)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to list VPC endpoints: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to list VPC endpoints: {e}") from e
 
 
 def _count_vpc_lambdas_sync(region: str, vpc_id: str) -> int:
@@ -246,10 +246,10 @@ async def count_vpc_lambdas(region: str, *, vpc_id: str) -> int:
     because the sandbox script creates these functions, so no local row would exist."""
     try:
         return await _az._to_thread(_count_vpc_lambdas_sync, region, vpc_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to list Lambda functions: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to list Lambda functions: {e}") from e
 
 
 def _create_ssm_endpoint_sync(region: str, vpc_id: str, service_name: str, subnet_id: str,
@@ -283,10 +283,10 @@ async def create_ssm_endpoint(region: str, *, vpc_id: str, service_name: str, su
         return await _az._to_thread(
             _create_ssm_endpoint_sync, region, vpc_id, service_name, subnet_id,
             security_group_ids, name_tag)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to create VPC endpoint {service_name}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to create VPC endpoint {service_name}: {e}") from e
 
 
 def _delete_ssm_endpoints_sync(region: str, endpoint_ids: list) -> None:
@@ -311,10 +311,10 @@ async def delete_ssm_endpoints(region: str, endpoint_ids: list) -> None:
     """Delete VPC endpoints and wait for their ENIs to clear."""
     try:
         await _az._to_thread(_delete_ssm_endpoints_sync, region, endpoint_ids)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to delete VPC endpoints: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to delete VPC endpoints: {e}") from e
 
 
 def _delete_security_group_sync(region: str, sg_id: str) -> None:
@@ -342,10 +342,10 @@ async def delete_security_group(region: str, sg_id: str) -> None:
     DependencyViolation while endpoint ENIs finish detaching)."""
     try:
         await _az._to_thread(_delete_security_group_sync, region, sg_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to delete security group {sg_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to delete security group {sg_id}: {e}") from e
 
 
 # Bound LAST on purpose. `_az` is only used at call time, and binding it here, after

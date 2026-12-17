@@ -142,10 +142,10 @@ async def run_ec2_container_node(
             _run_ec2_container_node_sync, region, ami_id, instance_type, subnet_id,
             security_group_ids, user_data, name_tag, purpose, root_disk_gb, public_ip,
         )
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to launch the {purpose} node: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to launch the {purpose} node: {e}") from e
 
 
 def _format_container_node(inst: dict, purpose: str) -> dict:
@@ -195,10 +195,10 @@ async def list_ec2_container_nodes(region: str, purpose: str) -> list:
     """Every managed container node of ``purpose`` in ``region`` (tag query)."""
     try:
         return await _az._to_thread(_list_ec2_container_nodes_sync, region, purpose)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to list {purpose} nodes: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to list {purpose} nodes: {e}") from e
 
 
 _NODE_READY_TIMEOUT_S = 240
@@ -254,10 +254,10 @@ async def find_node_data_volume(region: str, name: str) -> dict:
     """
     try:
         return await _az._to_thread(_find_node_data_volume_sync, region, name)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to look up the data volume {name}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to look up the data volume {name}: {e}") from e
 
 
 def _ensure_node_data_volume_sync(region: str, name: str, az: str, size_gb: int) -> dict:
@@ -284,10 +284,10 @@ async def ensure_node_data_volume(region: str, *, name: str, az: str,
     """Find-or-create the node's durable data volume in ``az``."""
     try:
         return await _az._to_thread(_ensure_node_data_volume_sync, region, name, az, size_gb)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to ensure the data volume {name}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to ensure the data volume {name}: {e}") from e
 
 
 def _attach_node_data_volume_sync(region: str, volume_id: str, instance_id: str,
@@ -316,10 +316,10 @@ async def attach_node_data_volume(region: str, *, volume_id: str, instance_id: s
     try:
         await _az._to_thread(_attach_node_data_volume_sync, region, volume_id,
                          instance_id, device)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to attach the data volume {volume_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to attach the data volume {volume_id}: {e}") from e
 
 
 def _delete_node_data_volume_sync(region: str, volume_id: str) -> None:
@@ -341,10 +341,10 @@ async def delete_node_data_volume(region: str, volume_id: str) -> None:
     """
     try:
         await _az._to_thread(_delete_node_data_volume_sync, region, volume_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to delete the data volume {volume_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to delete the data volume {volume_id}: {e}") from e
 
 
 # Bound LAST on purpose. `_az` is only used at call time, and binding it here, after

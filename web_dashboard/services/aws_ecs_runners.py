@@ -237,10 +237,10 @@ async def run_ecs_ansible_task(
         )
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to run ECS Ansible task: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to run ECS Ansible task: {e}") from e
 
 
 # ── ECS Kubernetes runner ─────────────────────────────────────────────────────
@@ -412,10 +412,10 @@ async def run_ecs_k8s_task(
         )
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to run ECS k8s task: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to run ECS k8s task: {e}") from e
 
 
 # ── ECS Ansible localhost runner (Kubernetes-cluster / cloud-database targets) ──
@@ -582,10 +582,10 @@ async def run_ecs_ansible_local_task(
         )
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to run ECS ansible-local task: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to run ECS ansible-local task: {e}") from e
 
 # ── Generic Docker Compose → ECS Fargate task ────────────────────────────────
 
@@ -708,10 +708,10 @@ async def deploy_compose_ecs(
         )
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to deploy compose to ECS: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to deploy compose to ECS: {e}") from e
 
 
 # Bound LAST on purpose. `_az` is only used at call time, and binding it here, after
