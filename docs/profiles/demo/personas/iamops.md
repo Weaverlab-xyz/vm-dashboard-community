@@ -91,6 +91,15 @@ they enforce on everyone else.
 
 **Guide:** [Entitle dashboard permissions](../../../beyondtrust/entitle/dashboard-permissions.md)
 
+### An Entra administrative role for an hour
+
+Request Security Reader, or another Entra directory role, in Entitle and have it assigned when
+approved and removed when the grant ends. This is a role on the directory itself, not membership of
+a group. The Microsoft 365 admin center integration is made in Entitle; the dashboard links the
+Entra directory.
+
+**Guide:** [Entra administrative roles through Entitle](../../../beyondtrust/entitle/entra-admin-roles.md)
+
 ### Who holds more privilege than they were ever granted
 
 Open **Insights → Identities**. Each identity shows its **true** privilege beside its **direct**
@@ -117,7 +126,8 @@ Turn on **Directories** under Preview features. Then add:
 - **Password Safe** for the first two cards;
 - **Configuration Management** and **Remote agents** for the audit card, with agent 2.8.0 or
   later on the domain's network;
-- **Entitle user JIT** for the last card.
+- **Entitle user JIT** for the last card;
+- **Entitle** for the Entra administrative role card.
 
 **This focus needs an estate instance:** Directories is estate-owned, so most of these cards are masked on a
 [POV instance](../../pov/README.md). Directories builds billing domain controllers and

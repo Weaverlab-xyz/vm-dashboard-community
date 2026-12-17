@@ -243,7 +243,7 @@ already builds or can stand up:
 7. **E6, E7** guidance and one reference page (E7 is now complete: §1 is the full list).
 8. **E8** the Entitle audit feed (adds an inbound endpoint).
 9. **E1** BeyondTrust products as Entitle integrations (demoted, but its measurement is done).
-10. **E12** authenticate to Entitle with a Pathfinder workload identity instead of a stored key (not yet read; see E12).
+10. **E12** authenticate to Entitle with a Pathfinder workload identity (REST half already built; the Terraform provider is the open half; see E12).
 
 ### E1. Register the dashboard's own BeyondTrust products as Entitle integrations (demoted to last in v3; requirements confirmed)
 
@@ -441,7 +441,10 @@ reach" trap as every private target. Entitle's page says nothing about Grafana v
 limits. Pick one app first; **Grafana is simpler** (one admin login, no plugin). Cannot be
 verified without a live Entitle tenant and a reachable instance.
 
-### E11. Entra administrative roles (new in v3)
+### E11. Entra administrative roles (new in v3) — **guided page and card built**
+
+Built: `docs/beyondtrust/entitle/entra-admin-roles.md` and the IAM operator card
+`iamops-entra-admin-role-jit`. Guided only: the dashboard creates nothing. Not run against a tenant.
 
 Entitle's Azure integration lists admin roles, and the **Microsoft 365 admin center** page
 governs Entra admin roles directly (`RoleManagement.ReadWrite.Directory`), reusing the Entra
@@ -451,26 +454,21 @@ a card "an hour of *Security Reader* in Entra" is mostly doc and wiring, and **t
 permission is a standing high-privilege one on the customer's Entra** (the app can assign
 directory roles). Treat it as guided setup, never automatic, like E2.
 
-### E12. Authenticate to Entitle with a Pathfinder workload identity (new, from the user)
+### E12. Authenticate to Entitle with a Pathfinder workload identity (new, from the user) — **REST half already built**
 
-The user notes that the Entitle API can use **workload identity on Pathfinder**. Today the
-dashboard holds a stored key: `entitle_api_key` (the Terraform provider key, which outranks
-`entitle_api_token`), and a 401 means rotating both. A workload-identity path could remove that
-stored secret. The platform identity already covers Entitle in part (see the workload-credentials
-work), so some plumbing exists.
+The user notes that the Entitle API can use workload identity on Pathfinder. **The dashboard
+already does this for its own REST calls:** `entitle_public_api` honours `entitle_auth_mode =
+workload` through `bt_platform_identity` (the Entitle gateway path is a guess, a panel field, and
+unverified against a live tenant; see `docs/beyondtrust/platform-identity.md`). Customer tenants stay
+on their own token by design.
 
-**Not yet read or verified, so nothing here is a recommendation yet:**
+**What it does not cover is the Terraform provider.** Every registration this plan discusses
+(`register_*` in `entitle_registration_service`) goes through the `entitleio/entitle` provider,
+which `bt_platform_identity` documents as accepting only a key. So the stored `entitle_api_key`
+is still needed for registration even with workload auth on.
 
-- Whether the identity authenticates the Entitle **REST API**, the **`entitleio/entitle` Terraform
-  provider** (which takes an API key today), or both. If the provider cannot take a token, registration
-  would still need a key, or a short-lived one minted from the identity.
-- Whether Entitle's own Cedar grants are needed. A new registration on Pathfinder authenticates but
-  returns 403 until it has the right grants, so this is likely.
-- What Entitle's documentation says. Read that page before designing anything, and ask the user for
-  the link if it is not in the sitemap.
-
-Effort is unknown until those are answered. It is a replacement for a stored secret, so a
-fallback to the existing key must stay until it is proven on a tenant.
+Open, and the only real E12 work: whether the provider can be given a token minted from the identity
+(or a short-lived key), and what Entitle's documentation says. Until then, nothing to build.
 
 ## 5. Constraints that apply to every slice
 
