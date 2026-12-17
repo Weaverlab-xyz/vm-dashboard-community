@@ -406,10 +406,10 @@ async def get_ssh_key_secrets(region: str, prefix: str) -> list:
     """Return all Secrets Manager secrets whose names start with *prefix*."""
     try:
         return await _to_thread(_list_ssh_key_secrets_sync, region, prefix)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to list SSH key secrets: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to list SSH key secrets: {e}") from e
 
 
 def _list_secret_names_sync(region: str) -> list:
@@ -432,10 +432,10 @@ async def list_secret_names(region: str) -> list:
     per-launch SSH-key-secret override picker."""
     try:
         return await _to_thread(_list_secret_names_sync, region)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to list secrets: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to list secrets: {e}") from e
 
 
 def _get_ssh_public_key_from_secret_sync(region: str, secret_name: str) -> dict:
@@ -462,10 +462,10 @@ async def get_ssh_public_key_from_secret(region: str, secret_name: str) -> dict:
         return await _to_thread(_get_ssh_public_key_from_secret_sync, region, secret_name)
     except AWSError:
         raise
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to retrieve SSH key secret '{secret_name}': {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to retrieve SSH key secret '{secret_name}': {e}") from e
 
 
 async def get_ssh_private_key_from_secret(region: str, secret_name: str) -> str:
@@ -917,6 +917,8 @@ async def launch_instance(
             iam_instance_profile, os_type, workgroup,
             correlation_tag, key_name, user_data,
         )
+    except NoCredentialsError:
+        raise AWSError("AWS credentials not configured.")
     except (ClientError, BotoCoreError) as e:
         msg = str(e)
         low = msg.lower().replace(" ", "")
@@ -950,18 +952,16 @@ async def launch_instance(
                 "'instance-profile/'."
             )
         raise AWSError(f"Failed to launch instance: {msg}") from e
-    except NoCredentialsError:
-        raise AWSError("AWS credentials not configured.")
 
 
 async def terminate_instance(region: str, instance_id: str) -> dict:
     """Terminate an EC2 instance."""
     try:
         return await _to_thread(_terminate_instance_sync, region, instance_id)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to terminate instance {instance_id}: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to terminate instance {instance_id}: {e}") from e
 
 
 # ── Moved to aws_ssm.py ──
@@ -1034,10 +1034,10 @@ async def find_instances_by_tag(region: str, *, name_tag: str, states: list) -> 
     the host's ephemeral egress IP — used to whitelist it in the Rancher firewall)."""
     try:
         return await _to_thread(_find_instances_by_tag_sync, region, name_tag, states)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to list instances by tag: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to list instances by tag: {e}") from e
 
 
 def _find_instances_by_name_tags_sync(region: str, name_tags: list, states: list) -> dict:
@@ -1077,10 +1077,10 @@ async def find_instances_by_name_tags(region: str, *, name_tags: list, states: l
     try:
         return await _to_thread(_find_instances_by_name_tags_sync, region,
                                 list(name_tags), states)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to list instances by name tag: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to list instances by name tag: {e}") from e
 
 
 # ── Moved to aws_vpc.py ──
@@ -1241,10 +1241,10 @@ async def set_workgroup_tag(region: str, instance_id: str, workgroup: str) -> No
     """
     try:
         await _to_thread(_set_workgroup_tag_sync, region, instance_id, workgroup)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to set Workgroup tag on {instance_id}: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to set Workgroup tag on {instance_id}: {e}") from e
 
 
 def _update_tags_sync(region: str, instance_id: str, add: dict, remove: list) -> tuple:
@@ -1288,10 +1288,10 @@ async def update_tags(region: str, instance_id: str, add: dict, remove: list) ->
         return await _to_thread(_update_tags_sync, region, instance_id, add, remove)
     except AWSError:
         raise
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to update tags on {instance_id}: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to update tags on {instance_id}: {e}") from e
 
 
 def _set_desktop_pool_tag_sync(region: str, instance_id: str, pool_name: str) -> None:
@@ -1316,10 +1316,10 @@ async def set_desktop_pool_tag(region: str, instance_id: str, pool_name: str) ->
     """
     try:
         await _to_thread(_set_desktop_pool_tag_sync, region, instance_id, pool_name)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to set desktop_pool tag on {instance_id}: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to set desktop_pool tag on {instance_id}: {e}") from e
 
 
 # ── Budgets (services/provider_budget.py decides WHAT; these only carry it) ────
@@ -1344,10 +1344,10 @@ async def account_id() -> str:
     """The account these credentials belong to. Budgets are keyed on it."""
     try:
         return await _to_thread(_account_id_sync)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Could not resolve the AWS account id: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Could not resolve the AWS account id: {e}") from e
 
 
 def _from_aws(budget: dict, subscribers: list) -> dict:
@@ -1387,10 +1387,10 @@ async def get_budget(account: str, name: str):
     """The named budget in the provider-neutral shape, or ``None`` when it does not exist."""
     try:
         return await _to_thread(_get_budget_sync, account, name)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Could not read AWS budget '{name}': {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Could not read AWS budget '{name}': {e}") from e
 
 
 def _budget_payload(want: dict) -> dict:
@@ -1440,10 +1440,10 @@ async def put_budget(account: str, want: dict, exists: bool) -> str:
     """Create or update the budget. Returns "created" or "updated"."""
     try:
         return await _to_thread(_put_budget_sync, account, want, exists)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Could not write AWS budget '{want.get('name')}': {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Could not write AWS budget '{want.get('name')}': {e}") from e
 
 
 # ── Network options (for deploy form dropdowns) ────────────────────────────────
@@ -1505,10 +1505,10 @@ async def get_network_options(region: str) -> dict:
     """Return dropdowns for the deploy form: subnets, security groups, instance types."""
     try:
         return await _to_thread(_get_network_options_sync, region)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to fetch network options: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to fetch network options: {e}") from e
 
 
 # ── RDS options (for the cloud-databases provision form) ──────────────────────
@@ -1586,10 +1586,10 @@ async def get_db_options(region: str) -> dict:
     groups, and security groups in the given region."""
     try:
         return await _to_thread(_get_db_options_sync, region)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to fetch database options: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to fetch database options: {e}") from e
 
 
 # ── ECS client (the gateway task moved to aws_jumpoint.py) ────────────────────
@@ -1635,10 +1635,10 @@ async def describe_instance_detail(region: str, instance_id: str) -> dict:
     """Return subnet_id and security_group_ids for a running instance."""
     try:
         return await _to_thread(_describe_instance_detail_sync, region, instance_id)
-    except (ClientError, BotoCoreError) as e:
-        raise AWSError(f"Failed to describe instance {instance_id}: {e}") from e
     except NoCredentialsError:
         raise AWSError("AWS credentials not configured.")
+    except (ClientError, BotoCoreError) as e:
+        raise AWSError(f"Failed to describe instance {instance_id}: {e}") from e
 
 
 # ── Moved to aws_image_promote.py ──

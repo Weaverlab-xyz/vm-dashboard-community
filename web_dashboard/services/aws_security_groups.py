@@ -110,10 +110,10 @@ async def ensure_node_security_group(
             _ensure_node_security_group_sync, region, vpc_id, name,
             list(ports), list(source_cidrs), acme_open,
         )
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to apply ingress for {name}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to apply ingress for {name}: {e}") from e
 
 
 def _release_node_security_group_sync(region: str, vpc_id: str, name: str) -> bool:
@@ -157,8 +157,6 @@ async def release_node_security_group(region: str, *, vpc_id: str, name: str) ->
     except (_az.ClientError, _az.BotoCoreError) as e:
         _az.logger.warning("node SG %s: delete failed (continuing): %s", name, e)
         return False
-    except _az.NoCredentialsError:
-        raise _az.AWSError("AWS credentials not configured.")
 
 
 # ── OT demo cell: Purdue zoning, expressed as security groups ────────────────
@@ -328,10 +326,10 @@ async def ensure_ot_zone_security_group(
     try:
         return await _az._to_thread(_ensure_ot_zone_security_group_sync, region, vpc_id,
                                 name, list(ingress), list(egress))
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to apply the OT zone {name}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to apply the OT zone {name}: {e}") from e
 
 
 def _set_instance_security_groups_sync(region: str, instance_id: str,
@@ -361,10 +359,10 @@ async def set_instance_security_groups(region: str, *, instance_id: str,
     try:
         return await _az._to_thread(_set_instance_security_groups_sync, region,
                                 instance_id, list(group_ids))
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to set security groups on {instance_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to set security groups on {instance_id}: {e}") from e
 
 
 async def delete_ot_zone_security_group(region: str, *, vpc_id: str, name: str) -> bool:
@@ -390,10 +388,10 @@ async def find_security_group_id(region: str, *, vpc_id: str, name: str) -> Opti
     """Return the id of the SG named ``name`` in ``vpc_id`` (or None)."""
     try:
         return await _az._to_thread(_find_security_group_id_sync, region, vpc_id, name)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to look up security group {name}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to look up security group {name}: {e}") from e
 
 
 # ── Inbound access to an instance the dashboard already launched ──────────────
@@ -483,11 +481,11 @@ async def ensure_instance_inbound_rule(region: str, instance_id: str, *, ports: 
             list(ports), list(source_cidrs))
     except _az.AWSError:
         raise
+    except _az.NoCredentialsError:
+        raise _az.AWSError("AWS credentials not configured.")
     except (_az.ClientError, _az.BotoCoreError) as e:
         raise _az.AWSError(
             f"Failed to apply inbound rule for instance {instance_id}: {e}") from e
-    except _az.NoCredentialsError:
-        raise _az.AWSError("AWS credentials not configured.")
 
 
 # Bound LAST on purpose. `_az` is only used at call time, and binding it here, after

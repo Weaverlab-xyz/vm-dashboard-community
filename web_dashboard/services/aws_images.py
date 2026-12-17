@@ -46,10 +46,10 @@ async def list_amis(region: str) -> list:
     """Return all AMIs owned by the account."""
     try:
         return await _az._to_thread(_list_amis_sync, region)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to list AMIs: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured. Check ~/.aws/credentials or environment variables.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to list AMIs: {e}") from e
 
 
 # OS-family → newest-AMI resolution for the Packer "Build Image" path. The GCP
@@ -108,10 +108,10 @@ async def find_ami_by_family(region: str, family: str) -> dict:
         return await _az._to_thread(_find_ami_by_family_sync, region, family)
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to resolve {family} AMI: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to resolve {family} AMI: {e}") from e
 
 
 # ── Community AMI search ──────────────────────────────────────────────────────
@@ -181,10 +181,10 @@ async def search_community_amis(region: str, os_filter: Optional[str] = None) ->
     """Return free-tier-compatible community AMIs (Amazon Linux, Ubuntu, Debian)."""
     try:
         return await _az._to_thread(_search_community_amis_sync, region, os_filter)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to search community AMIs: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to search community AMIs: {e}") from e
 
 
 def _copy_ami_sync(
@@ -223,10 +223,10 @@ async def copy_ami(
     """Copy a community AMI into the account. Returns the new AMI ID."""
     try:
         return await _az._to_thread(_copy_ami_sync, region, source_ami_id, name, description)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to copy AMI {source_ami_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to copy AMI {source_ami_id}: {e}") from e
 
 
 def _get_ami_status_sync(region: str, ami_id: str) -> dict:
@@ -248,10 +248,10 @@ async def get_ami_status(region: str, ami_id: str) -> dict:
     """Poll the state of an AMI (used during copy to check for 'available')."""
     try:
         return await _az._to_thread(_get_ami_status_sync, region, ami_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to get AMI status for {ami_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to get AMI status for {ami_id}: {e}") from e
 
 
 def _describe_ami_sync(region: str, ami_id: str) -> dict:
@@ -274,8 +274,6 @@ async def describe_ami(region: str, ami_id: str) -> dict:
         return await _az._to_thread(_describe_ami_sync, region, ami_id)
     except (_az.ClientError, _az.BotoCoreError) as e:
         return {"name": ami_id, "description": ""}
-    except _az.NoCredentialsError:
-        raise _az.AWSError("AWS credentials not configured.")
 
 
 def _deregister_ami_sync(region: str, ami_id: str,
@@ -321,10 +319,10 @@ async def deregister_ami(region: str, ami_id: str) -> list[str]:
         return await _az._to_thread(_deregister_ami_sync, region, ami_id)
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to deregister AMI {ami_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to deregister AMI {ami_id}: {e}") from e
 
 
 # ── Re-registering an AMI (rename, ENA, block-device fixes) ───────────────────
@@ -437,10 +435,10 @@ async def enable_ena_support(region: str, ami_id: str) -> str:
         return await _az._to_thread(_register_with_ena_sync, region, ami_id)
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to enable ENA on {ami_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to enable ENA on {ami_id}: {e}") from e
 
 
 # ── Create image from running instance ────────────────────────────────────────
@@ -485,10 +483,10 @@ async def create_image_from_instance(
         return await _az._to_thread(
             _create_image_sync, region, instance_id, name, description, no_reboot
         )
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to create image from {instance_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to create image from {instance_id}: {e}") from e
 
 
 # Bound LAST on purpose. `_az` is only used at call time, and binding it here, after

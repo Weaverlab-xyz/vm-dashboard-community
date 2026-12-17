@@ -49,10 +49,10 @@ async def run_container_instance(
             _run_container_instance_sync, region, ami_id, instance_type, subnet_id,
             security_group_ids, instance_profile, user_data, name_tag,
         )
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to launch container instance: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to launch container instance: {e}") from e
 
 
 def _ensure_task_definition_sync(
@@ -246,20 +246,20 @@ async def run_ecs_jumpoint_task(
             deploy_key, cpu, memory, execution_role_arn, image, launch_type,
             host_instance_id,
         )
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to start ECS Jumpoint task: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to start ECS Jumpoint task: {e}") from e
 
 
 async def stop_ecs_jumpoint_task(region: str, cluster: str, task_arn: str) -> None:
     """Stop a running ECS Jumpoint task."""
     try:
         await _az._to_thread(_stop_ecs_task_sync, region, cluster, task_arn)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to stop ECS task {task_arn}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to stop ECS task {task_arn}: {e}") from e
 
 
 def _list_container_instances_sync(region: str, cluster: str) -> list:
@@ -278,10 +278,10 @@ async def list_container_instances(region: str, cluster: str) -> list:
     used to poll for the Jumpoint host coming online before running the task."""
     try:
         return await _az._to_thread(_list_container_instances_sync, region, cluster)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to list container instances: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to list container instances: {e}") from e
 
 
 # ── ECS task listing ──────────────────────────────────────────────────────────
@@ -307,10 +307,10 @@ async def list_ecs_tasks(region: str, cluster: str, include_stopped: bool = Fals
     """List ECS tasks in the given cluster."""
     try:
         return await _az._to_thread(_list_ecs_tasks_sync, region, cluster, include_stopped)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to list ECS tasks: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to list ECS tasks: {e}") from e
 
 
 # Bound LAST on purpose. `_az` is only used at call time, and binding it here, after

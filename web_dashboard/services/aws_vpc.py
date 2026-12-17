@@ -31,10 +31,10 @@ async def find_nat_ami(region: str, arch: str = "arm64") -> str:
     the EKS module's data.aws_ami.nat and avoids needing an ssm:GetParameter grant."""
     try:
         return await _az._to_thread(_find_nat_ami_sync, region, arch)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to resolve NAT AMI: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to resolve NAT AMI: {e}") from e
 
 
 def _run_nat_instance_sync(
@@ -81,10 +81,10 @@ async def run_nat_instance(
             _run_nat_instance_sync, region, ami_id, instance_type, subnet_id,
             security_group_ids, user_data, name_tag,
         )
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to launch NAT instance: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to launch NAT instance: {e}") from e
 
 
 def _subnet_auto_assigns_public_ips_sync(region: str, subnet_id: str) -> Optional[bool]:
@@ -131,10 +131,10 @@ async def subnet_vpc_id(region: str, subnet_id: str) -> str:
         return ""
     try:
         return await _az._to_thread(_subnet_vpc_id_sync, region, subnet_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to resolve the VPC for {subnet_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to resolve the VPC for {subnet_id}: {e}") from e
 
 
 def _subnet_availability_zone_sync(region: str, subnet_id: str) -> str:
@@ -152,10 +152,10 @@ async def subnet_availability_zone(region: str, subnet_id: str) -> str:
     """
     try:
         az = await _az._to_thread(_subnet_availability_zone_sync, region, subnet_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to read subnet {subnet_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to read subnet {subnet_id}: {e}") from e
     if not az:
         raise _az.AWSError(f"Subnet {subnet_id} was not found in {region}, so the node's "
                        f"data volume has no availability zone to be created in.")
@@ -207,10 +207,10 @@ async def subnet_network(region: str, subnet_id: str) -> dict:
     the subnet does not exist. Raises AWSError when it cannot be read."""
     try:
         return await _az._to_thread(_subnet_network_sync, region, subnet_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to read subnet {subnet_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to read subnet {subnet_id}: {e}") from e
 
 
 def _assign_secondary_private_ips_sync(region: str, eni_id: str,
@@ -263,10 +263,10 @@ async def set_source_dest_check(region: str, instance_id: str, value: bool) -> N
     """Toggle an instance's source/dest check (must be False to route/NAT)."""
     try:
         await _az._to_thread(_set_source_dest_check_sync, region, instance_id, value)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to set source/dest check on {instance_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to set source/dest check on {instance_id}: {e}") from e
 
 
 def _get_instance_primary_eni_sync(region: str, instance_id: str) -> str:
@@ -297,10 +297,10 @@ async def get_instance_primary_eni(region: str, instance_id: str) -> str:
     """Return the DeviceIndex-0 ENI id of an instance — the NAT route target."""
     try:
         return await _az._to_thread(_get_instance_primary_eni_sync, region, instance_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to get primary ENI for {instance_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to get primary ENI for {instance_id}: {e}") from e
 
 
 def _default_route_target_sync(region: str, rt_id: str) -> str | None:
@@ -332,10 +332,10 @@ async def upsert_default_route_via_eni(region: str, rt_id: str, eni_id: str) -> 
     """Ensure ``rt_id`` has ``0.0.0.0/0 -> eni_id`` (create / replace-if-stale / no-op)."""
     try:
         await _az._to_thread(_upsert_default_route_via_eni_sync, region, rt_id, eni_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to set default route on {rt_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to set default route on {rt_id}: {e}") from e
 
 
 def _delete_default_route_sync(region: str, rt_id: str) -> None:
@@ -351,10 +351,10 @@ async def delete_default_route(region: str, rt_id: str) -> None:
     """Delete the ``0.0.0.0/0`` route from ``rt_id`` (no-op if already absent)."""
     try:
         await _az._to_thread(_delete_default_route_sync, region, rt_id)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to delete default route on {rt_id}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to delete default route on {rt_id}: {e}") from e
 
 
 def _ensure_nat_security_group_sync(region: str, vpc_id: str, vpc_cidr: str, name: str) -> str:
@@ -390,10 +390,10 @@ async def ensure_nat_security_group(region: str, *, vpc_id: str, vpc_cidr: str, 
     Fallback for sandboxes that predate the script pre-creating it."""
     try:
         return await _az._to_thread(_ensure_nat_security_group_sync, region, vpc_id, vpc_cidr, name)
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to ensure NAT security group: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to ensure NAT security group: {e}") from e
 
 
 # Bound LAST on purpose. `_az` is only used at call time, and binding it here, after

@@ -192,11 +192,11 @@ def test_a_failed_launch_and_missing_credentials_are_aws_errors():
               instance_profile="p", user_data="", name_tag="n")
     _expect_aws_error(w, aws_service.run_container_instance, REGION,
                       match="Failed to launch container instance", **kw)
-    # NoCredentialsError subclasses BotoCoreError, so the first except clause takes it and
-    # the "not configured" branch after it never runs; the message still names the cause.
+    # NoCredentialsError subclasses BotoCoreError, so its handler has to come first or the
+    # generic one takes it (test_aws_credential_errors pins the order everywhere).
     w.run_instances_error = NoCredentialsError()
     _expect_aws_error(w, aws_service.run_container_instance, REGION,
-                      match="Unable to locate credentials", **kw)
+                      match="AWS credentials not configured", **kw)
 
 
 # ── the task ─────────────────────────────────────────────────────────────────
