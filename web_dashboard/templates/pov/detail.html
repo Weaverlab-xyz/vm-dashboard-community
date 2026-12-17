@@ -117,8 +117,8 @@
       </div>
 
       <!-- Tabs -->
-      <div class="border-b border-gray-200">
-        <nav class="-mb-px flex gap-6 overflow-x-auto">
+      <div class="border-b border-gray-200 flex items-center gap-3">
+        <nav class="-mb-px flex gap-6 overflow-x-auto flex-1 min-w-0">
           <template x-for="t in tabs" :key="t.id">
             <button @click="select(t.id)"
                     :class="tab === t.id ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'"
@@ -127,6 +127,13 @@
             </button>
           </template>
         </nav>
+        <!-- Re-reads the tab you are on, in place: the same stored reads the page makes on
+             load, so it never costs a tenant call and never drops what is typed in a form. -->
+        <button type="button" @click="refreshTab()" :disabled="refreshing"
+                title="Reload this tab's data without reloading the page"
+                class="shrink-0 mb-1 text-xs px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed">
+          <span x-text="refreshing ? 'Refreshing…' : 'Refresh'"></span>
+        </button>
       </div>
 
       <!-- ── Setup: the guided ladder ─────────────────────────────────────
@@ -1293,7 +1300,8 @@
            The component is its own x-data so the page script stays one file; the id is
            passed in because a method cannot be sure which scope `this` reads. -->
       <div x-show="tab === 'insights'" x-data="povInsightsPanel(env.id)"
-           x-effect="if (tab === 'insights') open()" class="space-y-4">
+           x-effect="if (tab === 'insights') open()"
+           @pov-refresh.window="if ($event.detail.tab === 'insights') $event.detail.jobs.push(refresh())" class="space-y-4">
         <div x-show="!env.insights_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
           This POV has no Identity Security Insights tenant. Register one under BeyondTrust
           tenants (its Pathfinder site ID and a Personal Access Token), then choose it on the
@@ -1373,7 +1381,8 @@
            (/api/pov/managed/<id>/epmw/overview). Read-only: it lists the computers and
            policies and changes nothing. The API account's secret stays on the server. -->
       <div x-show="tab === 'epmw'" x-data="povEpmwPanel(env.id)"
-           x-effect="if (tab === 'epmw') open()" class="space-y-4">
+           x-effect="if (tab === 'epmw') open()"
+           @pov-refresh.window="if ($event.detail.tab === 'epmw') $event.detail.jobs.push(refresh())" class="space-y-4">
         <div x-show="!env.epmw_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
           This POV has no EPM for Windows tenant. Register one under BeyondTrust tenants (its
           instance URL and an API account's client ID and secret), then choose it on the Setup tab.
@@ -1515,7 +1524,8 @@
            a package, and the activation token is minted on the server per run: it is never
            in this page. -->
       <div x-show="tab === 'endpoint'" x-data="povEpmlPanel(env.id)"
-           x-effect="if (tab === 'endpoint') open()" class="space-y-4">
+           x-effect="if (tab === 'endpoint') open()"
+           @pov-refresh.window="if ($event.detail.tab === 'endpoint') $event.detail.jobs.push(refresh())" class="space-y-4">
         <div x-show="!env.epml_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
           This POV has no EPM for Linux tenant. Register one under BeyondTrust tenants (its
           Pathfinder site ID and a Personal Access Token), then choose it on the Setup tab.
@@ -1972,6 +1982,8 @@ function povInsightsPanel(envId) {
       } finally { this.loading = false; }
     },
     next() { return this.fetchPage(this.nextToken); },
+    // The page's Refresh button: the current view, from the first page again.
+    refresh() { return this.fetchPage(''); },
 
     headline(r) {
       if (this.view === 'identities') return r.full_name || r.primary_email || r.hostname || r.application_name || r.id;
@@ -2062,6 +2074,7 @@ function povEpmlPanel(envId) {
       this._loaded = true;
       this.load();
     },
+    refresh() { return this.load(); },
     async load() {
       this.loading = true; this.error = '';
       try {
@@ -2157,6 +2170,7 @@ function povEpmwPanel(envId) {
     get truncated() {
       return this.limit > 0 && (this.computers.length >= this.limit || this.policies.length >= this.limit);
     },
+    refresh() { return Promise.all([this.load(), this.loadTargets()]); },
     async load() {
       this.loading = true; this.error = '';
       try {
