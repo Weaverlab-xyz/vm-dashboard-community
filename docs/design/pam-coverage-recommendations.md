@@ -18,7 +18,7 @@
 - **POV:** 36 product cards across PRA, Password Safe, Entitle and OT when this note was
   written, plus 14 Password Safe runbook use cases (UC1–11B, 18 and 20). Insights added five
   ([a fourth product](../preview/insights.md#on-a-pov-the-fourth-product)), EPM for Linux two
-  and EPM for Windows two; the registry now holds 51 cards: six products, the OT group and five
+  and EPM for Windows four; the registry now holds 53 cards: six products, the OT group and five
   presenter to-dos.
 - **Runbook holes:** UC12–17 and UC19 are documented gaps with no card.
 - **Demo:** 13 personas told through four layers (Provisioning, PRA, Password Safe,
@@ -128,7 +128,8 @@ management (UC19), both blocked on the runbook.
 1. EPM: ~~Linux cards and POV tenant, activation and install~~ done (#1481, #1487, #1493,
    #1494). Windows: tenant kind, read-only tab, agent install and an add-one-application
    write are built as a POV product (#1498, #1502, #1510, #1517; never run live); the
-   Windows endpoint cell and the `itops` persona card remain.
+   Windows endpoint cell remains; the `itops` persona card is built through the demo preview
+   (#1528).
 2. ~~PRA session-control cards.~~ Done (#1482).
 3. ~~Discovery card.~~ Done in part (#1483). Cloud identity and key enumeration is built as a
    read-only page (#1497, #1505, #1512; [guide](../clouds/cloud-credentials.md),
