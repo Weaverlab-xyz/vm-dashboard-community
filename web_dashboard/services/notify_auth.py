@@ -208,7 +208,7 @@ def get_token(*, tenant_id: str = "", client_id: str, secret: str, scope: str = 
     if problem:
         raise TokenError(problem)
     if not secret:
-        raise TokenError("No Entra client secret is stored for this endpoint (or it could "
+        raise TokenError("No client secret is stored for this endpoint (or it could "
                          "not be decrypted -- has JWT_SECRET_KEY changed?).")
 
     key = _key(mode, tenant_id, client_id, secret, scope, token_url, audience)
