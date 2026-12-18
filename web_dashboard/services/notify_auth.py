@@ -1,4 +1,9 @@
-"""Entra ID bearer tokens for outbound notification endpoints.
+"""OAuth2 client-credentials bearer tokens for outbound notification endpoints.
+
+Two modes. ``entra`` is the original and the common case (below). ``oauth2`` is the same
+grant against any token URL the operator names -- Okta, Auth0, Keycloak, an internal
+gateway -- for a receiver that is not Entra-protected. Everything after the token is
+fetched (cache, header, error handling) is shared.
 
 Why this exists: a Power Automate Workflows webhook whose trigger is set to "Any user in
 my tenant" (the only choice some tenants allow; "Anyone" is greyed out) answers 401 to a
@@ -17,9 +22,14 @@ Design notes, each one a thing that would otherwise bite:
   cheap to mint and carries no state -- and sharing one would need a store for no gain.
   The cache is keyed on a hash of the secret as well as the ids, so rotating the secret on
   an endpoint is picked up on the next send rather than after the old token expires.
-* **The authority host is fixed.** Only the tenant segment is operator input, and it is
-  validated, so a saved endpoint cannot turn the token request into a request to an
-  arbitrary host carrying the client secret.
+* **``entra``: the authority host is fixed.** Only the tenant segment is operator input,
+  and it is validated, so a saved endpoint cannot turn the token request into a request to
+  an arbitrary host carrying the client secret.
+* **``oauth2``: the host is operator input, so it gets the webhook guard.** The token URL
+  runs through ``outbound_url.check_webhook_url`` -- no loopback, link-local or cloud
+  metadata, private ranges only if the operator has allowed private webhook targets -- at
+  save time and again at every fetch (a name can resolve somewhere else later), and
+  redirects are not followed, because a redirect would carry the secret to a new host.
 * **Failures name the AADSTS code.** ``invalid_client`` / ``AADSTS7000215`` (bad secret) and
   ``AADSTS7000222`` (expired secret) are the two operators will actually hit, and the
   description Entra returns says which. It is passed through; the secret never is.
@@ -35,7 +45,7 @@ from . import http_ca
 
 logger = logging.getLogger(__name__)
 
-AUTH_MODES = ("none", "entra")
+AUTH_MODES = ("none", "entra", "oauth2")
 
 #: The audience Power Automate validates on a Workflows/HTTP-request trigger set to
 #: "Any user in my tenant". Note the doubled slash: that is the resource identifier as
@@ -64,11 +74,15 @@ def normalise_scope(scope: str) -> str:
     return (scope or "").strip() or DEFAULT_SCOPE
 
 
-def validate(*, tenant_id: str, client_id: str, scope: str = "") -> Optional[str]:
+def validate(*, tenant_id: str = "", client_id: str, scope: str = "",
+             mode: str = "entra", token_url: str = "", audience: str = "") -> Optional[str]:
     """Return a human-readable problem with the non-secret settings, or None.
 
     Shared by the API (a friendly 400 at save time) and :func:`get_token` (the guard at
     send time, for rows that predate a rule)."""
+    if mode == "oauth2":
+        return _validate_oauth2(client_id=client_id, scope=scope, token_url=token_url,
+                                audience=audience)
     if not _TENANT_RE.match((tenant_id or "").strip()):
         return ("The Entra tenant must be a tenant ID (GUID) or a domain such as "
                 "contoso.onmicrosoft.com.")
@@ -81,9 +95,40 @@ def validate(*, tenant_id: str, client_id: str, scope: str = "") -> Optional[str
     return None
 
 
-def _key(tenant_id: str, client_id: str, secret: str, scope: str) -> tuple:
+def _validate_oauth2(*, client_id: str, scope: str, token_url: str,
+                     audience: str) -> Optional[str]:
+    url = (token_url or "").strip()
+    if not url.lower().startswith("https://"):
+        return "The token URL must start with https:// (a client secret is sent to it)."
+    if any(c.isspace() for c in url):
+        return "The token URL must not contain spaces."
+    cid = (client_id or "").strip()
+    if not cid or len(cid) > 256 or any(c.isspace() for c in cid):
+        return "The client ID is missing or malformed."
+    if len((scope or "").strip()) > 255 or len((audience or "").strip()) > 255:
+        return "The scope and audience must be at most 255 characters."
+    return None
+
+
+def check_token_url(token_url: str) -> Optional[str]:
+    """Where the token URL points, not only how it is spelled. Returns a problem or None.
+
+    The same guard the webhook URL itself gets; imported late because it pulls in the
+    policy module, which the pure validators above must not need."""
+    from . import notify_policy, outbound_url
+    try:
+        outbound_url.check_webhook_url(token_url,
+                                       allow_private=notify_policy.allow_private_targets())
+    except outbound_url.OutboundURLRefused as exc:
+        return f"Token URL refused: {exc}"
+    return None
+
+
+def _key(mode: str, tenant_id: str, client_id: str, secret: str, scope: str,
+         token_url: str, audience: str) -> tuple:
     # A digest, never the secret itself, so a heap dump of the cache keys is not a leak.
-    return (tenant_id, client_id, scope, hashlib.sha256(secret.encode("utf-8")).hexdigest())
+    return (mode, tenant_id, client_id, scope, token_url, audience,
+            hashlib.sha256(secret.encode("utf-8")).hexdigest())
 
 
 def clear_cache() -> None:
@@ -107,7 +152,44 @@ def _fetch(tenant_id: str, client_id: str, secret: str, scope: str) -> dict:
     return app.acquire_token_for_client(scopes=[scope])
 
 
-def get_token(*, tenant_id: str, client_id: str, secret: str, scope: str = "") -> str:
+def _fetch_oauth2(token_url: str, client_id: str, secret: str, scope: str,
+                  audience: str) -> dict:
+    """One blocking client-credentials request to an operator-named token URL.
+
+    Credentials go in the form body (``client_secret_post``), which Okta, Auth0 and
+    Keycloak all accept. Returns the parsed JSON, or an ``{"error": …}`` dict shaped like
+    msal's so :func:`get_token` treats both modes the same way."""
+    import httpx
+
+    problem = check_token_url(token_url)
+    if problem:
+        return {"error": "token_url_refused", "error_description": problem}
+    form = {"grant_type": "client_credentials", "client_id": client_id,
+            "client_secret": secret}
+    if scope:
+        form["scope"] = scope
+    if audience:
+        form["audience"] = audience
+    resp = httpx.post(token_url, data=form, timeout=15.0, verify=http_ca.verify(),
+                      trust_env=True, follow_redirects=False,
+                      headers={"Accept": "application/json"})
+    try:
+        body = resp.json()
+    except Exception:                                 # noqa: BLE001 - not JSON at all
+        body = {}
+    if resp.status_code == 200 and isinstance(body, dict) and body.get("access_token"):
+        return body
+    if resp.status_code in (301, 302, 303, 307, 308):
+        return {"error": "redirected",
+                "error_description": "the token URL redirected; use its final address"}
+    err = body.get("error") if isinstance(body, dict) else None
+    desc = body.get("error_description") if isinstance(body, dict) else None
+    return {"error": err or f"http_{resp.status_code}",
+            "error_description": desc or f"HTTP {resp.status_code} from the token URL"}
+
+
+def get_token(*, tenant_id: str = "", client_id: str, secret: str, scope: str = "",
+              mode: str = "entra", token_url: str = "", audience: str = "") -> str:
     """A bearer token for the endpoint's receiver. Blocking; call via ``to_thread``.
 
     Raises :class:`TokenError` with Entra's own error text. Never logs the secret or the
@@ -116,33 +198,42 @@ def get_token(*, tenant_id: str, client_id: str, secret: str, scope: str = "") -
     tenant_id = (tenant_id or "").strip()
     client_id = (client_id or "").strip()
     secret = (secret or "").strip()
-    scope = normalise_scope(scope)
+    token_url = (token_url or "").strip()
+    audience = (audience or "").strip()
+    # Entra needs a scope and has a default; a generic server often wants none at all.
+    scope = normalise_scope(scope) if mode != "oauth2" else (scope or "").strip()
 
-    problem = validate(tenant_id=tenant_id, client_id=client_id, scope=scope)
+    problem = validate(tenant_id=tenant_id, client_id=client_id, scope=scope, mode=mode,
+                       token_url=token_url, audience=audience)
     if problem:
         raise TokenError(problem)
     if not secret:
         raise TokenError("No Entra client secret is stored for this endpoint (or it could "
                          "not be decrypted -- has JWT_SECRET_KEY changed?).")
 
-    key = _key(tenant_id, client_id, secret, scope)
+    key = _key(mode, tenant_id, client_id, secret, scope, token_url, audience)
     now = time.time()
     with _lock:
         hit = _cache.get(key)
         if hit and hit[1] - _SKEW_SECONDS > now:
             return hit[0]
 
+    target = "the token URL" if mode == "oauth2" else "Entra ID"
     try:
-        result = _fetch(tenant_id, client_id, secret, scope)
-    except Exception as exc:                          # noqa: BLE001 - msal/requests surface many types
-        raise TokenError(f"Could not reach Entra ID: {type(exc).__name__}: {exc}") from exc
+        if mode == "oauth2":
+            result = _fetch_oauth2(token_url, client_id, secret, scope, audience)
+        else:
+            result = _fetch(tenant_id, client_id, secret, scope)
+    except Exception as exc:                          # noqa: BLE001 - msal/httpx surface many types
+        raise TokenError(f"Could not reach {target}: {type(exc).__name__}: {exc}") from exc
 
     token = (result or {}).get("access_token")
     if not token:
         code = (result or {}).get("error") or "unknown_error"
         desc = ((result or {}).get("error_description") or "").strip().splitlines()
         # First line only: the rest is a trace id and a timestamp that help nobody here.
-        raise TokenError(f"Entra refused the token request ({code}): "
+        raise TokenError(f"{'The token server' if mode == 'oauth2' else 'Entra'} refused the "
+                         f"token request ({code}): "
                          f"{desc[0][:300] if desc else 'no description returned'}")
 
     ttl = int((result or {}).get("expires_in") or 3600)

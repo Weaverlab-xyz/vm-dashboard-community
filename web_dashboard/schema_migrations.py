@@ -444,6 +444,11 @@ MIGRATIONS: tuple = (
                add_column("notification_endpoints", "auth_client_id", "VARCHAR(128)"),
                add_column("notification_endpoints", "auth_client_secret", "TEXT"),
                add_column("notification_endpoints", "auth_scope", "VARCHAR(255)"))),
+    # Generic OAuth2 client-credentials (auth_mode "oauth2"): the operator names the token
+    # URL, and optionally an audience. NULL for every existing endpoint.
+    Migration("0023_notification_endpoint_oauth2_token_url",
+              (add_column("notification_endpoints", "auth_token_url", "VARCHAR(512)"),
+               add_column("notification_endpoints", "auth_audience", "VARCHAR(255)"))),
 )
 
 

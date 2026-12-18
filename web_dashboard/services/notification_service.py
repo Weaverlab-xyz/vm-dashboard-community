@@ -103,28 +103,30 @@ def endpoint_secret(ep: NotificationEndpoint) -> str:
     return _resolve_stored_secret(ep, ep.secret, "signing secret")
 
 
-def endpoint_uses_entra(ep: NotificationEndpoint) -> bool:
-    return (ep.auth_mode or "none") == "entra"
+def endpoint_uses_auth(ep: NotificationEndpoint) -> bool:
+    return (ep.auth_mode or "none") in ("entra", "oauth2")
 
 
 async def endpoint_bearer(ep: NotificationEndpoint) -> str:
-    """The Entra bearer token for this endpoint, or "" when it does not use one.
+    """The OAuth2 bearer token for this endpoint, or "" when it does not use one.
 
-    The token request is blocking (msal over ``requests``), so it runs in a thread; this
+    The token request is blocking (msal / httpx), so it runs in a thread; this
     is called from the drain loop and from the Test button, both on the event loop. A
     failure is raised as :class:`notify_transports.NotifyError` so it takes the same
-    retry-and-record path as any other delivery failure, with Entra's own error text.
+    retry-and-record path as any other delivery failure, with the token server's own text.
     """
-    if not endpoint_uses_entra(ep):
+    if not endpoint_uses_auth(ep):
         return ""
-    secret = _resolve_stored_secret(ep, ep.auth_client_secret, "Entra client secret")
+    secret = _resolve_stored_secret(ep, ep.auth_client_secret, "client secret")
     try:
         return await asyncio.to_thread(
             notify_auth.get_token,
-            tenant_id=ep.auth_tenant_id or "", client_id=ep.auth_client_id or "",
-            secret=secret, scope=ep.auth_scope or "")
+            mode=ep.auth_mode, tenant_id=ep.auth_tenant_id or "",
+            client_id=ep.auth_client_id or "", secret=secret, scope=ep.auth_scope or "",
+            token_url=ep.auth_token_url or "", audience=ep.auth_audience or "")
     except notify_auth.TokenError as exc:
-        raise notify_transports.NotifyError(f"Entra sign-in failed: {exc}") from exc
+        who = "Token server" if ep.auth_mode == "oauth2" else "Entra"
+        raise notify_transports.NotifyError(f"{who} sign-in failed: {exc}") from exc
 
 
 def endpoint_public(ep: NotificationEndpoint) -> dict:
@@ -141,6 +143,8 @@ def endpoint_public(ep: NotificationEndpoint) -> dict:
         "auth_client_id": ep.auth_client_id or "",
         "has_auth_client_secret": bool(ep.auth_client_secret),
         "auth_scope": ep.auth_scope or "",
+        "auth_token_url": ep.auth_token_url or "",
+        "auth_audience": ep.auth_audience or "",
         "enabled": bool(ep.enabled),
         "event_types": ep.event_types or "",
         "created_at": ep.created_at.isoformat() if ep.created_at else None,
@@ -151,20 +155,29 @@ def endpoint_public(ep: NotificationEndpoint) -> dict:
 
 
 def _auth_columns(cs, mode: str, tenant_id: str, client_id: str, client_secret: str,
-                  scope: str) -> dict:
-    """The five auth columns for a new row. Anything but ``entra`` stores nothing, so a
-    stray secret can never sit encrypted behind a mode that ignores it."""
-    if (mode or "none") != "entra":
-        return {"auth_mode": None, "auth_tenant_id": None, "auth_client_id": None,
-                "auth_client_secret": None, "auth_scope": None}
+                  scope: str, token_url: str = "", audience: str = "") -> dict:
+    """The auth columns for a new row. Anything but ``entra`` / ``oauth2`` stores nothing,
+    so a stray secret can never sit encrypted behind a mode that ignores it; and each mode
+    keeps only the fields it uses."""
+    blank = {"auth_mode": None, "auth_tenant_id": None, "auth_client_id": None,
+             "auth_client_secret": None, "auth_scope": None, "auth_token_url": None,
+             "auth_audience": None}
+    if mode not in ("entra", "oauth2"):
+        return blank
     secret = (client_secret or "").strip()
-    return {
-        "auth_mode": "entra",
-        "auth_tenant_id": (tenant_id or "").strip() or None,
+    out = dict(blank)
+    out.update({
+        "auth_mode": mode,
         "auth_client_id": (client_id or "").strip() or None,
         "auth_client_secret": cs.encrypt_value(secret) if secret else None,
         "auth_scope": (scope or "").strip() or None,
-    }
+    })
+    if mode == "entra":
+        out["auth_tenant_id"] = (tenant_id or "").strip() or None
+    else:
+        out["auth_token_url"] = (token_url or "").strip() or None
+        out["auth_audience"] = (audience or "").strip() or None
+    return out
 
 
 def create_endpoint(db: Session, *, name: str, url: str, fmt: str = "custom",
@@ -172,7 +185,8 @@ def create_endpoint(db: Session, *, name: str, url: str, fmt: str = "custom",
                     enabled: bool = True, actor: str = "",
                     auth_mode: str = "none", auth_tenant_id: str = "",
                     auth_client_id: str = "", auth_client_secret: str = "",
-                    auth_scope: str = "") -> NotificationEndpoint:
+                    auth_scope: str = "", auth_token_url: str = "",
+                    auth_audience: str = "") -> NotificationEndpoint:
     cs = _cs()
     ep = NotificationEndpoint(
         name=(name or "").strip()[:100] or "endpoint",
@@ -183,7 +197,7 @@ def create_endpoint(db: Session, *, name: str, url: str, fmt: str = "custom",
         enabled=bool(enabled),
         created_by=actor or None,
         **_auth_columns(cs, auth_mode, auth_tenant_id, auth_client_id,
-                        auth_client_secret, auth_scope),
+                        auth_client_secret, auth_scope, auth_token_url, auth_audience),
     )
     db.add(ep)
     db.commit()
@@ -211,21 +225,24 @@ def update_endpoint(db: Session, endpoint_id: str, **fields) -> Optional[Notific
         # actually typed something, so this can't be triggered by a toggle.
         ep.secret = cs.encrypt_value(val) if val else None
     if "auth_mode" in fields:
-        if (fields["auth_mode"] or "none") == "entra":
-            ep.auth_mode = "entra"
-        else:
-            # Turning it off forgets the secret too: nothing should stay encrypted at rest
-            # behind a mode that no longer uses it.
-            ep.auth_mode = None
-            ep.auth_tenant_id = ep.auth_client_id = None
-            ep.auth_client_secret = ep.auth_scope = None
-    if ep.auth_mode == "entra":
-        if "auth_tenant_id" in fields:
+        new_mode = fields["auth_mode"] if fields["auth_mode"] in ("entra", "oauth2") else None
+        if new_mode != ep.auth_mode:
+            # Changing or turning off the mode forgets every auth field, the secret
+            # included: nothing should stay encrypted at rest behind a mode that no longer
+            # uses it, and a secret for one identity provider must never be sent to another.
+            ep.auth_tenant_id = ep.auth_client_id = ep.auth_client_secret = None
+            ep.auth_scope = ep.auth_token_url = ep.auth_audience = None
+        ep.auth_mode = new_mode
+    if ep.auth_mode in ("entra", "oauth2"):
+        for key in ("auth_client_id", "auth_scope"):
+            if key in fields:
+                setattr(ep, key, (fields[key] or "").strip() or None)
+        if ep.auth_mode == "entra" and "auth_tenant_id" in fields:
             ep.auth_tenant_id = (fields["auth_tenant_id"] or "").strip() or None
-        if "auth_client_id" in fields:
-            ep.auth_client_id = (fields["auth_client_id"] or "").strip() or None
-        if "auth_scope" in fields:
-            ep.auth_scope = (fields["auth_scope"] or "").strip() or None
+        if ep.auth_mode == "oauth2":
+            for key in ("auth_token_url", "auth_audience"):
+                if key in fields:
+                    setattr(ep, key, (fields[key] or "").strip() or None)
         # Same contract as `secret`: the form sends it only when the operator typed one,
         # so a toggle-only PATCH cannot blank it.
         if (fields.get("auth_client_secret") or "").strip():

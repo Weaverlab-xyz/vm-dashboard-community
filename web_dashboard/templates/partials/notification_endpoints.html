@@ -126,32 +126,43 @@
     </div>
 
     <div class="rounded border border-gray-200 bg-gray-50 p-2 space-y-2">
-      <label class="flex items-center gap-2">
-        <input type="checkbox"
-               :checked="notif.draft.auth_mode === 'entra'"
-               @change="notif.draft.auth_mode = $event.target.checked ? 'entra' : 'none'"
-               class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
-        <span class="text-sm text-gray-700">Authenticate with Microsoft Entra ID</span>
-      </label>
-      <p class="text-[11px] text-gray-400">
-        For a Power Automate Flow whose trigger is set to <strong>Any user in my tenant</strong>.
-        The dashboard signs in with an app registration (client credentials) and sends the
-        token as <span class="font-mono">Authorization: Bearer</span>. Leave this off for an
-        <strong>Anyone</strong> Flow or a Slack URL.
+      <div>
+        <label class="block text-[11px] font-medium text-gray-600 mb-1">Authentication</label>
+        <select x-model="notif.draft.auth_mode"
+                class="w-full border border-gray-300 rounded px-2 py-1 text-sm">
+          <option value="none">None (the URL is the credential)</option>
+          <option value="entra">Microsoft Entra ID</option>
+          <option value="oauth2">OAuth2 client credentials (any token URL)</option>
+        </select>
+      </div>
+      <p class="text-[11px] text-gray-400" x-show="notif.draft.auth_mode === 'entra'" x-cloak>
+        For a Power Automate Flow whose trigger is set to <strong>Any user in my tenant</strong>,
+        or any receiver that validates Entra tokens. The dashboard signs in with an app
+        registration and sends the token as <span class="font-mono">Authorization: Bearer</span>.
       </p>
-      <div x-show="notif.draft.auth_mode === 'entra'" x-cloak class="space-y-2">
+      <p class="text-[11px] text-gray-400" x-show="notif.draft.auth_mode === 'oauth2'" x-cloak>
+        For a receiver protected by another identity provider (Okta, Auth0, Keycloak, an
+        internal gateway). The dashboard posts a <span class="font-mono">client_credentials</span>
+        request to the token URL and sends the result as a bearer token.
+      </p>
+      <div x-show="notif.draft.auth_mode !== 'none'" x-cloak class="space-y-2">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <div>
+          <div x-show="notif.draft.auth_mode === 'entra'" x-cloak>
             <label class="block text-[11px] font-medium text-gray-600 mb-1">Tenant ID</label>
             <input type="text" x-model="notif.draft.auth_tenant_id" autocomplete="off"
                    class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
                    placeholder="00000000-0000-0000-0000-000000000000">
           </div>
+          <div class="sm:col-span-2" x-show="notif.draft.auth_mode === 'oauth2'" x-cloak>
+            <label class="block text-[11px] font-medium text-gray-600 mb-1">Token URL</label>
+            <input type="text" x-model="notif.draft.auth_token_url" autocomplete="off"
+                   class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
+                   placeholder="https://idp.example.com/oauth2/token">
+          </div>
           <div>
             <label class="block text-[11px] font-medium text-gray-600 mb-1">Client (application) ID</label>
             <input type="text" x-model="notif.draft.auth_client_id" autocomplete="off"
-                   class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
-                   placeholder="00000000-0000-0000-0000-000000000000">
+                   class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono">
           </div>
         </div>
         <div>
@@ -160,17 +171,26 @@
                  class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
                  :placeholder="notif.draft.has_auth_client_secret ? '•••••••• (leave blank to keep)' : 'required'">
           <p class="text-[11px] text-gray-400 mt-1">
-            Entra client secrets expire (6&ndash;24 months). When this one does, deliveries
-            fail with an <span class="font-mono">AADSTS7000222</span> error in the log.
-            A vault reference (<span class="font-mono">azure_kv://</span> and friends) is
-            resolved at send time.
+            Client secrets expire. When this one does, deliveries fail with the token
+            server's error in the log. A vault reference
+            (<span class="font-mono">azure_kv://</span> and friends) is resolved at send time.
           </p>
         </div>
-        <div>
-          <label class="block text-[11px] font-medium text-gray-600 mb-1">Scope</label>
-          <input type="text" x-model="notif.draft.auth_scope" autocomplete="off"
-                 class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
-                 :placeholder="notif.defaultAuthScope || 'blank = the Power Automate default'">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-medium text-gray-600 mb-1">Scope</label>
+            <input type="text" x-model="notif.draft.auth_scope" autocomplete="off"
+                   class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
+                   :placeholder="notif.draft.auth_mode === 'entra'
+                                   ? (notif.defaultAuthScope || 'blank = the Power Automate default')
+                                   : 'optional'">
+          </div>
+          <div x-show="notif.draft.auth_mode === 'oauth2'" x-cloak>
+            <label class="block text-[11px] font-medium text-gray-600 mb-1">Audience</label>
+            <input type="text" x-model="notif.draft.auth_audience" autocomplete="off"
+                   class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
+                   placeholder="optional (Auth0 needs one)">
+          </div>
         </div>
       </div>
     </div>

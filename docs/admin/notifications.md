@@ -224,6 +224,27 @@ Things that will cost you an afternoon:
   Flow's own `*.logic.azure.com`. Behind a corporate proxy it uses the same CA bundle as
   the delivery itself.
 
+### OAuth2 client credentials (any token URL)
+
+For a receiver protected by an identity provider other than Entra — Okta, Auth0, Keycloak,
+an internal gateway — choose **Authentication → OAuth2 client credentials** and give the
+endpoint a **Token URL**, a **Client ID** and a **Client secret**. The dashboard POSTs
+`grant_type=client_credentials` with the credentials in the form body
+(`client_secret_post`, which those servers accept), and sends the returned `access_token` as
+`Authorization: Bearer`. **Scope** and **Audience** are optional and sent only if filled in;
+Auth0, for one, needs an audience.
+
+- The token URL must be `https://`, and gets the same safety check as the webhook URL:
+  loopback, link-local and cloud-metadata addresses are always refused, private ranges only
+  if **Allow internal webhook targets** is on. It is checked when you save and again at
+  every fetch.
+- **Redirects are not followed**, because a redirect would carry the client secret to a new
+  host. If the server moves, use its final address.
+- A server that wants HTTP Basic client authentication instead of body parameters is not
+  supported yet.
+- Errors come back from the server's own `error` / `error_description`, and appear in the
+  delivery log as `Token server sign-in failed: …`.
+
 ### `custom` — and how to send email
 
 A stable, versioned JSON envelope. **There is no SMTP client in this codebase**, and adding

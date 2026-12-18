@@ -37,6 +37,7 @@ def _load():
 
 
 na = _load()
+_REAL_FETCH_OAUTH2 = na._fetch_oauth2
 
 T = "11111111-2222-3333-4444-555555555555"
 C = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -138,6 +139,151 @@ def test_the_scope_must_be_an_https_default_resource():
 def test_the_default_scope_keeps_its_doubled_slash():
     # Microsoft publishes the Power Automate resource id with `//`; "fixing" it breaks auth.
     assert na.DEFAULT_SCOPE == "https://service.flow.microsoft.com//.default"
+
+
+# ── generic oauth2 ───────────────────────────────────────────────────────────
+
+URL = "https://idp.example.com/oauth2/token"
+
+
+def _oauth2(result, calls):
+    def fake(token_url, client_id, secret, scope, audience):
+        calls.append((token_url, client_id, secret, scope, audience))
+        return result() if callable(result) else result
+    na.clear_cache()
+    na._fetch_oauth2 = fake
+
+
+def test_oauth2_posts_to_the_given_url_and_sends_no_scope_when_blank():
+    calls = []
+    _oauth2({"access_token": "o-1", "expires_in": 600}, calls)
+    tok = na.get_token(mode="oauth2", client_id="cid", secret="s", token_url=URL)
+    assert tok == "o-1"
+    assert calls == [(URL, "cid", "s", "", "")], calls   # no Entra default scope leaks in
+
+
+def test_oauth2_passes_scope_and_audience_through():
+    calls = []
+    _oauth2({"access_token": "o-2"}, calls)
+    na.get_token(mode="oauth2", client_id="cid", secret="s", token_url=URL,
+                 scope="alerts:write", audience="https://api.example.com")
+    assert calls[0][3:] == ("alerts:write", "https://api.example.com")
+
+
+def test_oauth2_tokens_are_cached_per_url_so_two_servers_never_share_one():
+    calls = []
+    toks = iter(["a", "b"])
+    _oauth2(lambda: {"access_token": next(toks), "expires_in": 3600}, calls)
+    a = na.get_token(mode="oauth2", client_id="c", secret="s", token_url=URL)
+    b = na.get_token(mode="oauth2", client_id="c", secret="s",
+                     token_url="https://other.example.com/token")
+    assert (a, b) == ("a", "b")
+    assert na.get_token(mode="oauth2", client_id="c", secret="s", token_url=URL) == "a"
+    assert len(calls) == 2
+
+
+def test_an_entra_token_is_never_served_to_an_oauth2_endpoint():
+    na.clear_cache()
+    na._fetch = _fetcher({"access_token": "entra-tok", "expires_in": 3600}, [])
+    na.get_token(tenant_id=T, client_id="c", secret="s")
+    calls = []
+    na._fetch_oauth2 = lambda *a: (calls.append(a) or {"access_token": "oauth-tok"})
+    assert na.get_token(mode="oauth2", client_id="c", secret="s", token_url=URL) == "oauth-tok"
+
+
+def test_oauth2_errors_name_the_server_not_entra():
+    _oauth2({"error": "invalid_client", "error_description": "bad creds"}, [])
+    try:
+        na.get_token(mode="oauth2", client_id="c", secret="topsecret", token_url=URL)
+    except na.TokenError as exc:
+        assert "token server" in str(exc).lower() and "Entra" not in str(exc)
+        assert "invalid_client" in str(exc) and "topsecret" not in str(exc)
+    else:
+        raise AssertionError("expected TokenError")
+
+
+def test_oauth2_validation():
+    v = lambda **k: na.validate(mode="oauth2", client_id=k.pop("client_id", "c"), **k)
+    assert v(token_url=URL) is None
+    assert v(token_url="http://idp.example.com/t"), "a secret must not go over plain http"
+    assert v(token_url="idp.example.com/t")
+    assert v(token_url="https://a b/t")
+    assert v(token_url=URL, client_id="")
+    assert v(token_url=URL, client_id="has space")
+    # No tenant is required in this mode, and the Entra regexes do not apply.
+    assert na.validate(mode="oauth2", client_id="app@corp:1", token_url=URL) is None
+
+
+class _R:
+    def __init__(self, status, body):
+        self.status_code, self._b = status, body
+    def json(self):
+        if self._b is None:
+            raise ValueError("not json")
+        return self._b
+
+
+_REAL_GUARD = na.check_token_url
+
+
+def _with_httpx_double(post, guard, call):
+    """Run `call` with sys.modules['httpx'] and the URL guard swapped, then put both back:
+    leaving a stub httpx behind would break every test file collected after this one."""
+    saved = sys.modules.get("httpx")
+    double = types.ModuleType("httpx")
+    double.post = post
+    sys.modules["httpx"] = double
+    na.check_token_url = guard
+    try:
+        return call()
+    finally:
+        na.check_token_url = _REAL_GUARD
+        if saved is None:
+            sys.modules.pop("httpx", None)
+        else:
+            sys.modules["httpx"] = saved
+
+
+def _drive_real_fetch(resp, guard=None):
+    """Run the REAL _fetch_oauth2 against a recording httpx double."""
+    seen = {}
+    def post(url, **kw):
+        seen.update(url=url, **kw)
+        return resp
+    out = _with_httpx_double(post, guard or (lambda u: None),
+                             lambda: _REAL_FETCH_OAUTH2(URL, "cid", "the-secret", "sc", "aud"))
+    return out, seen
+
+
+def test_the_real_oauth2_fetch_sends_a_form_body_and_never_follows_redirects():
+    out, seen = _drive_real_fetch(_R(200, {"access_token": "t", "expires_in": 60}))
+    assert out["access_token"] == "t"
+    assert seen["url"] == URL and seen["follow_redirects"] is False
+    assert seen["data"] == {"grant_type": "client_credentials", "client_id": "cid",
+                            "client_secret": "the-secret", "scope": "sc", "audience": "aud"}
+
+
+def test_the_real_oauth2_fetch_omits_blank_scope_and_audience():
+    seen = {}
+    _with_httpx_double(lambda url, **kw: (seen.update(**kw) or _R(200, {"access_token": "t"})),
+                       lambda u: None, lambda: _REAL_FETCH_OAUTH2(URL, "cid", "s", "", ""))
+    assert set(seen["data"]) == {"grant_type", "client_id", "client_secret"}, seen["data"]
+
+
+def test_the_real_oauth2_fetch_refuses_before_sending_when_the_guard_says_no():
+    out, seen = _drive_real_fetch(_R(200, {"access_token": "t"}),
+                                  guard=lambda u: "Token URL refused: loopback")
+    assert out["error"] == "token_url_refused" and "url" not in seen, "nothing was posted"
+
+
+def test_the_real_oauth2_fetch_reports_a_redirect_instead_of_following_it():
+    out, _seen = _drive_real_fetch(_R(302, None))
+    assert out["error"] == "redirected"
+
+
+def test_the_real_oauth2_fetch_surfaces_a_non_json_error_by_status():
+    out, _seen = _drive_real_fetch(_R(503, None))
+    assert out["error"] == "http_503" and "503" in out["error_description"]
 
 
 # ── the header reaches the wire ──────────────────────────────────────────────

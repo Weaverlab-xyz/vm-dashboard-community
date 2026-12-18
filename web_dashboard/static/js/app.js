@@ -1477,6 +1477,7 @@ function notificationEndpoints() {
                                  event_types: '', enabled: true,
                                  auth_mode: 'none', auth_tenant_id: '', auth_client_id: '',
                                  auth_client_secret: '', auth_scope: '',
+                                 auth_token_url: '', auth_audience: '',
                                  has_auth_client_secret: false };
         },
 
@@ -1492,6 +1493,8 @@ function notificationEndpoints() {
                                  auth_tenant_id: ep.auth_tenant_id || '',
                                  auth_client_id: ep.auth_client_id || '',
                                  auth_client_secret: '', auth_scope: ep.auth_scope || '',
+                                 auth_token_url: ep.auth_token_url || '',
+                                 auth_audience: ep.auth_audience || '',
                                  has_auth_client_secret: ep.has_auth_client_secret };
         },
 
@@ -1506,10 +1509,14 @@ function notificationEndpoints() {
                     if (d.url) body.url = d.url;         // omitted = keep the stored URL
                     if (d.secret) body.secret = d.secret;
                     body.auth_mode = d.auth_mode;
-                    if (d.auth_mode === 'entra') {
-                        body.auth_tenant_id = d.auth_tenant_id;
+                    if (d.auth_mode !== 'none') {
                         body.auth_client_id = d.auth_client_id;
                         body.auth_scope = d.auth_scope;
+                        if (d.auth_mode === 'entra') body.auth_tenant_id = d.auth_tenant_id;
+                        if (d.auth_mode === 'oauth2') {
+                            body.auth_token_url = d.auth_token_url;
+                            body.auth_audience = d.auth_audience;
+                        }
                         if (d.auth_client_secret) body.auth_client_secret = d.auth_client_secret;
                     }
                     await API.patch(`/api/notifications/endpoints/${d.id}`, body);
@@ -1520,7 +1527,8 @@ function notificationEndpoints() {
                         auth_mode: d.auth_mode, auth_tenant_id: d.auth_tenant_id,
                         auth_client_id: d.auth_client_id,
                         auth_client_secret: d.auth_client_secret,
-                        auth_scope: d.auth_scope });
+                        auth_scope: d.auth_scope, auth_token_url: d.auth_token_url,
+                        auth_audience: d.auth_audience });
                 }
                 this.notif.draft = null;
                 await this.loadNotifications();
