@@ -1376,6 +1376,15 @@ class EpmwFeatureConfig(BaseModel):
     epmw_base_url: str = ""         # https://<tenant>-services.pm.beyondtrustcloud.com
     epmw_client_id: str = ""
     epmw_client_secret: str = ""
+    # Agent install and policy write (see docs/preview/epmw.md). The install key is in
+    # SECRET_KEYS, so it is never returned and an untouched box leaves it alone.
+    epmw_tenant_id: str = ""
+    epmw_installation_id: str = ""
+    epmw_group_id: str = ""
+    epmw_service_uri: str = ""
+    epmw_install_key: str = ""
+    epmw_policy_id: str = ""
+    epmw_assignable_groups: str = ""
 
 
 class PovUiRobotFeatureConfig(BaseModel):
@@ -3214,7 +3223,8 @@ _PREVIEW_FLAGS = {
         "EPM for Windows",
         "Preview. Read the computers, policies and recent events of a BeyondTrust Endpoint "
         "Privilege Management for Windows instance, over its Management API, with an API "
-        "account you create in its console. Read-only, administrators only."),
+        "account you create in its console. Can also install the agent on a synced Windows VM "
+        "and add an application to one policy, once configured. Administrators only."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "

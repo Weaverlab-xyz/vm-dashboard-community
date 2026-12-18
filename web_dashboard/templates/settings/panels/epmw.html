@@ -2,9 +2,9 @@
       <template x-if="panel?.key === 'epmw' && !panelLoading">
         <div class="space-y-4">
           <p class="text-sm text-gray-500">
-            <strong>Preview.</strong> Connection settings for the read-only BeyondTrust
+            <strong>Preview.</strong> Connection settings for the BeyondTrust
             <strong>Endpoint Privilege Management for Windows</strong> client, on the instance's own
-            Management API. Enable or disable the feature with the Preview toggle.
+            Management API. Reading needs only the first three fields. Enable or disable the feature with the Preview toggle.
           </p>
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1">Instance URL</label>
@@ -31,6 +31,58 @@
               identity. Reading needs <strong>Management</strong> (Read Only). The secret is shown
               once when the account is created; leave this blank to keep the stored one.
             </p>
+          </div>
+          <hr class="border-gray-200">
+          <p class="text-sm text-gray-500">
+            <strong>Install the agent.</strong> The values the console shows under the computer
+            group's installation settings. Leave them blank to keep the page read-only.
+          </p>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Tenant ID</label>
+            <input type="text" x-model="panelCfg.epmw_tenant_id"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Installation ID</label>
+            <input type="text" x-model="panelCfg.epmw_installation_id"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Computer group ID</label>
+            <input type="text" x-model="panelCfg.epmw_group_id"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Service URI</label>
+            <input type="text" x-model="panelCfg.epmw_service_uri"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <p class="text-[11px] text-gray-400 mt-1">Blank uses the instance URL.</p>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Installation key</label>
+            <input type="password" x-model="panelCfg.epmw_install_key"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <p class="text-[11px] text-gray-400 mt-1">Long-lived. Treated like a password: never shown again, and leave blank to keep the stored one.</p>
+          </div>
+          <hr class="border-gray-200">
+          <p class="text-sm text-gray-500">
+            <strong>Edit policy.</strong> Writing needs the Policy Editor permission on the API
+            account, and stays off until both fields are set.
+          </p>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Policy ID</label>
+            <input type="text" x-model="panelCfg.epmw_policy_id"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <p class="text-[11px] text-gray-400 mt-1">The one policy the API account is scoped to.</p>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Assignable computer groups</label>
+            <input type="text" x-model="panelCfg.epmw_assignable_groups"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <p class="text-[11px] text-gray-400 mt-1">Comma-separated group IDs a policy revision may be assigned to. Nothing else is offered or accepted.</p>
           </div>
         </div>
       </template>

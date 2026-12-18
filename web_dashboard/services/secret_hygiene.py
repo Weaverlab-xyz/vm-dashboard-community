@@ -47,6 +47,7 @@ SECRET_REGISTRY: list = [
     ("epml_pat",                  "BeyondTrust EPM-L Personal Access Token"),
     ("insights_pat",              "BeyondTrust Insights Personal Access Token"),
     ("epmw_client_secret",        "BeyondTrust EPM for Windows API account client secret"),
+    ("epmw_install_key",          "BeyondTrust EPM for Windows agent installation key"),
     ("pov_ui_robot_user",         "POV UI robot account (sign-in name)"),
     ("pov_ui_robot_password",     "POV UI robot account password"),
     ("pov_ui_robot_totp_secret",  "POV UI robot account TOTP secret"),

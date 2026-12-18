@@ -11,8 +11,6 @@ Nothing here is reachable from a POV instance: the ``epmw_enabled`` flag is demo
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 from ..config import settings
 from . import config_service, epmw_service
 
@@ -24,20 +22,52 @@ def _cfg(key: str) -> str:
     return str(getattr(settings, key, "") or "")
 
 
+class _Tenant:
+    """This install's settings shaped like a registry tenant, so ``epmw_service`` and
+    ``pov_epmw_policy`` run the same code a POV runs. ``option`` reads ``epmw_<key>``."""
+    name = "this install"
+
+    def __init__(self):
+        self.base_url = _cfg("epmw_base_url")
+        self.client_id = _cfg("epmw_client_id")
+        self.secret = _cfg("epmw_client_secret")
+        self.install_key = _cfg("epmw_install_key")
+
+    def option(self, key: str) -> str:
+        return _cfg(f"epmw_{key}")
+
+
+def tenant() -> _Tenant:
+    return _Tenant()
+
+
 def target() -> epmw_service.Target:
     """The configured instance's ``Target``, or an :class:`EpmwError` naming what is missing."""
-    tenant = SimpleNamespace(name="this install", base_url=_cfg("epmw_base_url"),
-                             client_id=_cfg("epmw_client_id"),
-                             secret=_cfg("epmw_client_secret"))
-    return epmw_service.target_from_tenant(tenant)
+    return epmw_service.target_from_tenant(tenant())
+
+
+def enrollment() -> tuple[str, str]:
+    """``(msiexec arguments, installation key)`` from this install's settings, or an
+    :class:`EpmwError`. Called only at bundle assembly, so the key is never in a request,
+    a response or a job row."""
+    return epmw_service.enrollment_arguments(tenant())
 
 
 def describe() -> dict:
     """What an operator needs to see, with no secret in it."""
-    out = {"configured": False, "base": "", "problem": ""}
+    out = {"configured": False, "base": "", "problem": "", "install_ready": False,
+           "write_ready": False}
     try:
         out["base"] = target().base
         out["configured"] = True
     except epmw_service.EpmwError as exc:
         out["problem"] = str(exc)
+    t = tenant()
+    try:
+        epmw_service.enrollment_arguments(t)
+        out["install_ready"] = True
+    except epmw_service.EpmwError:
+        pass
+    out["write_ready"] = bool(t.option("policy_id").strip()
+                              and t.option("assignable_groups").strip())
     return out
