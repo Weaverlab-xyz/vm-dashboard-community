@@ -251,6 +251,11 @@ def cmd_export_local(args: argparse.Namespace) -> int:
                 "secret":      config_service.decrypt_value(ep.secret or ""),
                 "event_types": ep.event_types or "",
                 "enabled":     bool(ep.enabled),
+                "auth_mode":          ep.auth_mode or "none",
+                "auth_tenant_id":     ep.auth_tenant_id or "",
+                "auth_client_id":     ep.auth_client_id or "",
+                "auth_client_secret": config_service.decrypt_value(ep.auth_client_secret or ""),
+                "auth_scope":         ep.auth_scope or "",
             }
             for ep in db.query(NotificationEndpoint).order_by(NotificationEndpoint.name).all()
         ]

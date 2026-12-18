@@ -148,6 +148,7 @@ _REENCRYPT_COLUMNS = (
     ("BeyondTrustTenant", "secret_enc"),
     ("NotificationEndpoint", "url"),
     ("NotificationEndpoint", "secret"),
+    ("NotificationEndpoint", "auth_client_secret"),
     ("RunnerCredentialGrant", "values_enc"),
 )
 

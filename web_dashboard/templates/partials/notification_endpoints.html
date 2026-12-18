@@ -125,6 +125,56 @@
       </p>
     </div>
 
+    <div class="rounded border border-gray-200 bg-gray-50 p-2 space-y-2">
+      <label class="flex items-center gap-2">
+        <input type="checkbox"
+               :checked="notif.draft.auth_mode === 'entra'"
+               @change="notif.draft.auth_mode = $event.target.checked ? 'entra' : 'none'"
+               class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+        <span class="text-sm text-gray-700">Authenticate with Microsoft Entra ID</span>
+      </label>
+      <p class="text-[11px] text-gray-400">
+        For a Power Automate Flow whose trigger is set to <strong>Any user in my tenant</strong>.
+        The dashboard signs in with an app registration (client credentials) and sends the
+        token as <span class="font-mono">Authorization: Bearer</span>. Leave this off for an
+        <strong>Anyone</strong> Flow or a Slack URL.
+      </p>
+      <div x-show="notif.draft.auth_mode === 'entra'" x-cloak class="space-y-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-medium text-gray-600 mb-1">Tenant ID</label>
+            <input type="text" x-model="notif.draft.auth_tenant_id" autocomplete="off"
+                   class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
+                   placeholder="00000000-0000-0000-0000-000000000000">
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium text-gray-600 mb-1">Client (application) ID</label>
+            <input type="text" x-model="notif.draft.auth_client_id" autocomplete="off"
+                   class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
+                   placeholder="00000000-0000-0000-0000-000000000000">
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-gray-600 mb-1">Client secret</label>
+          <input type="password" x-model="notif.draft.auth_client_secret" autocomplete="new-password"
+                 class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
+                 :placeholder="notif.draft.has_auth_client_secret ? '•••••••• (leave blank to keep)' : 'required'">
+          <p class="text-[11px] text-gray-400 mt-1">
+            Entra client secrets expire (6&ndash;24 months). When this one does, deliveries
+            fail with an <span class="font-mono">AADSTS7000222</span> error in the log.
+            A vault reference (<span class="font-mono">azure_kv://</span> and friends) is
+            resolved at send time.
+          </p>
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-gray-600 mb-1">Scope</label>
+          <input type="text" x-model="notif.draft.auth_scope" autocomplete="off"
+                 class="w-full border border-gray-300 rounded px-2 py-1 text-sm font-mono"
+                 :placeholder="notif.defaultAuthScope || 'blank = the Power Automate default'">
+        </div>
+      </div>
+    </div>
+
     <div>
       <label class="block text-[11px] font-medium text-gray-600 mb-1">Only these events</label>
       <input type="text" x-model="notif.draft.event_types"

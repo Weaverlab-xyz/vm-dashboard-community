@@ -16,7 +16,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
-from ..services import job_service, notification_service, notify_policy, notify_transports
+from ..services import (job_service, notification_service, notify_auth, notify_policy,
+                        notify_transports)
 from .auth import require_admin, require_explicit_permission
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,12 @@ class EndpointCreate(BaseModel):
     secret: str = ""
     event_types: str = ""
     enabled: bool = True
+    # Entra ID bearer auth: see services/notify_auth. The client secret is write-only.
+    auth_mode: str = "none"
+    auth_tenant_id: str = ""
+    auth_client_id: str = ""
+    auth_client_secret: str = ""
+    auth_scope: str = ""
 
 
 class EndpointPatch(BaseModel):
@@ -46,6 +53,30 @@ class EndpointPatch(BaseModel):
     secret: Optional[str] = None
     event_types: Optional[str] = None
     enabled: Optional[bool] = None
+    auth_mode: Optional[str] = None
+    auth_tenant_id: Optional[str] = None
+    auth_client_id: Optional[str] = None
+    auth_client_secret: Optional[str] = None
+    auth_scope: Optional[str] = None
+
+
+def _validate_auth(mode: str, tenant_id: str, client_id: str, scope: str,
+                   *, has_secret: bool) -> None:
+    """Refuse an Entra setup that cannot possibly work, at save time rather than as a
+    401 in the delivery log. ``none`` needs nothing."""
+    if (mode or "none") not in notify_auth.AUTH_MODES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown auth mode {mode!r}. Expected one of: "
+                   f"{', '.join(notify_auth.AUTH_MODES)}.")
+    if (mode or "none") != "entra":
+        return
+    problem = notify_auth.validate(tenant_id=tenant_id, client_id=client_id, scope=scope)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    if not has_secret:
+        raise HTTPException(status_code=400,
+                            detail="An Entra client secret is required for Entra authentication.")
 
 
 def _validate(url: str, fmt: str) -> None:
@@ -93,6 +124,8 @@ def list_endpoints(db: Session = Depends(get_db),
     return {"endpoints": [_public(e, current_user)
                           for e in notification_service.list_endpoints(db)],
             "formats": list(notify_transports.FORMATS),
+            "auth_modes": list(notify_auth.AUTH_MODES),
+            "default_auth_scope": notify_auth.DEFAULT_SCOPE,
             "known_events": sorted(notify_policy.EVENT_SEVERITY)}
 
 
@@ -101,13 +134,18 @@ def create_endpoint(payload: EndpointCreate,
                           db: Session = Depends(get_db),
                           current_user: User = Depends(require_explicit_permission("notifications", "write"))):
     _validate(payload.url, payload.fmt)
+    _validate_auth(payload.auth_mode, payload.auth_tenant_id, payload.auth_client_id,
+                   payload.auth_scope, has_secret=bool(payload.auth_client_secret.strip()))
     if len(notification_service.list_endpoints(db)) >= MAX_ENDPOINTS:
         raise HTTPException(status_code=400,
                             detail=f"At most {MAX_ENDPOINTS} endpoints are supported.")
     ep = notification_service.create_endpoint(
         db, name=payload.name or payload.fmt, url=payload.url, fmt=payload.fmt,
         secret=payload.secret, event_types=payload.event_types,
-        enabled=payload.enabled, actor=current_user.username)
+        enabled=payload.enabled, actor=current_user.username,
+        auth_mode=payload.auth_mode, auth_tenant_id=payload.auth_tenant_id,
+        auth_client_id=payload.auth_client_id,
+        auth_client_secret=payload.auth_client_secret, auth_scope=payload.auth_scope)
     # Worth a hash-chain entry: an admin has just told the dashboard to start sending
     # its data somewhere. The URL is not recorded — only that one was set.
     _audit(db, current_user, "notification_endpoint_created",
@@ -124,6 +162,20 @@ def patch_endpoint(endpoint_id: str, payload: EndpointPatch,
         _validate(fields["url"], fields.get("fmt") or "custom")
     if "fmt" in fields and fields["fmt"] not in notify_transports.FORMATS:
         raise HTTPException(status_code=400, detail=f"Unknown format {fields['fmt']!r}.")
+    if any(k.startswith("auth_") for k in fields):
+        current = notification_service.get_endpoint(db, endpoint_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="No such notification endpoint.")
+        # Validate the endpoint as it WILL be, not just the keys that were sent: a PATCH
+        # that only flips auth_mode to entra must still be refused if nothing else is set.
+        mode = fields.get("auth_mode", current.auth_mode or "none")
+        _validate_auth(
+            mode,
+            fields.get("auth_tenant_id", current.auth_tenant_id or ""),
+            fields.get("auth_client_id", current.auth_client_id or ""),
+            fields.get("auth_scope", current.auth_scope or ""),
+            has_secret=bool((fields.get("auth_client_secret") or "").strip()
+                            or current.auth_client_secret))
     ep = notification_service.update_endpoint(db, endpoint_id, **fields)
     if ep is None:
         raise HTTPException(status_code=404, detail="No such notification endpoint.")
