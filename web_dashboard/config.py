@@ -325,6 +325,8 @@ class Settings(BaseSettings):
     entitle_sqlserver_tfstate: str = ""           # terraform state for the SQL Server integration (for deregister)
     entitle_sqlserver_stack_name: str = ""        # Portainer stack to remove on retire
     entitle_sqlserver_endpoint_id: str = ""       # Portainer environment the stack lives on
+    # The secret path segment of the URL Entitle posts its audit log to (E8). Blank = feed off.
+    entitle_audit_webhook_secret: str = ""
     # K8s Phase 4 (Feature D) — in-cluster Password Safe secret delivery via the
     # External Secrets Operator. The BeyondTrust ClusterSecretStore authenticates
     # with the configured Password Safe OAuth client (pscli_api_url / pscli_client_id

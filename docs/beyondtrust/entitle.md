@@ -30,6 +30,7 @@ Each part has a page:
 | [Entitle persona bundles](entitle/persona-bundles.md) | you want people to request everything one job function needs on one cloud, or on-premises through Active Directory, in a single Entitle request |
 | [Setting up the Entitle side](entitle/guided-setup.md) | you need to create the AWS, Azure, GCP, Entra, Okta or PingOne integration in Entitle, or want to check the ones you pinned |
 | [What Entitle can govern beyond the dashboard](entitle/supported-integrations.md) | a customer asks whether Entitle covers a tool the dashboard does not build, or you need a connector's limits before promising it |
+| [Entitle's audit log in the evidence report](entitle/audit-feed.md) | you want a POV's evidence report to show what Entitle recorded, or the feed has stopped delivering |
 | [Entra administrative roles](entitle/entra-admin-roles.md) | you want an Entra directory role such as Security Reader to last only as long as an Entitle grant |
 | [Local administrator on a Windows server](entitle/windows-local-admin.md) | you want local admin or RDP on a domain-joined Windows server to last only as long as an Entitle grant |
 | [Grafana governed by Entitle](entitle/grafana.md) | you want to deploy a self-hosted app and put it under just-in-time access in one step |

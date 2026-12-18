@@ -194,6 +194,41 @@
             </div>
           </div>
 
+          <!-- ── Audit feed from Entitle ──────────────────────────────────── -->
+          <div class="mt-6 pt-5 border-t border-gray-200" x-data="entitleAuditFeed()" x-init="load()">
+            <div class="text-sm font-semibold text-gray-800 mb-1">Audit feed from Entitle</div>
+            <p class="text-xs text-gray-500 mb-3">Receives Entitle's audit log by webhook so a POV's evidence report can
+              quote what Entitle itself recorded for its logins. The URL is the credential: treat it like a password.
+              <a href="/docs/beyondtrust/entitle/audit-feed" class="text-blue-600 hover:underline">How it works</a>.</p>
+            <div x-show="error" class="text-sm text-red-600 mb-2" x-text="error"></div>
+            <template x-if="loaded">
+              <div class="space-y-2">
+                <div class="text-xs text-gray-600">
+                  <span x-show="!st.enabled">Off.</span>
+                  <span x-show="st.enabled">On. <span x-text="st.events"></span> events stored; last delivery
+                    <span x-text="st.last_received_at || 'never'"></span>.</span>
+                </div>
+                <div x-show="st.enabled && shown" class="text-xs">
+                  <div class="text-gray-500 mb-1">Paste this into Entitle (Organization settings → Audit logs → webhook):</div>
+                  <input type="text" readonly :value="st.url || st.path" @focus="$event.target.select()"
+                         class="w-full border border-gray-300 rounded px-2 py-1 font-mono text-xs bg-gray-50">
+                </div>
+                <div class="flex gap-2">
+                  <button type="button" @click="rotate()" :disabled="busy"
+                          class="text-xs border border-gray-300 rounded px-2 py-1 hover:bg-gray-50 disabled:opacity-50"
+                          x-text="st.enabled ? 'Rotate URL' : 'Turn on'"></button>
+                  <button type="button" x-show="st.enabled" @click="shown = !shown"
+                          class="text-xs border border-gray-300 rounded px-2 py-1 hover:bg-gray-50"
+                          x-text="shown ? 'Hide URL' : 'Show URL'"></button>
+                  <button type="button" x-show="st.enabled" @click="turnOff()" :disabled="busy"
+                          class="text-xs border border-red-200 text-red-700 rounded px-2 py-1 hover:bg-red-50 disabled:opacity-50">Turn off</button>
+                </div>
+                <p x-show="st.enabled" class="text-xs text-gray-400">Entitle disables a webhook after repeated delivery
+                  failures. If "last delivery" stops moving, check it there.</p>
+              </div>
+            </template>
+          </div>
+
           <!-- ── Persona × cloud access bundles ───────────────────────────── -->
           <div class="mt-6 pt-5 border-t border-gray-200" x-data="entitleBundles()" x-init="load()">
             {% call collapsible("panelOpen.entBundles", "Persona access bundles",

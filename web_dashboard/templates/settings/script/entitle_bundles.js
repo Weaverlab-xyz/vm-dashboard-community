@@ -101,3 +101,29 @@ function entitleBundles() {
     },
   };
 }
+
+
+// The Entitle audit feed block: its own small component, bound by x-data in the Entitle panel.
+function entitleAuditFeed() {
+  return {
+    loaded: false, busy: false, error: '', shown: false,
+    st: { enabled: false, events: 0, last_received_at: '', path: '', url: '' },
+    async load() {
+      try { this.st = await API.get('/api/entitle/audit-feed'); }
+      catch (e) { this.error = e.message; }
+      finally { this.loaded = true; }
+    },
+    async rotate() {
+      this.busy = true; this.error = '';
+      try { this.st = await API.post('/api/entitle/audit-feed/secret', {}); this.shown = true; }
+      catch (e) { this.error = e.message; }
+      finally { this.busy = false; }
+    },
+    async turnOff() {
+      this.busy = true; this.error = '';
+      try { this.st = await API.delete('/api/entitle/audit-feed'); this.shown = false; }
+      catch (e) { this.error = e.message; }
+      finally { this.busy = false; }
+    },
+  };
+}

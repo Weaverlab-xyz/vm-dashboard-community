@@ -275,3 +275,19 @@ class FeedbackSubmission(Base):
     # Operator-facing reason the file failed. Never GitHub's raw body: that can carry
     # repo names and token scopes a prospect has no business reading.
     error_message = Column(Text)
+
+
+class EntitleAuditEvent(Base):
+    """One delivery of Entitle's audit-log webhook, kept exactly as received.
+
+    The body's shape is not documented in the pages this was built from, so nothing here
+    assumes a field: ``payload`` is the raw JSON text. ``digest`` (sha256 of the body)
+    makes a redelivery a no-op instead of a duplicate row.
+    """
+    __tablename__ = "entitle_audit_events"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    received_at = Column(DateTime, nullable=False, default=utcnow, index=True)
+    digest = Column(String(64), nullable=False, unique=True)
+    source_ip = Column(String(64))
+    payload = Column(Text, nullable=False)

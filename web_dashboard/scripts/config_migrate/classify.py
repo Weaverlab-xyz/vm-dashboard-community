@@ -153,6 +153,7 @@ _RUNTIME_HANDLES = frozenset({
     "entitle_sqlserver_tfstate",
     "entitle_sqlserver_stack_name",
     "entitle_sqlserver_endpoint_id",
+    "entitle_audit_webhook_secret",
     # Sweeper / scanner bookkeeping. resource_expiry_armed_at in particular is
     # load-bearing: copying an old timestamp can arm the target's auto-delete
     # sweeper against resources it just learned about.

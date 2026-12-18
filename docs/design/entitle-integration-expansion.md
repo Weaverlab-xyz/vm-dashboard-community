@@ -394,7 +394,11 @@ limits to carry over: 1Password cannot manage users and groups, Azure DevOps sup
 allow-access requests only, DocuSign needs a developer account and a Go-Live review, and
 Elasticsearch means Elastic Cloud.
 
-### E8. Entitle audit-log streaming into the dashboard (read; a possible closeout input)
+### E8. Entitle audit-log streaming into the dashboard (read; a possible closeout input) — **built**
+
+Built: a secret-URL receiver, a stored feed and an "Entitle" section in the POV evidence report
+(`docs/beyondtrust/entitle/audit-feed.md`). The event shape and the request id's placement in it are
+unconfirmed against a live tenant.
 
 Entitle can **post its audit log to a webhook** (tenant changes, permissions granted and
 revoked). That would let the POV closeout's access-evidence report include **what Entitle
