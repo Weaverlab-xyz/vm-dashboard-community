@@ -369,7 +369,9 @@ all. Offer the guided read-back of E2 rather than creating an app registration o
 service app with admin scopes in a customer tenant. PingOne is the easy one (a Worker app
 with Identity Data Admin, no agent) and the dashboard already links it.
 
-### E6. Workflow integrations: on-call, ticketing, SIEM (read; mostly guidance)
+### E6. Workflow integrations: on-call, ticketing, SIEM (read; mostly guidance) — **guidance written**
+
+Written into `docs/beyondtrust/entitle/supported-integrations.md`; nothing to build.
 
 - **Jira Service Management** is the one that matters: a request can be tied to an open
   ticket and **revoked when the ticket moves to Done**. That is a ticket-driven revoke the
@@ -379,7 +381,9 @@ with Identity Data Admin, no agent) and the dashboard already links it.
   lets a workflow restrict approvers to whoever is on call. It needs the customer's
   on-call tool; the dashboard has none to build. Document, do not build.
 
-### E7. Targets the dashboard does not build (decline, or document)
+### E7. Targets the dashboard does not build (decline, or document) — **reference page written**
+
+`docs/beyondtrust/entitle/supported-integrations.md`.
 
 Snowflake, Databricks, GitHub, Salesforce, Slack, Teams, Jira: the dashboard builds none, so
 registering one would mean standing up a SaaS tenant or pointing at the customer's. That is
