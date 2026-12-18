@@ -438,32 +438,17 @@
         const e = this.env || {};
         const cur = e.schedule || {};
         const startOnly = e.idle_suspend_by === 'platform';
-        let suspend = '';
-        if (!startOnly) {
-          suspend = window.prompt('Suspend this POV at what local time each day? 24-hour HH:MM. ' +
-            'Leave blank for a start-only schedule.', cur.suspend_at_local || '');
-          if (suspend === null) return;
-        }
-        const resume = window.prompt('Start this POV at what local time each day? 24-hour HH:MM. ' +
-          'Leave blank to remove the schedule.', cur.resume_at_local || '08:00');
-        if (resume === null) return;
-        let tz = '', days = '';
-        if (suspend.trim() || resume.trim()) {
-          tz = window.prompt('Which timezone? An IANA name, e.g. Europe/London. Blank means UTC.',
-            cur.schedule_timezone || 'UTC');
-          if (tz === null) return;
-          days = window.prompt('Which days? Seven characters of 0 or 1, Monday first. ' +
-            '1111100 is Mon-Fri, 1111111 is every day.', cur.schedule_days || '1111100');
-          if (days === null) return;
-        }
+        const pick = await window.openScheduleDialog({cur, startOnly});
+        if (pick === null) return;
+        const suspend = pick.suspend, resume = pick.resume, tz = pick.tz, days = pick.days;
         this.error = ''; this.notice = '';
         try {
           const res = await this.apiFetch(`/api/pov/managed/${this.envId}/schedule`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              suspend_at_local: suspend.trim(), resume_at_local: resume.trim(),
-              schedule_timezone: tz.trim(), schedule_days: days.trim(),
+              suspend_at_local: suspend, resume_at_local: resume,
+              schedule_timezone: tz, schedule_days: days,
             }),
           });
           const data = await res.json().catch(() => ({}));

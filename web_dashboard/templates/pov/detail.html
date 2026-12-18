@@ -70,6 +70,14 @@
           </p>
           <p x-show="env.status === 'failed' && env.error_message"
              class="text-xs text-red-600 mt-1 break-words" x-text="env.error_message"></p>
+          <!-- The run schedule, under the title, on the same three tabs as Start / Suspend. -->
+          <p x-show="tab === 'setup' || tab === 'overview' || tab === 'vms'"
+             class="text-xs text-gray-500 mt-1">
+            <span :class="(env.schedule && env.schedule.scheduled) ? 'text-gray-600' : 'text-gray-400'"
+                  x-text="(env.schedule && env.schedule.summary) ? env.schedule.summary : 'No scheduled start or suspend'"></span>
+            <button type="button" @click="setSchedule()" :disabled="!!busy"
+                    class="ml-2 text-blue-600 underline disabled:opacity-40 disabled:no-underline">Edit schedule</button>
+          </p>
         </div>
         <!-- Ready for demo: the worst of the ready check's rows, on the two tabs an SE
              runs a POV from. The rows themselves are on Overview. -->
@@ -168,11 +176,6 @@
             </div>
           </template>
         </dl>
-        <p class="-mt-3 mb-5 text-xs text-gray-500">
-          <button type="button" @click="setSchedule()" :disabled="busy"
-                  class="text-blue-600 underline disabled:opacity-40 disabled:no-underline">Edit run schedule</button>
-          <span x-text="(env.schedule && env.schedule.summary) ? ' — ' + env.schedule.summary : ' — no scheduled start or suspend'"></span>
-        </p>
         <ol class="space-y-3">
           <template x-for="(s, i) in (env.setup ? env.setup.steps : [])" :key="s.key">
             <li class="flex items-start gap-3 rounded-lg border p-3"
@@ -1970,6 +1973,7 @@
 // Server data the page script needs. The script itself is static/js/pov_detail.js.
 window.__povUseCasePresets = {{ pov_use_case_presets | tojson }};
 </script>
+<script src="{{ static_url('js/schedule_dialog.js') }}"></script>
 <script src="{{ static_url('js/pov_detail.js') }}"></script>
 
 <script>

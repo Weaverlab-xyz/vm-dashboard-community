@@ -1370,5 +1370,6 @@
 // Server data the page script needs. The script itself is static/js/pov_index.js.
 window.__povUseCasePresets = {{ pov_use_case_presets | tojson }};
 </script>
+<script src="{{ static_url('js/schedule_dialog.js') }}"></script>
 <script src="{{ static_url('js/pov_index.js') }}"></script>
 {% endblock %}
