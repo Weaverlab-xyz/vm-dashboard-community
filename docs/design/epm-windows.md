@@ -2,7 +2,7 @@
 
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are about to build EPM for Windows (EPM-WM) into the dashboard, or deciding whether a Windows endpoint story needs its own tenant kind, play or API client.
 
-> **Status:** Plan, v2: decisions D1, D2, D4 and D6 are answered (§10). **Slices 1 to 4 are built and have never run against a live EPM-W instance;** slice 5 (the persona card) and slice 6 are not. It was written from the public API
+> **Status:** Plan, v2: decisions D1, D2, D4 and D6 are answered (§10). **Slices 1 to 4 are built and have never run against a live EPM-W instance;** slice 5 (the `itops` persona card) is built through the demo-profile preview (see [Demo-profile preview](#demo-profile-preview)); slice 6 is not. It was written from the public API
 > reference and the dashboard's own code, not from a live EPM for Windows tenant, so every
 > claim about the product is marked **confirmed** (a page was read) or **unconfirmed**.
 > Where the two disagree with what [EPM for Linux](../beyondtrust/epml.md) taught us, this
@@ -235,7 +235,7 @@ something this design can remove, and the page says so rather than implying othe
 A card never narrates a console step the dashboard cannot show; where the story depends on
 a Workstyle the SE must have built, the card says so.
 
-**Demo persona — blocked on a design question, not built.** A demo persona card is gated on
+**Demo persona — resolved by the demo-profile preview (see [below](#demo-profile-preview)).** The blocker was this: a demo persona card is gated on
 an install-wide feature flag (the EPM-L cards require `epml_enabled`), and EPM-W
 deliberately has **no install-wide settings**: the only way to reach an instance is a registry
 tenant, so a demo card would need either a new flag plus a *default* tenant it may use (the
