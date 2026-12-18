@@ -89,6 +89,7 @@ SECRET_KEYS: frozenset = frozenset(k for k, _ in SECRET_REGISTRY) | frozenset({
     "clouddb_ps_gcp_sa_key",
     # Entitle and its adapters
     "entitle_rest_secret", "entitle_atlas_private_key", "atlas_client_secret",
+    "entitle_audit_webhook_secret",
     # managed services the dashboard deploys
     "portainer_pat", "portainer_admin_password",
     "credential_gateway_registry_token", "credential_gateway_wlc_token",
