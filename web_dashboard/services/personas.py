@@ -120,6 +120,7 @@ _FLAG_LABELS = {
     "mcp_server_enabled": "MCP Server",
     "agentcell_enabled": "Agent Demo Cell",
     "insights_enabled": "Identity Security Insights",
+    "epmw_enabled": "EPM for Windows",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",
@@ -585,6 +586,18 @@ _ITOPS = Persona(
             requires_flags=("epml_enabled",),
         ),
         UseCase(
+            id="itops-epmw-endpoint-estate",
+            title="See the Windows endpoint estate and what the agent just did",
+            summary="The Windows computers and policies of the configured Endpoint "
+                    "Privilege Management instance, and its recent events with the "
+                    "application, user and Workstyle behind each — read-only, so the "
+                    "conversation about taking local admin away starts from real endpoints.",
+            target="/epmw",
+            minutes=6,
+            docs="preview/epmw",
+            requires_flags=("epmw_enabled",),
+        ),
+        UseCase(
             id="itops-vdi-support",
             title="Support a user on a virtual desktop, recorded",
             summary="Stand up a virtual desktop and join the user's session to help them "
@@ -817,6 +830,19 @@ _DBA = Persona(
             minutes=12,
             docs="design/k8s-sa-token-rotation",
             requires_flags=("k8s_management_enabled", "password_safe_enabled"),
+        ),
+        UseCase(
+            id="dba-sqlserver-sysadmin-jit",
+            title="Temporary sysadmin on a SQL Server",
+            summary="Managed SQL Server cannot grant sysadmin, so Entitle's SQL Server "
+                    "connector is off for it. One click runs a SQL Server the dashboard "
+                    "owns and registers it, so a login with sysadmin exists only for the "
+                    "grant.",
+            target="/containers#portainer",
+            minutes=12,
+            docs="beyondtrust/entitle/sqlserver",
+            requires_flags=("portainer_enabled", "entitle_enabled",
+                            "entitle_registration_enabled"),
         ),
     ),
 )

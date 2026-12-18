@@ -320,6 +320,11 @@ class Settings(BaseSettings):
     entitle_grafana_tfstate: str = ""             # terraform state for the Grafana integration (for deregister)
     entitle_grafana_stack_name: str = ""          # Portainer stack to remove on retire
     entitle_grafana_endpoint_id: str = ""         # Portainer environment the stack lives on
+    # Self-hosted SQL Server deployed through Portainer and registered in Entitle (E4).
+    entitle_sqlserver_integration_id: str = ""
+    entitle_sqlserver_tfstate: str = ""           # terraform state for the SQL Server integration (for deregister)
+    entitle_sqlserver_stack_name: str = ""        # Portainer stack to remove on retire
+    entitle_sqlserver_endpoint_id: str = ""       # Portainer environment the stack lives on
     # K8s Phase 4 (Feature D) — in-cluster Password Safe secret delivery via the
     # External Secrets Operator. The BeyondTrust ClusterSecretStore authenticates
     # with the configured Password Safe OAuth client (pscli_api_url / pscli_client_id
@@ -1133,6 +1138,15 @@ class Settings(BaseSettings):
     insights_pat: str = ""           # fallback only; encrypted at rest when set via the UI
     insights_auth_mode: str = "workload"
     insights_workload_service_name: str = ""
+
+    # EPM for Windows (preview) -- the DEMO profile's own instance. Unlike every other BeyondTrust
+    # product it has no PAT and no workload identity: the Management API takes an OAuth API
+    # account (client id + secret) on the instance's own host. A POV never reads these; it
+    # uses a registry tenant (services/epmw_service, docs/design/epm-windows.md). Off by default.
+    epmw_enabled: bool = False
+    epmw_base_url: str = ""          # https://<tenant>-services.pm.beyondtrustcloud.com
+    epmw_client_id: str = ""
+    epmw_client_secret: str = ""     # encrypted at rest when set via the UI
 
     # EC2 deploy — instance profile + SSH keypair for dashboard-provisioned instances.
     # This block used to carry the local Packer/OVF image-building pipeline too: OVA +

@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}EPM for Windows{% endblock %}
+
+{# EPM for Windows (preview). Read-only: backed by /api/epmw/*, which is administrator-only and
+   gated on epmw_enabled. Computers, policies and recent endpoint events from the instance
+   configured under Settings -> Preview features. Every call goes through window.API: this
+   dashboard sets no auth cookie, so a bare fetch() is anonymous. #}
+
+{% block content %}
+<div class="max-w-6xl mx-auto py-8 px-4" x-data="epmwPage()">
+
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3 sm:mb-1">
+    <h1 class="text-2xl font-bold text-gray-800">
+      EPM for Windows
+      <span class="ml-2 align-middle text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Preview</span>
+    </h1>
+    <div class="flex gap-2">
+      <button @click="testConnection()" :disabled="testing"
+              class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+        <span x-text="testing ? 'Testing…' : 'Test connection'"></span>
+      </button>
+      <button @click="load()"
+              class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg">
+        Reload
+      </button>
+    </div>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    The computers, policies and recent endpoint events of the Endpoint Privilege Management for
+    Windows instance this dashboard is configured for. Read-only.
+    <a href="/docs/preview/epmw" target="_blank" class="text-blue-600 hover:text-blue-800 underline">Feature guide</a>.
+  </p>
+
+  <div x-show="toast" x-cloak x-transition
+       :class="toastType === 'error' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-green-50 border-green-200 text-green-700'"
+       class="mb-6 border rounded-lg px-4 py-3 text-sm" x-text="toast"></div>
+
+  <div x-show="status.problem" x-cloak class="mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+    <span x-text="status.problem"></span>
+    <span class="block mt-1 text-xs">Settings → Preview features → EPM for Windows.</span>
+  </div>
+
+  <div class="border-b border-gray-200 mb-4 flex flex-wrap gap-1" role="tablist" aria-label="EPM for Windows data">
+    <template x-for="t in tabs" :key="t.key">
+      <button type="button" role="tab" @click="select(t.key)"
+              :aria-selected="activeTab === t.key ? 'true' : 'false'"
+              :class="activeTab === t.key
+                        ? 'border-blue-600 text-blue-700'
+                        : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'"
+              class="px-3 py-2 -mb-px border-b-2 text-sm font-medium"
+              x-text="t.label"></button>
+    </template>
+  </div>
+
+  <div x-show="activeTab === 'events'" x-cloak class="mb-3 flex items-center gap-2">
+    <select x-model.number="hours" @change="loadEvents()" class="border border-gray-300 rounded-lg px-2 py-1 text-sm">
+      <option :value="1">last hour</option>
+      <option :value="24">last 24 hours</option>
+      <option :value="168">last 7 days</option>
+    </select>
+  </div>
+
+  <div x-show="loading" class="text-sm text-gray-500">Loading…</div>
+  <div x-show="!loading && error" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" x-text="error"></div>
+  <div x-show="!loading && !error && !rows.length" x-cloak
+       class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">Nothing to show.</div>
+
+  <div x-show="!loading && !error && rows.length" x-cloak class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-left text-xs text-gray-500">
+        <tr><template x-for="c in columns" :key="c"><th class="px-3 py-2 font-medium" x-text="c"></th></template></tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        <template x-for="(row, i) in rows" :key="i">
+          <tr><template x-for="c in columns" :key="c"><td class="px-3 py-2 text-gray-700" x-text="row[c] ?? ''"></td></template></tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+  <p x-show="note" x-cloak class="mt-2 text-xs text-gray-500" x-text="note"></p>
+</div>
+
+<script>
+function epmwPage() {
+  const EVENT_COLUMNS = ['time', 'computer', 'event', 'action', 'application', 'user', 'workstyle'];
+  const columnsOf = rows => Array.from(new Set(rows.flatMap(r => Object.keys(r))));
+  return {
+    tabs: [{ key: 'computers', label: 'Computers' }, { key: 'policies', label: 'Policies' },
+           { key: 'events', label: 'Events' }],
+    activeTab: 'computers',
+    status: { problem: '' }, overview: null, events: null, hours: 24,
+    loading: false, error: '', toast: '', toastType: 'ok', testing: false,
+    get rows() {
+      if (this.activeTab === 'events') return (this.events && this.events.events) || [];
+      return (this.overview && this.overview[this.activeTab]) || [];
+    },
+    get columns() { return this.activeTab === 'events' ? EVENT_COLUMNS : columnsOf(this.rows); },
+    get note() {
+      if (this.activeTab === 'events' && this.events && this.events.total > this.rows.length) {
+        return 'Showing the first ' + this.rows.length + ' of ' + this.events.total + '.';
+      }
+      if (this.activeTab !== 'events' && this.overview && this.rows.length >= this.overview.limit) {
+        return 'Showing the first rows only.';
+      }
+      return '';
+    },
+    async init() {
+      requireAuth();
+      const hash = window.location.hash.slice(1);
+      if (this.tabs.some(t => t.key === hash)) this.activeTab = hash;
+      try { this.status = (await API.get('/api/epmw/status')) || this.status; } catch (e) { /* shown by load */ }
+      await this.load();
+    },
+    select(key) {
+      this.activeTab = key;
+      history.replaceState(null, '', '#' + key);
+      if (key === 'events' && !this.events) this.loadEvents();
+    },
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        if (this.activeTab === 'events') { await this.loadEvents(); }
+        else { this.overview = (await API.get('/api/epmw/overview')) || null; }
+      } catch (e) { this.error = e.message; }
+      finally { this.loading = false; }
+    },
+    async loadEvents() {
+      this.loading = true; this.error = '';
+      try { this.events = (await API.get('/api/epmw/events?hours=' + encodeURIComponent(this.hours))) || null; }
+      catch (e) { this.events = null; this.error = e.message; }
+      finally { this.loading = false; }
+    },
+    async testConnection() {
+      this.testing = true; this.toast = '';
+      try {
+        const r = (await API.post('/api/epmw/test', {})) || {};
+        this.toastType = 'ok';
+        this.toast = 'Connected to ' + r.base + (r.version ? ' (version ' + r.version + ')' : '') + '.';
+      } catch (e) { this.toastType = 'error'; this.toast = e.message; }
+      finally { this.testing = false; }
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -92,10 +92,19 @@ broker.
 
 **Guide:** [Privileged Remote Access](../../../beyondtrust/privileged-remote-access.md)
 
+### See the Windows endpoint estate and what the agent just did
+
+Open **Preview → EPM for Windows**. The **Computers** and **Policies** tabs list what the
+configured instance holds, and **Events** shows what its agents recently allowed or stopped,
+with the application, user and Workstyle behind each. Nothing is changed. Start the local-admin
+conversation from real endpoints rather than a slide.
+
+**Guide:** [EPM for Windows (preview)](../../../preview/epmw.md)
+
 ## What to enable
 
 **Endpoint Privilege Management for Linux**, **Privileged Remote Access** and **Virtual
-desktops**. **Configuration Management** is also needed for the fleet-activation card. Add **Password Safe** for the local-admin rotation card, **Remote agents** for
+desktops**. **EPM for Windows** (Preview features) adds the Windows estate card. **Configuration Management** is also needed for the fleet-activation card. Add **Password Safe** for the local-admin rotation card, **Remote agents** for
 the power-control card, and **Directories** and **Entitle** for the Windows local-administrator card.
 
 The workstation and virtual-desktop features are estate-owned, so this focus is
