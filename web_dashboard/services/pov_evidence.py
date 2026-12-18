@@ -35,14 +35,15 @@ import json
 from sqlalchemy.orm import Session
 
 from ..database import AuditLog, PovAccessor, PovEnvironment, PovVendorUser
-from . import job_service, pov_summary
+from . import entitle_audit_feed, job_service, pov_summary
 
 # Past this many entries the report says it stopped, rather than silently truncating.
 MAX_AUDIT_ROWS = 5000
 
 NOT_HELD = [
     "Who approved an Entitle-issued login: the dashboard stores the Entitle request id "
-    "only. The approval itself is in Entitle.",
+    "only. The approval itself is in Entitle; the events below appear only if the "
+    "dashboard was receiving Entitle's audit feed at the time.",
     "What was typed or shown during a remote session: PRA and Password Safe keep the "
     "session recordings and their own audit trails.",
 ]
@@ -125,11 +126,27 @@ def _audit(db: Session, env: PovEnvironment) -> tuple:
     return out[:MAX_AUDIT_ROWS], truncated
 
 
+def _entitle(db: Session, access: list) -> dict:
+    """What Entitle's own audit feed recorded about this POV's Entitle-issued logins.
+
+    Matched on the Entitle request ids the accessor rows carry. ``feed_on`` is stated so a
+    reader can tell "no events" from "the feed was never turned on" -- the report never
+    implies Entitle recorded nothing when the dashboard simply was not listening.
+    """
+    ids = {a["reference"] for a in access if a["approval"] == "entitle" and a["reference"]}
+    feed = entitle_audit_feed.status(db)
+    events = entitle_audit_feed.events_for_requests(db, ids) if ids else []
+    return {"feed_on": feed["enabled"], "events_stored": feed["events"],
+            "last_received_at": feed["last_received_at"], "request_ids": sorted(ids),
+            "events": events}
+
+
 def build(db: Session, env: PovEnvironment) -> dict:
     summary = pov_summary.build(db, env)
     activity, truncated = _audit(db, env)
     chain = job_service.verify_audit_chain(db)
     access = _accessors(db, env) + _vendors(db, env)
+    entitle = _entitle(db, access)
     return {
         "environment": summary["environment"],
         "access": access,
@@ -141,6 +158,7 @@ def build(db: Session, env: PovEnvironment) -> dict:
                 for e in summary["covered"] + summary["skipped"]],
         },
         "activity": {"audit": activity, "truncated": truncated},
+        "entitle": entitle,
         "integrity": {"chain_ok": chain["ok"], "entries_checked": chain["count"],
                       "first_broken_seq": chain["first_broken_seq"],
                       "note": "The whole audit chain is verified, not only this POV's "
@@ -185,6 +203,10 @@ def to_csv(report: dict) -> str:
         w.writerow([_cell(x) for x in (
             "activity", e["at"], e["actor"], e["action"], e["target"],
             json.dumps(e["details"], sort_keys=True))])
+    for e in report["entitle"]["events"]:
+        w.writerow([_cell(x) for x in (
+            "entitle", e["received_at"], "Entitle", "audit event", "",
+            json.dumps(e["event"], sort_keys=True))])
     return buf.getvalue()
 
 
@@ -227,5 +249,17 @@ def to_markdown(report: dict) -> str:
                      f" · {e['target']}")
     if report["activity"]["truncated"]:
         lines.append(f"- … stopped at {MAX_AUDIT_ROWS} entries; use /api/audit/export.")
+    ent = report["entitle"]
+    lines += ["", "## What Entitle recorded", ""]
+    if not ent["request_ids"]:
+        lines.append("No login in this evaluation was issued through Entitle.")
+    elif not ent["feed_on"] and not ent["events_stored"]:
+        lines.append("The dashboard was not receiving Entitle's audit feed, so this report "
+                     "cannot say what Entitle recorded. That is not the same as nothing.")
+    elif not ent["events"]:
+        lines.append(f"The feed is on ({ent['events_stored']} events stored) but none "
+                     "mention this evaluation's Entitle requests.")
+    for e in ent["events"]:
+        lines.append(f"- {e['received_at'][:19]} · `{json.dumps(e['event'], sort_keys=True)[:300]}`")
     lines += ["", "## Not in this report", ""] + [f"- {t}" for t in report["not_held"]]
     return "\n".join(lines) + "\n"

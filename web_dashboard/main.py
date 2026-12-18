@@ -1126,6 +1126,7 @@ from .api import roles as roles_api  # noqa: E402
 from .api import workgroup_overrides as workgroup_overrides_api  # noqa: E402
 from .api import cloud_identity as cloud_identity_api  # noqa: E402
 from .api import entitle_bundles as entitle_bundles_api  # noqa: E402
+from .api import entitle_audit_webhook as entitle_audit_webhook_api  # noqa: E402
 from .api import gateways as gateways_api  # noqa: E402
 from .api import agent_hosts as agent_hosts_api  # noqa: E402
 from .api import expiry as expiry_api  # noqa: E402
@@ -1193,6 +1194,7 @@ app.include_router(setup.router)
 app.include_router(secrets.router)
 app.include_router(cloud_identity_api.router)
 app.include_router(entitle_bundles_api.router)
+app.include_router(entitle_audit_webhook_api.router)
 app.include_router(storage.router)
 # The cloud consoles' API layer, gated by the SAME page group as their pages.
 #
