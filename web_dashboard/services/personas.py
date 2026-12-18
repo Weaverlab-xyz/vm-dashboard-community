@@ -831,6 +831,19 @@ _DBA = Persona(
             docs="design/k8s-sa-token-rotation",
             requires_flags=("k8s_management_enabled", "password_safe_enabled"),
         ),
+        UseCase(
+            id="dba-sqlserver-sysadmin-jit",
+            title="Temporary sysadmin on a SQL Server",
+            summary="Managed SQL Server cannot grant sysadmin, so Entitle's SQL Server "
+                    "connector is off for it. One click runs a SQL Server the dashboard "
+                    "owns and registers it, so a login with sysadmin exists only for the "
+                    "grant.",
+            target="/containers#portainer",
+            minutes=12,
+            docs="beyondtrust/entitle/sqlserver",
+            requires_flags=("portainer_enabled", "entitle_enabled",
+                            "entitle_registration_enabled"),
+        ),
     ),
 )
 

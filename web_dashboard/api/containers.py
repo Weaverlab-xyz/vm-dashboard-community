@@ -36,6 +36,7 @@ from ..config import settings
 from ..database import ContainerStateCache, User, get_db  # noqa: F401
 from ..models.containers import (
     GrafanaEntitleRequest,
+    SqlServerEntitleRequest,
     ACIContainerInstanceInfo,
     ACIContainerListResponse,
     CloudRunJobInfo,
@@ -497,6 +498,87 @@ def retire_grafana_for_entitle(
     background_tasks.add_task(_run_grafana_entitle, job.id, "retire", {})
     return DeployStackResponse(
         job_id=job.id, status="pending", message="Retiring the Entitle-governed Grafana…")
+
+
+@router.post("/portainer/sqlserver-entitle", response_model=DeployStackResponse)
+def deploy_sqlserver_for_entitle(
+    req: SqlServerEntitleRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("containers", "write")),
+):
+    """Deploy SQL Server 2019 (Developer edition) as a Portainer stack and register it as an
+    Entitle SQL Server integration. Refused until the licence terms are accepted, when Entitle
+    registration is off, or when one is already registered."""
+    from ..services import entitle_sqlserver_service as es
+
+    if not config_service.get_bool("entitle_registration_enabled", False):
+        raise HTTPException(
+            status_code=400,
+            detail="Entitle registration is off. Enable it in Settings → Entitle first.")
+    if es.already_registered():
+        raise HTTPException(
+            status_code=409,
+            detail="A SQL Server is already registered in Entitle. Retire it before deploying another.")
+    try:
+        es.validate(stack_name=req.stack_name, public_host=req.public_host, port=req.port,
+                    eula_accepted=req.eula_accepted)
+    except es.SqlServerEntitleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    job = job_service.create_job(
+        db, job_type="sqlserver_entitle_deploy", created_by=current_user.username,
+        metadata={"endpoint_id": req.endpoint_id, "stack_name": req.stack_name,
+                  "host": req.public_host, "port": req.port, "private": req.private,
+                  "eula_accepted": True})
+    background_tasks.add_task(_run_sqlserver_entitle, job.id, "deploy", req.model_dump())
+    return DeployStackResponse(
+        job_id=job.id, status="pending",
+        message=f"Deploying SQL Server '{req.stack_name}' and registering it in Entitle…")
+
+
+@router.post("/portainer/sqlserver-entitle/retire", response_model=DeployStackResponse)
+def retire_sqlserver_for_entitle(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("containers", "write")),
+):
+    """Deregister the SQL Server integration and remove its stack."""
+    job = job_service.create_job(
+        db, job_type="sqlserver_entitle_retire", created_by=current_user.username, metadata={})
+    background_tasks.add_task(_run_sqlserver_entitle, job.id, "retire", {})
+    return DeployStackResponse(
+        job_id=job.id, status="pending", message="Retiring the Entitle-governed SQL Server…")
+
+
+async def _run_sqlserver_entitle(job_id: str, action: str, params: dict):
+    from ..services import entitle_sqlserver_service as es
+
+    db = _get_db_session()
+    try:
+        job_service.set_running(db, job_id)
+
+        def _progress(pct, msg):
+            job_service.update_progress(db, job_id, pct, msg)
+
+        if action == "retire":
+            result = await es.retire(progress=_progress)
+            if "NOT removed" in str(result):
+                job_service.set_failed(db, job_id, f"Retire incomplete: {result}")
+                return
+        else:
+            result = await es.deploy_and_register(
+                endpoint_id=int(params["endpoint_id"]), stack_name=params["stack_name"],
+                public_host=params["public_host"], port=int(params["port"]),
+                private=bool(params.get("private")),
+                eula_accepted=bool(params.get("eula_accepted")), progress=_progress)
+        job_service.set_completed(db, job_id, result)
+    except (es.SqlServerEntitleError, PortainerError) as exc:
+        job_service.set_failed(db, job_id, str(exc))
+    except Exception as exc:
+        logger.exception("Unexpected error in sqlserver entitle %s", action)
+        job_service.set_failed(db, job_id, f"Unexpected error: {exc}")
+    finally:
+        db.close()
 
 
 async def _run_grafana_entitle(job_id: str, action: str, params: dict):

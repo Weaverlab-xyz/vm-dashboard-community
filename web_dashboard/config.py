@@ -320,6 +320,11 @@ class Settings(BaseSettings):
     entitle_grafana_tfstate: str = ""             # terraform state for the Grafana integration (for deregister)
     entitle_grafana_stack_name: str = ""          # Portainer stack to remove on retire
     entitle_grafana_endpoint_id: str = ""         # Portainer environment the stack lives on
+    # Self-hosted SQL Server deployed through Portainer and registered in Entitle (E4).
+    entitle_sqlserver_integration_id: str = ""
+    entitle_sqlserver_tfstate: str = ""           # terraform state for the SQL Server integration (for deregister)
+    entitle_sqlserver_stack_name: str = ""        # Portainer stack to remove on retire
+    entitle_sqlserver_endpoint_id: str = ""       # Portainer environment the stack lives on
     # K8s Phase 4 (Feature D) — in-cluster Password Safe secret delivery via the
     # External Secrets Operator. The BeyondTrust ClusterSecretStore authenticates
     # with the configured Password Safe OAuth client (pscli_api_url / pscli_client_id
