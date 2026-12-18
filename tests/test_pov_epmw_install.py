@@ -211,7 +211,9 @@ def test_the_preflight_refuses_a_non_msi_and_a_linux_guest_with_the_remedy():
 def test_the_bundle_binds_the_arguments_and_scrubs_the_key_and_refuses_without_a_pov():
     from web_dashboard.services import agent_ansible_bundle as aab, pov_epmw_agent as pea
     assert aab._epmw_enrollment(None, {"epmw_enrollment_var": ""}) is None
-    for meta, word in (({"epmw_enrollment_var": "installer_arguments"}, "POV run"),
+    # No POV: the demo preview's install, refused while the flag is off, built from the
+    # install's own settings while it is on.
+    for meta, word in (({"epmw_enrollment_var": "installer_arguments"}, "preview"),
                        ({"epmw_enrollment_var": "ansible_user", "pov_environment_id": "e"},
                         "reserved")):
         try:
@@ -220,6 +222,15 @@ def test_the_bundle_binds_the_arguments_and_scrubs_the_key_and_refuses_without_a
             assert word in str(exc)
         else:
             raise AssertionError("expected a refusal")
+    from web_dashboard.services import epmw_demo, feature_flags
+    saved_flag, saved_demo = feature_flags.enabled, epmw_demo.enrollment
+    feature_flags.enabled = lambda flag, default=False: True
+    epmw_demo.enrollment = lambda: ("TENANTID=D /qn", "DK")
+    try:
+        assert aab._epmw_enrollment(None, {"epmw_enrollment_var": "installer_arguments"}) == \
+            ("installer_arguments", "TENANTID=D /qn", "DK")
+    finally:
+        feature_flags.enabled, epmw_demo.enrollment = saved_flag, saved_demo
     saved = pea.enrollment_for_env
     pea.enrollment_for_env = lambda db, e: ("TENANTID=1 /qn", "K")
     try:

@@ -119,4 +119,4 @@ first.
 - **Windows only here.** The same API covers macOS, but this dashboard targets Windows.
 - **One account's token is cached per process** and refreshed a minute before it expires,
   or on a `401`.
-- **The demo profile has its own read-only view.** The [EPM for Windows preview](../preview/epmw.md) reads this install's own instance from Settings, separate from any tenant a POV uses.
+- **The demo profile has its own page.** The [EPM for Windows preview](../preview/epmw.md) reads, installs the agent on and edits the policy of this install's own instance from Settings, separate from any tenant a POV uses.

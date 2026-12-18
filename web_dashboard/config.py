@@ -1147,6 +1147,15 @@ class Settings(BaseSettings):
     epmw_base_url: str = ""          # https://<tenant>-services.pm.beyondtrustcloud.com
     epmw_client_id: str = ""
     epmw_client_secret: str = ""     # encrypted at rest when set via the UI
+    # Agent install and policy write on this install's own instance: the same values a POV
+    # takes from its tenant (docs/design/epm-windows.md). None is a secret except the key.
+    epmw_tenant_id: str = ""
+    epmw_installation_id: str = ""
+    epmw_group_id: str = ""
+    epmw_service_uri: str = ""       # blank = the instance URL
+    epmw_install_key: str = ""       # long-lived; encrypted at rest when set via the UI
+    epmw_policy_id: str = ""         # the one policy the API account is scoped to
+    epmw_assignable_groups: str = "" # computer group ids a revision may be assigned to
 
     # EC2 deploy — instance profile + SSH keypair for dashboard-provisioned instances.
     # This block used to carry the local Packer/OVF image-building pipeline too: OVA +

@@ -3,7 +3,8 @@
 
 {# EPM for Windows (preview). Read-only: backed by /api/epmw/*, which is administrator-only and
    gated on epmw_enabled. Computers, policies and recent endpoint events from the instance
-   configured under Settings -> Preview features. Every call goes through window.API: this
+   configured under Settings -> Preview features, plus the two writes: add an application to
+   the one configured policy, and install the agent on a synced Windows VM. Every call goes through window.API: this
    dashboard sets no auth cookie, so a bare fetch() is anonymous. #}
 
 {% block content %}
@@ -27,7 +28,9 @@
   </div>
   <p class="text-sm text-gray-500 mb-6">
     The computers, policies and recent endpoint events of the Endpoint Privilege Management for
-    Windows instance this dashboard is configured for. Read-only.
+    Windows instance this dashboard is configured for. The Add application and Install agent
+    tabs change that instance, and stay off until Settings names the policy, the assignable
+    computer groups and the enrollment values.
     <a href="/docs/preview/epmw" target="_blank" class="text-blue-600 hover:text-blue-800 underline">Feature guide</a>.
   </p>
 
@@ -52,6 +55,7 @@
     </template>
   </div>
 
+  <div x-show="isData">
   <div x-show="activeTab === 'events'" x-cloak class="mb-3 flex items-center gap-2">
     <select x-model.number="hours" @change="loadEvents()" class="border border-gray-300 rounded-lg px-2 py-1 text-sm">
       <option :value="1">last hour</option>
@@ -78,6 +82,96 @@
     </table>
   </div>
   <p x-show="note" x-cloak class="mt-2 text-xs text-gray-500" x-text="note"></p>
+  </div>
+
+  <div x-show="activeTab === 'apply'" x-cloak class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 space-y-3">
+    <p x-show="!status.write_ready" class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+      Writing is off. Set the policy ID and the assignable computer groups in Settings → Preview features → EPM for Windows.
+    </p>
+    <div x-show="status.write_ready" class="space-y-3">
+      <p class="text-sm text-gray-600">
+        Adds one application to the configured policy, then assigns the new revision to the computer group you choose. This changes what those endpoints are allowed to run.
+      </p>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="text-sm text-gray-700">Application group
+          <select x-model="app.application_group_id" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
+            <option value="">Choose…</option>
+            <template x-for="g in (targets.application_groups || [])" :key="g.id"><option :value="g.id" x-text="g.name || g.id"></option></template>
+          </select>
+        </label>
+        <label class="text-sm text-gray-700">Computer group
+          <select x-model="app.computer_group_id" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
+            <option value="">Choose…</option>
+            <template x-for="g in (targets.computer_groups || [])" :key="g.id"><option :value="g.id" x-text="g.name || g.id"></option></template>
+          </select>
+        </label>
+        <label class="text-sm text-gray-700">Type
+          <select x-model="app.type" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
+            <template x-for="t in appTypes" :key="t"><option :value="t" x-text="t"></option></template>
+          </select>
+        </label>
+        <label class="text-sm text-gray-700">Description
+          <input type="text" x-model="app.description" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
+        </label>
+        <label class="text-sm text-gray-700">File name
+          <input type="text" x-model="app.file_name" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm font-mono">
+        </label>
+        <label class="text-sm text-gray-700">SHA-256
+          <input type="text" x-model="app.sha256" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm font-mono">
+        </label>
+        <label class="text-sm text-gray-700">Publisher
+          <input type="text" x-model="app.publisher" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
+        </label>
+        <label class="text-sm text-gray-700">Product name
+          <input type="text" x-model="app.product_name" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
+        </label>
+        <label class="text-sm text-gray-700 sm:col-span-2">Command line
+          <input type="text" x-model="app.command_line" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm font-mono">
+        </label>
+      </div>
+      <label class="flex items-start gap-2 text-sm text-gray-700">
+        <input type="checkbox" x-model="app.confirm" class="mt-0.5">
+        <span>I have checked the policy, the application group and the computer group above.</span>
+      </label>
+      <button @click="submitApplication()" :disabled="!app.confirm || applying"
+              class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+        <span x-text="applying ? 'Applying…' : 'Add application and assign'"></span>
+      </button>
+    </div>
+  </div>
+
+  <div x-show="activeTab === 'install'" x-cloak class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 space-y-3">
+    <p x-show="!status.install_ready" class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+      Install is off. Fill in the tenant ID, installation ID, group ID and installation key in Settings → Preview features → EPM for Windows.
+    </p>
+    <div x-show="status.install_ready" class="space-y-3">
+      <p class="text-sm text-gray-600">
+        Queues the agent installer on one synced Windows VM through its agent. The installation key never leaves the server.
+      </p>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="text-sm text-gray-700">Windows VM
+          <select x-model="install.vm" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
+            <option value="">Choose…</option>
+            <template x-for="v in vms" :key="v.id"><option :value="v.id" x-text="v.name + ' (' + (v.ip || 'no address') + ')'"></option></template>
+          </select>
+        </label>
+        <label class="text-sm text-gray-700">Installer (.msi in Storage)
+          <select x-model="install.asset" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
+            <option value="">Choose…</option>
+            <template x-for="a in msis" :key="a.backend + '|' + a.name"><option :value="a.backend + '|' + a.name" x-text="a.name"></option></template>
+          </select>
+        </label>
+        <label class="text-sm text-gray-700">Windows user
+          <input type="text" x-model="install.ansible_user" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1.5 text-sm">
+        </label>
+      </div>
+      <p x-show="!vms.length" class="text-xs text-gray-500">No synced Windows VM with a reachable agent was found.</p>
+      <button @click="submitInstall()" :disabled="!install.vm || !install.asset || installing"
+              class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+        <span x-text="installing ? 'Queuing…' : 'Queue install'"></span>
+      </button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -86,9 +180,16 @@ function epmwPage() {
   const columnsOf = rows => Array.from(new Set(rows.flatMap(r => Object.keys(r))));
   return {
     tabs: [{ key: 'computers', label: 'Computers' }, { key: 'policies', label: 'Policies' },
-           { key: 'events', label: 'Events' }],
+           { key: 'events', label: 'Events' },
+           { key: 'apply', label: 'Add application' }, { key: 'install', label: 'Install agent' }],
+    appTypes: ['exe', 'msi', 'ps1', 'bat', 'com', 'cpl', 'msc', 'reg', 'rpsc', 'rpss', 'unex', 'wsh'],
+    targets: { application_groups: [], computer_groups: [] }, vms: [], msis: [],
+    app: { application_group_id: '', computer_group_id: '', type: 'exe', description: '',
+           file_name: '', sha256: '', publisher: '', product_name: '', command_line: '', confirm: false },
+    install: { vm: '', asset: '', ansible_user: '' }, applying: false, installing: false,
+    get isData() { return ['computers', 'policies', 'events'].includes(this.activeTab); },
     activeTab: 'computers',
-    status: { problem: '' }, overview: null, events: null, hours: 24,
+    status: { problem: '', install_ready: false, write_ready: false }, overview: null, events: null, hours: 24,
     loading: false, error: '', toast: '', toastType: 'ok', testing: false,
     get rows() {
       if (this.activeTab === 'events') return (this.events && this.events.events) || [];
@@ -109,14 +210,60 @@ function epmwPage() {
       const hash = window.location.hash.slice(1);
       if (this.tabs.some(t => t.key === hash)) this.activeTab = hash;
       try { this.status = (await API.get('/api/epmw/status')) || this.status; } catch (e) { /* shown by load */ }
+      if (this.activeTab === 'apply') this.loadTargets();
+      if (this.activeTab === 'install') this.loadInstallChoices();
       await this.load();
     },
     select(key) {
       this.activeTab = key;
       history.replaceState(null, '', '#' + key);
       if (key === 'events' && !this.events) this.loadEvents();
+      if (key === 'apply') this.loadTargets();
+      if (key === 'install') this.loadInstallChoices();
+    },
+    async loadTargets() {
+      if (!this.status.write_ready) return;
+      try { this.targets = (await API.get('/api/epmw/policy-targets')) || this.targets; }
+      catch (e) { this.toastType = 'error'; this.toast = e.message; }
+    },
+    async loadInstallChoices() {
+      if (!this.status.install_ready) return;
+      try {
+        const inv = (await API.get('/api/inventory?kind=vm')) || {};
+        this.vms = (inv.items || []).filter(v => String(v.id).startsWith('hv:') && v.agent_id
+          && String(v.guest_os || '').toLowerCase() === 'windows');
+        const assets = (await API.get('/api/config-mgmt/assets')) || [];
+        this.msis = assets.filter(a => String(a.name).toLowerCase().endsWith('.msi'));
+      } catch (e) { this.toastType = 'error'; this.toast = e.message; }
+    },
+    async submitApplication() {
+      this.applying = true; this.toast = '';
+      try {
+        await API.post('/api/epmw/applications', this.app);
+        this.toastType = 'ok';
+        this.toast = 'Application added and the new revision assigned.';
+        this.app.confirm = false;
+      } catch (e) { this.toastType = 'error'; this.toast = e.message; }
+      finally { this.applying = false; }
+    },
+    async submitInstall() {
+      this.installing = true; this.toast = '';
+      const vm = this.vms.find(v => v.id === this.install.vm);
+      const [backend, ...rest] = this.install.asset.split('|');
+      try {
+        const parts = vm.id.split(':');
+        const r = (await API.post('/api/epmw/install', {
+          asset: rest.join('|'), asset_backend: backend, agent_id: vm.agent_id,
+          connection_id: vm.connection_id, target_id: parts.slice(2).join(':'),
+          target: vm.ip || '', ansible_user: this.install.ansible_user,
+        })) || {};
+        this.toastType = 'ok';
+        this.toast = 'Install queued. Follow it on the Jobs page' + (r.job_id ? ' (job ' + r.job_id + ')' : '') + '.';
+      } catch (e) { this.toastType = 'error'; this.toast = e.message; }
+      finally { this.installing = false; }
     },
     async load() {
+      if (!this.isData) { return; }
       this.loading = true; this.error = '';
       try {
         if (this.activeTab === 'events') { await this.loadEvents(); }

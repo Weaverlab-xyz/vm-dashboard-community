@@ -590,7 +590,7 @@ _ITOPS = Persona(
             title="See the Windows endpoint estate and what the agent just did",
             summary="The Windows computers and policies of the configured Endpoint "
                     "Privilege Management instance, and its recent events with the "
-                    "application, user and Workstyle behind each — read-only, so the "
+                    "application, user and Workstyle behind each, so the "
                     "conversation about taking local admin away starts from real endpoints.",
             target="/epmw",
             minutes=6,

@@ -294,17 +294,27 @@ def _epml_target_for(db, meta: dict):
 def _epmw_enrollment(db, meta: dict):
     """``(var, msiexec arguments, installation key)`` for an EPM-W install, or ``None``.
 
-    The arguments carry the long-lived installation key, so they come from THIS POV's tenant
-    or the run is refused: never an install-wide setting (there is none), and never a run
-    that names no POV.
+    The arguments carry the long-lived installation key. A POV run takes them from THAT POV's
+    tenant or is refused. A run that names no POV is the demo-profile preview's
+    (``POST /api/epmw/install``) and takes them from this install's own ``epmw_*`` settings,
+    only while the ``epmw_enabled`` preview is on: a POV can never reach those.
     """
     var = str(meta.get("epmw_enrollment_var") or "")
     if not var:
         return None
-    if not meta.get("pov_environment_id"):
-        raise BundleError("An EPM-W install can only be bound to a POV run.")
     if _RESERVED_VAR.match(var):
         raise BundleError(f"{var!r} is reserved for Ansible connection configuration.")
+    if not meta.get("pov_environment_id"):
+        from ..config import settings
+        from . import epmw_demo, epmw_service, feature_flags
+        if not feature_flags.enabled("epmw_enabled", settings.epmw_enabled):
+            raise BundleError("An EPM-W install outside a POV needs the EPM for Windows "
+                              "preview turned on in Settings.")
+        try:
+            arguments, install_key = epmw_demo.enrollment()
+        except epmw_service.EpmwError as exc:
+            raise BundleError(str(exc)) from None
+        return var, arguments, install_key
     from . import pov_epmw_agent
     try:
         arguments, install_key = pov_epmw_agent.enrollment_for_env(

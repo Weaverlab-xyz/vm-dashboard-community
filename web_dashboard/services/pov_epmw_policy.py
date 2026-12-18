@@ -60,7 +60,15 @@ def assignable_groups(tenant) -> list[str]:
 def plan(db: Session, env: PovEnvironment, *, application_group_id: str,
          computer_group_id: str, application: dict) -> Plan:
     """Validate the whole action, or raise :class:`PovEpmwError` naming the remedy."""
-    tenant = pov_epmw_agent.tenant_for_env(db, env)
+    return plan_for_tenant(pov_epmw_agent.tenant_for_env(db, env),
+                           application_group_id=application_group_id,
+                           computer_group_id=computer_group_id, application=application)
+
+
+def plan_for_tenant(tenant, *, application_group_id: str, computer_group_id: str,
+                    application: dict) -> Plan:
+    """The same validation for any tenant-shaped object: a POV's registry tenant, or this
+    install's own settings (the demo-profile preview)."""
     policy_id = str(tenant.option("policy_id") or "").strip()
     if not _UUID.match(policy_id):
         raise PovEpmwError(
@@ -122,16 +130,17 @@ async def execute(p: Plan) -> dict:
     return out
 
 
-def audit(db: Session, env: PovEnvironment, p: Plan, result: dict, *, actor: str) -> None:
+def audit(db: Session, env: PovEnvironment | None, p: Plan, result: dict, *, actor: str) -> None:
     """Append the audit entry. Called last, for success and failure alike.
 
     Records ids and the matcher TYPES, never a credential (there is none in play here); the
     application's own text is the operator's and is what an auditor wants to read.
     """
     job_service.log_audit(
-        db, actor, "pov_epmw_application_added" if result["assigned"]
-        else "pov_epmw_application_write_incomplete",
-        target_vm=env.name,
+        db, actor, ("pov_" if env is not None else "") + (
+            "epmw_application_added" if result["assigned"]
+            else "epmw_application_write_incomplete"),
+        target_vm=env.name if env is not None else "EPM for Windows (this install)",
         details={"tenant": p.tenant_name, "policy_id": p.policy_id,
                  "application_group_id": p.application_group_id,
                  "computer_group_id": p.computer_group_id,
