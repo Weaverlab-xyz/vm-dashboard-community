@@ -104,6 +104,12 @@ reads from the database only; exporting an equivalently-named env var has no eff
 | Build EPM-L agent packages or mint installation tokens | [EPM-L](beyondtrust/epml.md) |
 | Register a customer's EPM for Windows instance as a tenant | [EPM for Windows](beyondtrust/epmw.md) |
 | Request just-in-time cloud access | [Entitle](beyondtrust/entitle.md) |
+| Create the AWS, Azure, GCP, Entra, Okta or PingOne integration on the Entitle side | [Setting up the Entitle side](beyondtrust/entitle/guided-setup.md) |
+| Make an Entra directory role last only as long as an Entitle grant | [Entra administrative roles](beyondtrust/entitle/entra-admin-roles.md) |
+| Give local admin or RDP on a Windows server for an hour | [Local administrator on a Windows server](beyondtrust/entitle/windows-local-admin.md) |
+| Deploy a self-hosted app and put it under just-in-time access in one step | [Grafana governed by Entitle](beyondtrust/entitle/grafana.md) |
+| Let a GitHub Actions workflow fetch a secret without storing it | [GitHub Actions without stored secrets](beyondtrust/github-actions-secrets.md) |
+| Read what Identity Security Insights reports about identities | [Identity Security Insights](preview/insights.md) |
 | Grant dashboard permissions just-in-time, instead of standing admins | [Entitle dashboard permissions](beyondtrust/entitle/dashboard-permissions.md) |
 | Let people request a directory's groups by a clear name, under an approval tier | [Entitle virtual applications](beyondtrust/entitle/virtual-apps.md) |
 | Give each job function one request per cloud | [Entitle persona bundles](beyondtrust/entitle/persona-bundles.md) |

@@ -95,8 +95,8 @@ broker.
 ## What to enable
 
 **Endpoint Privilege Management for Linux**, **Privileged Remote Access** and **Virtual
-desktops**. **Configuration Management** is also needed for the fleet-activation card. Add **Password Safe** for the local-admin rotation card and **Remote agents** for
-the power-control card.
+desktops**. **Configuration Management** is also needed for the fleet-activation card. Add **Password Safe** for the local-admin rotation card, **Remote agents** for
+the power-control card, and **Directories** and **Entitle** for the Windows local-administrator card.
 
 The workstation and virtual-desktop features are estate-owned, so this focus is
 thinner on a [POV instance](../../pov/README.md) — though the EPM and PRA halves are

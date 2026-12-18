@@ -116,10 +116,15 @@ old one.
 
 - **Not a per-user activity view.** Entries are *about* people; a non-admin view of who
   did what is a different feature with a different blast radius, so this ships admin-only.
-- **Not an external archive.** The chain is verifiable locally. Continuous export to a
-  WORM bucket or a SIEM — so the trail is durable evidence off this box — is on the
-  [SaaS roadmap](../editions/roadmap.md), and the export endpoint here is the manual half of it.
-- **Not a ticket integration, and not syslog.** Nothing here waits on a ServiceNow or Jira ticket: approving a change is done in the dashboard. What exists is outbound: [audit entries can be streamed to a SIEM webhook](notifications.md#sending-audit-entries-to-a-siem) and [change-approval requests can post to a ticket queue](notifications.md#routing-change-approvals-to-a-ticket-queue). For one POV, the [access evidence report](../profiles/pov/customer-access.md#the-access-evidence-report) assembles this log with the access rows.
+- **Not an external archive.** The chain is verifiable locally. A SIEM can receive entries
+  as they happen through [a webhook](notifications.md#sending-audit-entries-to-a-siem), but
+  continuous export to a customer-owned WORM bucket, so the trail is durable evidence off this
+  box, is on the [SaaS roadmap](../editions/roadmap.md), and the export endpoint here is the
+  manual half of it.
+- **Not a ticket system, and not syslog.** The log does not wait on a ServiceNow or Jira
+  ticket. A change can be approved in the dashboard or from the customer's own ticket through
+  [a signed callback](notifications.md#approving-from-the-ticket), and either way the approval
+  is an entry here. Outbound, [audit entries can be streamed to a SIEM webhook](notifications.md#sending-audit-entries-to-a-siem) and [change-approval requests can post to a ticket queue](notifications.md#routing-change-approvals-to-a-ticket-queue). For one POV, the [access evidence report](../profiles/pov/customer-access.md#the-access-evidence-report) assembles this log with the access rows.
 - **Not the aggregated pane.** The roadmap's centralised audit pane pulls together
   Password Safe checkouts, signed build manifests and workflow history. Those feeds
   mostly do not exist yet. This is the one feed that does, made legible.

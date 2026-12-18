@@ -1,11 +1,9 @@
 # Identity Security Insights
 
-> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want the dashboard to read what BeyondTrust Insights reports about your identities and their privilege.
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you want the dashboard to read what BeyondTrust Insights reports about your identities and their privilege, or a POV to read a customer's own Insights site.
 
 **Preview.** Off by default (`insights_enabled`); turn it on under Settings → Preview
-features → *Identity Security Insights*. It works as far as the public documentation goes, which is not far: the
-published API reference names one concrete path, and nothing here has run against a live
-site yet.
+features → *Identity Security Insights*. It follows the public API reference, and nothing here has run against a live site yet.
 
 ## The page
 
