@@ -114,6 +114,16 @@ Remote Access** enabled.
 
 **Guide:** [Privileged Remote Access](../../../beyondtrust/privileged-remote-access.md)
 
+### Let one blocked application run, with a record
+
+Open **Preview → EPM for Windows → Add application**. Add the application the agent just
+stopped to the one configured policy, then assign the new revision to a computer group. You
+choose and confirm both groups first, only the groups listed in settings are offered, nothing is
+ever deleted, and the audit trail records the change whether or not it succeeds. Needs the policy
+ID and assignable groups in the feature's settings.
+
+**Guide:** [EPM for Windows (preview)](../../../preview/epmw.md)
+
 ## What to enable
 
 **Notifications**, **Admission control** and the **Auto-delete timer** — all three default off,
@@ -126,8 +136,11 @@ are estate-only, unlike the other cards.
 The two session cards (watch a live session and end it, and find the one command in a recording)
 need **Privileged Remote Access**.
 
-Nine of the eleven cards are profile-neutral and work the same on an estate instance and a
-[POV instance](../../pov/README.md). The two Insights cards are estate-only: on a POV the
+The EPM for Windows card needs **EPM for Windows** under Preview features, configured as the
+[guide](../../../preview/epmw.md) describes.
+
+Nine of the twelve cards are profile-neutral and work the same on an estate instance and a
+[POV instance](../../pov/README.md). The two Insights cards and the EPM for Windows card are estate-only: on a POV the
 equivalent cards read the customer's own Insights site instead (see
 [Identity Security Insights](../../../preview/insights.md#on-a-pov-the-fourth-product)).
 

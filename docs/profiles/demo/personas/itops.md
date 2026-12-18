@@ -101,10 +101,20 @@ conversation from real endpoints rather than a slide.
 
 **Guide:** [EPM for Windows (preview)](../../../preview/epmw.md)
 
+### Put the endpoint agent on a Windows machine, enrolled
+
+Open **Preview → EPM for Windows → Install agent**, choose a synced Windows VM and the agent
+`.msi` from Storage, and queue the install. The installation key is applied when the job
+dispatches and never appears in the browser, the job or its output; the machine shows under
+**Computers** once it enrolls. Needs the enrollment values in the feature's settings, and
+**Configuration Management** enabled.
+
+**Guide:** [EPM for Windows (preview)](../../../preview/epmw.md)
+
 ## What to enable
 
 **Endpoint Privilege Management for Linux**, **Privileged Remote Access** and **Virtual
-desktops**. **EPM for Windows** (Preview features) adds the Windows estate card. **Configuration Management** is also needed for the fleet-activation card. Add **Password Safe** for the local-admin rotation card, **Remote agents** for
+desktops**. **EPM for Windows** (Preview features) adds the Windows estate and agent-install cards. **Configuration Management** is also needed for the fleet-activation card. Add **Password Safe** for the local-admin rotation card, **Remote agents** for
 the power-control card, and **Directories** and **Entitle** for the Windows local-administrator card.
 
 The workstation and virtual-desktop features are estate-owned, so this focus is
