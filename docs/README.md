@@ -36,7 +36,7 @@ so this index links the hubs and each hub links its own pages.
 | [Hypervisors](hypervisors.md) | menu → Hypervisors | your VMs run on VMware, Proxmox, Hyper-V, Nutanix or XCP-ng |
 | [Clouds](clouds.md) | menu → Clouds | you are putting workloads on AWS, Azure, GCP or OCI: how a deploy works, a sandbox to run it in, VMs, Windows servers and a read-only list of cloud credentials |
 | [Cloud services](cloud-services.md) | menu → Cloud services | you are running containers, databases, Kubernetes or functions |
-| [Preview](preview.md) | menu → Preview | you are trying virtual desktops, directories, Identity Security Insights or the Workload Lab |
+| [Preview](preview.md) | menu → Preview | you are trying virtual desktops, directories, EPM for Windows, Identity Security Insights or the Workload Lab |
 | [Operations](operations.md) | menu → Operations | you are running it day to day: Config Management, scheduling, images, storage, inventory, jobs, costs and clean-up |
 | [Admin](admin.md) | menu → Admin | you are deciding who may use it, where its secrets live and how you would prove what happened, or running its health checks and notifications |
 | [BeyondTrust](beyondtrust.md) | Settings → BeyondTrust | you are wiring it into Privileged Remote Access, Password Safe, EPM for Linux or Windows, or Entitle |
