@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 # "HH:MM", 24-hour. A single format rather than a parser that accepts several: the value
 # is rendered back into the same box it was typed in, and a field that accepts "7pm" and
@@ -108,12 +108,8 @@ def resolve_timezone(name: str):
     except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
         # "Chicago" is the usual miss: the city without its region. Offer the real names.
         city = raw.split("/")[-1].replace(" ", "_").lower()
-        try:
-            from zoneinfo import available_timezones
-            close = sorted(z for z in available_timezones()
-                           if city and z.split("/")[-1].lower() == city)[:3]
-        except Exception:
-            close = []
+        close = sorted(z for z in available_timezones()
+                       if city and z.split("/")[-1].lower() == city)[:3]
         hint = f" Did you mean {', '.join(close)}?" if close else ""
         raise ScheduleError(
             f"{raw!r} is not a timezone this system knows; use an IANA name such as "
