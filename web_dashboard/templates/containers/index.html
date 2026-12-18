@@ -897,6 +897,12 @@
                   class="text-sm bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white px-3 py-2 rounded-lg font-medium transition shadow-sm">
             Grafana for Entitle
           </button>
+          <button @click="showSqlModal = true"
+                  :disabled="!selectedEndpointId"
+                  title="Deploy SQL Server here and register it in Entitle"
+                  class="text-sm bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white px-3 py-2 rounded-lg font-medium transition shadow-sm">
+            SQL Server for Entitle
+          </button>
         </div>
       </div>
 
@@ -1863,6 +1869,60 @@
 
 
   <!-- ══════════════════════════════════════════════════════════════════════ -->
+  <!-- SQL Server for Entitle Modal                                         -->
+  <div x-show="showSqlModal" x-cloak
+       class="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4"
+       @keydown.escape.window="showSqlModal = false">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg" @click.stop>
+      <div class="flex items-center justify-between px-6 pt-5 pb-4 border-b border-gray-200">
+        <h3 class="text-lg font-bold text-gray-900">SQL Server for Entitle</h3>
+        <button @click="showSqlModal = false" class="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
+      </div>
+      <form @submit.prevent="submitSql()" class="px-6 py-5 space-y-4">
+        <p class="text-sm text-gray-600">Deploys SQL Server 2019 (Developer edition, about 2 GB of memory) as a stack on the
+          selected environment, then registers it in Entitle. The <code>sa</code> password is generated and never shown.
+          Developer edition is licensed for non-production use only.</p>
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Host Entitle will dial</label>
+          <input type="text" x-model="sqlForm.public_host" required placeholder="sql.example.com or 203.0.113.10"
+                 class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+          <p class="text-xs text-gray-500 mt-1">A bare hostname or IP: no scheme, port or path.</p>
+        </div>
+        <div class="flex gap-3">
+          <div class="flex-1">
+            <label class="block text-sm font-medium text-gray-700 mb-1">Stack name</label>
+            <input type="text" x-model="sqlForm.stack_name" required
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+          </div>
+          <div class="w-28">
+            <label class="block text-sm font-medium text-gray-700 mb-1">Port</label>
+            <input type="number" x-model.number="sqlForm.port" required min="1" max="65535"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none">
+          </div>
+        </div>
+        <label class="flex items-center gap-2 text-sm text-gray-700">
+          <input type="checkbox" x-model="sqlForm.private">
+          Reach it through the Entitle agent (not a direct dial)
+        </label>
+        <label class="flex items-start gap-2 text-sm text-gray-700">
+          <input type="checkbox" x-model="sqlForm.eula_accepted" class="mt-1">
+          <span>I accept the
+            <a href="https://go.microsoft.com/fwlink/?linkid=857698" target="_blank" rel="noopener"
+               class="text-blue-600 hover:underline">Microsoft SQL Server licence terms</a>.</span>
+        </label>
+        <div class="flex gap-3 pt-2">
+          <button type="button" @click="showSqlModal = false"
+                  class="flex-1 border border-gray-300 text-gray-700 hover:bg-gray-50 px-4 py-2 rounded-xl text-sm font-medium transition">Cancel</button>
+          <button type="submit" :disabled="sqlDeploying || !sqlForm.eula_accepted"
+                  class="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-4 py-2 rounded-xl text-sm font-semibold transition">
+            <span x-show="!sqlDeploying">Deploy and register</span>
+            <span x-show="sqlDeploying">Starting…</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Grafana for Entitle Modal                                            -->
   <div x-show="showGrafanaModal" x-cloak
        class="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50 p-4"

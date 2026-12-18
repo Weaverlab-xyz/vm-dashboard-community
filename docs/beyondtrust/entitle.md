@@ -32,6 +32,7 @@ Each part has a page:
 | [Entra administrative roles](entitle/entra-admin-roles.md) | you want an Entra directory role such as Security Reader to last only as long as an Entitle grant |
 | [Local administrator on a Windows server](entitle/windows-local-admin.md) | you want local admin or RDP on a domain-joined Windows server to last only as long as an Entitle grant |
 | [Grafana governed by Entitle](entitle/grafana.md) | you want to deploy a self-hosted app and put it under just-in-time access in one step |
+| [A SQL Server governed by Entitle](entitle/sqlserver.md) | you want temporary sysadmin on a SQL Server, which the managed flavours cannot grant |
 | [Troubleshooting Entitle](entitle/troubleshooting.md) | a resource will not register in Entitle, or a request is granted and nothing changes |
 
 ---

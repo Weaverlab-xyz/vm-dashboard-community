@@ -149,6 +149,10 @@ _RUNTIME_HANDLES = frozenset({
     "entitle_grafana_tfstate",
     "entitle_grafana_stack_name",
     "entitle_grafana_endpoint_id",
+    "entitle_sqlserver_integration_id",
+    "entitle_sqlserver_tfstate",
+    "entitle_sqlserver_stack_name",
+    "entitle_sqlserver_endpoint_id",
     # Sweeper / scanner bookkeeping. resource_expiry_armed_at in particular is
     # load-bearing: copying an old timestamp can arm the target's auto-delete
     # sweeper against resources it just learned about.
