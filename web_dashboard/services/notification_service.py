@@ -159,7 +159,7 @@ def _auth_columns(cs, mode: str, tenant_id: str, client_id: str, client_secret: 
     """The auth columns for a new row. Anything but ``entra`` / ``oauth2`` stores nothing,
     so a stray secret can never sit encrypted behind a mode that ignores it; and each mode
     keeps only the fields it uses."""
-    blank = {"auth_mode": None, "auth_tenant_id": None, "auth_client_id": None,
+    blank: dict = {"auth_mode": None, "auth_tenant_id": None, "auth_client_id": None,
              "auth_client_secret": None, "auth_scope": None, "auth_token_url": None,
              "auth_audience": None}
     if mode not in ("entra", "oauth2"):

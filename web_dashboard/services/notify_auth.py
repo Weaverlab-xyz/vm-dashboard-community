@@ -175,7 +175,7 @@ def _fetch_oauth2(token_url: str, client_id: str, secret: str, scope: str,
                       headers={"Accept": "application/json"})
     try:
         body = resp.json()
-    except Exception:                                 # noqa: BLE001 - not JSON at all
+    except ValueError:                                # not JSON at all (JSONDecodeError)
         body = {}
     if resp.status_code == 200 and isinstance(body, dict) and body.get("access_token"):
         return body
