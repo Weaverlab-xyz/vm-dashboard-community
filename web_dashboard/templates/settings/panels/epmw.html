@@ -1,0 +1,36 @@
+{# Settings slide-over panel "epmw". Included by settings.html inside settingsPage(); the state it binds (panelCfg, panelOpen, …) lives in that page's script. #}
+      <template x-if="panel?.key === 'epmw' && !panelLoading">
+        <div class="space-y-4">
+          <p class="text-sm text-gray-500">
+            <strong>Preview.</strong> Connection settings for the read-only BeyondTrust
+            <strong>Endpoint Privilege Management for Windows</strong> client, on the instance's own
+            Management API. Enable or disable the feature with the Preview toggle.
+          </p>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Instance URL</label>
+            <input type="text" x-model="panelCfg.epmw_base_url"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                   placeholder="https://acme-services.pm.beyondtrustcloud.com">
+            <p class="text-[11px] text-gray-400 mt-1">
+              Shown at the top of Configuration &rarr; Settings &rarr; API Settings in the EPM console.
+              A pasted <code>/management-api</code> or Swagger path is trimmed back to the host.
+            </p>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">API account client ID</label>
+            <input type="text" x-model="panelCfg.epmw_client_id"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">API account client secret</label>
+            <input type="password" x-model="panelCfg.epmw_client_secret"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                   placeholder="••••••••">
+            <p class="text-[11px] text-gray-400 mt-1">
+              This feature uses an OAuth API account, not a Personal Access Token and not workload
+              identity. Reading needs <strong>Management</strong> (Read Only). The secret is shown
+              once when the account is created; leave this blank to keep the stored one.
+            </p>
+          </div>
+        </div>
+      </template>

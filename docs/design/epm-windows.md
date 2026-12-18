@@ -332,3 +332,7 @@ Taken as the recommended default, not yet confirmed by the user, and cheap to re
 Still open, for a live tenant rather than a decision: whether the edit's `revisionId` is what the assign takes (its body is `{"policyRevisionId"}`), whether a
 console auto-approves a new computer, `/qn` and reboot behaviour, and the application
 payload's casing.
+
+## Demo-profile preview
+
+The demo profile reaches EPM-W through the `epmw_enabled` preview flag, which resolves the blocker on the `itops` persona card: a demo card gates on an install-wide flag. The install's own settings are read only by `epmw_demo`, never by `epmw_service`, so a POV still reaches its own tenant alone. The preview is read-only; install and policy write stay POV-only. See [EPM for Windows preview](../preview/epmw.md).

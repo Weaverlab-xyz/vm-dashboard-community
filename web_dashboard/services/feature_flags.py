@@ -89,6 +89,10 @@ _DEMO_ONLY = (
     # reads ONE site through the install's own platform identity / insights_* singletons.
     # On a POV instance that would show the SE's estate findings next to a customer's POV.
     "insights_enabled",
+    # EPM for Windows (preview). Demo-only for the same tenancy reason: it reads ONE instance
+    # through the install's own epmw_* settings, which on a POV instance would put the SE's
+    # estate beside a customer's POV. A POV reaches EPM-W through a registry tenant instead.
+    "epmw_enabled",
     "cost_explorer_enabled",
 )
 
@@ -265,6 +269,7 @@ def flags() -> dict:
         "netcell_enabled":      enabled("netcell_enabled",       settings.netcell_enabled),
         "agentcell_enabled":    enabled("agentcell_enabled",     settings.agentcell_enabled),
         "insights_enabled":     enabled("insights_enabled",      settings.insights_enabled),
+        "epmw_enabled":         enabled("epmw_enabled",          settings.epmw_enabled),
         # Derived from the three above -- see _DERIVED. Gates the nav link and
         # /workload-lab.
         "workload_lab_enabled": enabled("workload_lab_enabled"),
@@ -443,6 +448,7 @@ def feature_map() -> dict:
         "netcell":        raw["netcell_enabled"],
         "agentcell":      raw["agentcell_enabled"],
         "insights":       raw["insights_enabled"],
+        "epmw":           raw["epmw_enabled"],
         "resource_expiry": raw["resource_expiry_enabled"],
         "remote_agents": raw["remote_agents_enabled"],
         "cloud_unmanaged_discovery": raw["cloud_unmanaged_discovery_enabled"],

@@ -291,6 +291,7 @@ _TEMPLATE_OF = {
     # fragment the way the cloud pages' do.
     "/workload-lab": "workload_lab/index.html",
     "/insights": "insights/index.html",
+    "/epmw": "epmw/index.html",
 }
 
 

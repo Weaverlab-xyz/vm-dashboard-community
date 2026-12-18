@@ -1134,6 +1134,15 @@ class Settings(BaseSettings):
     insights_auth_mode: str = "workload"
     insights_workload_service_name: str = ""
 
+    # EPM for Windows (preview) -- the DEMO profile's own instance. Unlike every other BeyondTrust
+    # product it has no PAT and no workload identity: the Management API takes an OAuth API
+    # account (client id + secret) on the instance's own host. A POV never reads these; it
+    # uses a registry tenant (services/epmw_service, docs/design/epm-windows.md). Off by default.
+    epmw_enabled: bool = False
+    epmw_base_url: str = ""          # https://<tenant>-services.pm.beyondtrustcloud.com
+    epmw_client_id: str = ""
+    epmw_client_secret: str = ""     # encrypted at rest when set via the UI
+
     # EC2 deploy — instance profile + SSH keypair for dashboard-provisioned instances.
     # This block used to carry the local Packer/OVF image-building pipeline too: OVA +
     # ISO search paths, the Packer work/VMX roots, the VMware ovftool path, the
