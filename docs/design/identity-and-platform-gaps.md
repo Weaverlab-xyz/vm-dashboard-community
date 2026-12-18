@@ -1,0 +1,335 @@
+# Design — the cloud and identity infrastructure the dashboard does not cover
+
+> **Audience:** contributor · **Profile:** `both` · **Read this when:** you are deciding which identity provider, secrets store, CI/CD identity or platform to add next, or someone asks "does the dashboard cover X?" and X is not a BeyondTrust product.
+
+> **Status:** Plan, v1. **Nothing here is built.** It lists the gaps found by comparing what
+> the dashboard drives today with what customers and competitors commonly run, ranks them,
+> and slices each one against the extension point that already exists. The inventory of what
+> is covered comes from the repo's own registries (`PROVIDERS`, `VALID_KINDS`,
+> `_EXT_PREFIXES`) and design notes; **no vendor API in this note has been checked against a
+> live tenant**, and every vendor-side claim is marked *unconfirmed* until a slice reads the
+> vendor's own docs. Every new feature ships as a **preview feature** (see
+> [Preview rule](#the-preview-rule)).
+> **Depends on:** nothing. The overlap with notes that already exist is spelled out in
+> [Overlaps](#overlaps-with-notes-that-already-exist).
+
+## 1. What is covered, so the gaps are measured against something
+
+| Area | Covered today | Where the extension point is |
+|---|---|---|
+| Clouds | AWS, Azure, GCP, OCI, Skytap | per-cloud `*_service.py` modules; no shared registry |
+| On-prem hypervisors | VMware (vSphere, Workstation), Proxmox, Hyper-V, Nutanix, XCP-ng | `hypervisor_connection_service.VALID_KINDS` |
+| Kubernetes | EKS, AKS, GKE, OKE, k3s; Rancher / Argo CD / Headlamp as management planes | `k8s_service.VALID_MGMT_KINDS`, `k8s_provision` |
+| Directories | AD, LDAP; Entra ID, Okta, PingOne | `services/directory_idp.PROVIDERS` |
+| Secrets stores | the database, AWS Secrets Manager, Azure Key Vault, GCP Secret Manager, Password Safe, Workload Credentials | `config_service._EXT_PREFIXES`, `secrets_backend_service` |
+| Workload identity | SPIFFE / SPIRE, Workload Credentials, the dashboard's own SVID federated into AWS, Azure and GCP | `services/cloud_federation`, `workload_credentials_service` |
+| BeyondTrust products | Password Safe, PRA, EPM-L, EPM-W, Entitle, Insights | one service module each |
+
+## 2. The gaps, ranked
+
+Ranked by how often the gap comes up in a customer conversation, divided by the work to close
+it given the extension point. *Fit* is how well the gap matches an existing registry: **A**
+is one more entry in a registry, **B** is a new module beside an existing one, **C** is a new
+subsystem.
+
+| # | Gap | Fit | Why it matters | Slices |
+|---|---|---|---|---|
+| 1 | Google Workspace / Cloud Identity as a directory | A | GCP customers use it as their directory; the registry already has three siblings | §3.1 |
+| 2 | HashiCorp Vault as a secrets backend and a credential source | B | The most common companion or competitor to Password Safe in a POV | §3.2 |
+| 3 | Keycloak as a directory (and a demo cell) | A | The usual open-source IdP in a lab, and it can run on a VM the dashboard builds | §3.3 |
+| 4 | CI/CD workload identity (GitHub Actions, GitLab OIDC) | B | Machine identity without a stored key, matching the SPIFFE and WLC story | §3.4 |
+| 5 | AWS IAM Identity Center | B | The front door of most AWS organisations | §3.5 |
+| 6 | Entra PIM and Conditional Access (read) | B | Eligible roles and policies are what the Entitle and JIT stories are *about* | §3.6 |
+| 7 | Cloud-native secrets, discovered not just used | B | Find what a customer already keeps in AWS SM, Key Vault, GCP SM | §3.7 |
+| 8 | Red Hat OpenShift | C | The largest Kubernetes gap in regulated customers | §3.8 |
+| 9 | Hybrid stacks: Azure Local, VMware Cloud on AWS, Azure VMware Solution | B | The real on-prem-to-cloud bridge | §3.9 |
+| 10 | Auth0 and JumpCloud | A | Common in mid-market POVs | §3.10 |
+| 11 | AD FS and FreeIPA | B | Legacy federation and Linux identity | §3.11 |
+| 12 | IBM Cloud, Alibaba Cloud, OpenStack | C | Only when a named customer needs one | §3.12 |
+
+The first three are the recommended start. Each is Fit A or B, each reuses code that has
+already been through review, and together they answer most "do you support X?" questions.
+
+## 3. The gaps, one at a time
+
+Each section gives the extension point, the slices, what must be decided first, and what
+cannot be tested without a live tenant. Slices are written so each one merges on its own and
+leaves the app working.
+
+### 3.1 Google Workspace / Cloud Identity
+
+**Extension point.** `services/directory_idp/`. A provider module with the functions the other
+three have (`base.py` names them), registered in `PROVIDERS`, `AUTH_MODES` and `OPTION_KEYS`.
+The "no credential on the row but a pointer" rule applies unchanged.
+
+**Slices.**
+1. Read-only provider: list users and groups, group members, over the Admin SDK Directory
+   API. Auth mode `service_account_delegated` (a service account with domain-wide delegation
+   impersonating an admin) with the key behind a vault reference or `psmanaged:`; a second
+   mode, `dashboard_gcp`, that reuses the dashboard's own GCP identity the way Entra's
+   `dashboard_azure` does, if delegation can be granted to it.
+2. Opt-in writes (`writes_enabled`): add and remove a group member only.
+3. Registration from the Directories page, with the preview text updated.
+
+**Decide first.**
+- Domain-wide delegation is a powerful grant. The page must say so, and the endpoint and
+  scopes must be pinned the way Okta's host list is (an SSRF and over-grant guard).
+- Whether Cloud Identity Free tenants (no Workspace licence) expose the same Directory API.
+  *Unconfirmed.*
+
+**Untestable without a tenant.** Delegation, token exchange, paging. Ship with
+`MockTransport` tests like the existing three and say so on the page.
+
+### 3.2 HashiCorp Vault
+
+Two different jobs; do them as two slice groups so the first is not blocked on the second.
+
+**Extension points.** `config_service._EXT_PREFIXES` (add `vault://`), a `vault` adapter in
+`secrets_backend_service` with the same `test` / `write` / `read` triple; and for the second
+job, a source in `workload_credentials_service` or a sibling.
+
+**Slices.**
+1. **Secrets backend.** KV v2 read and write, token and AppRole auth, namespace support. A
+   `vault://` reference resolves through the existing vault-allow rules (`_vault_allows`).
+2. **Dynamic credentials.** Read from Vault's AWS, Azure and GCP secrets engines as a lease
+   source, shaped like `workload_credential_lease` so call sites do not change.
+3. **Vault as a Password Safe comparison card** for the demo profile: the same credential
+   fetched both ways, with the audit trail shown side by side.
+
+**Decide first.**
+- Which auth methods. AppRole and token are simple; Kubernetes and JWT/OIDC auth would let
+  the dashboard authenticate with its own SVID and store nothing, which is the better demo and
+  the harder build.
+- Whether Vault is a *target* (store the dashboard's secrets in it) or only a *source*
+  (read what customers keep in it). The `_EXT_PREFIXES` scheme assumes the former.
+- Vault's licence and the OSS-versus-Enterprise namespace difference. *Unconfirmed.*
+
+**Trap to design against.** `config_service` resolves a reference on every read. A dynamic
+engine behind a `vault://` reference would mint, and bill, a credential on each read. The
+Workload Credentials design already refuses this for `wlc.generate`
+(`tests/test_workload_credentials.py`); the same assertion belongs on Vault's dynamic path.
+
+### 3.3 Keycloak
+
+**Extension point.** `directory_idp.PROVIDERS` for the read side, and the demo-cell pattern
+([OT](../profiles/demo/ot-demo-cell.md) and [Network](../profiles/demo/net-demo-cell.md)) for
+a Keycloak the dashboard builds.
+
+**Slices.**
+1. Provider: users, groups, realm roles over the Admin REST API; client-credentials auth.
+2. Opt-in group membership writes.
+3. A Keycloak cell: one VM or container with a seeded realm, reachable only through PRA, so
+   a presenter has an IdP to point SSO and Entitle at without a customer tenant.
+
+**Decide first.** Whether slice 3 is worth its maintenance. A cell is the only way to demo
+IdP-side changes without touching a customer directory, but it adds an image to bake and
+patch. Do 1 and 2 first and judge from use.
+
+### 3.4 CI/CD workload identity (GitHub Actions, GitLab)
+
+**Extension point.** `services/oidc_service.py` and `services/cloud_federation.py`. The
+dashboard already federates *its own* SVID into three clouds; this is the other direction,
+showing and governing *a pipeline's* federation.
+
+**Slices.**
+1. **Read.** For each cloud, list the identity providers and federated credentials that
+   trust `token.actions.githubusercontent.com` or a GitLab issuer, and the subject claims
+   they accept. This is the finding customers do not have: a trust policy that accepts any
+   branch of any repo.
+2. **Create.** Build the federated credential for a named repo and branch, narrow by
+   default, with the same TTL and teardown discipline as other built resources.
+3. **Demo cell.** A pipeline run that authenticates with no stored key, and a second run
+   from a branch the policy rejects.
+
+**Decide first.** Whether this is discovery only, as in
+[cloud identity discovery](cloud-identity-discovery.md), or also provisioning. Provisioning
+writes trust policy in the customer's cloud, so it falls under
+[no silent tenant side effects](#guard-rails-every-slice-carries) with no exceptions.
+
+### 3.5 AWS IAM Identity Center
+
+**Extension point.** A module beside `aws_service`; the dashboard already holds AWS
+credentials. If IAM Identity Center is exposed as an identity-store directory, it could also
+register in `directory_idp` for the user and group browse.
+
+**Slices.**
+1. Read: instances, permission sets, account assignments, the identity store's users and
+   groups.
+2. Optional: register it as a directory provider so the browse UI is shared.
+3. Opt-in: create and delete an assignment, for the JIT story.
+
+**Decide first.** IAM Identity Center is **per organisation and per region, and is managed
+from the management account**. The dashboard's AWS role may sit in a member account. Detect
+that and fail with a plain message; do not return an empty list, which is the failure
+recorded for Azure (a listing with no role returns an empty 200, not a 403).
+
+### 3.6 Entra PIM and Conditional Access
+
+**Extension point.** `directory_idp/entra.py` already authenticates to Graph. This adds read
+endpoints beside the users and groups it lists.
+
+**Slices.**
+1. Read: eligible and active role assignments, role-assignment schedules, and Conditional
+   Access policies (names, state, conditions summary).
+2. Cards for the security persona: privileged roles that are permanent rather than eligible,
+   policies in report-only mode, exclusions that name a break-glass group.
+
+**Decide first.** Graph permissions. `RoleManagement.Read.Directory` and
+`Policy.Read.All` are both broad. Document the least-privilege pair and make a missing
+consent a clear refusal. The existing note that Graph consent is not assumed
+(`azure_service.service_principal_object_id`) applies.
+
+### 3.7 Cloud-native secrets, discovered
+
+The dashboard reads and writes these three stores as *backends*. It does not *inventory*
+them.
+
+**Extension point.** The slice sequence in [cloud identity discovery](cloud-identity-discovery.md)
+is the closest design; this extends its inventory to secrets. Names and ages only, never
+values.
+
+**Slices.**
+1. List secrets in AWS SM, Key Vault and GCP SM: name, created, last rotated, last accessed
+   where the cloud exposes it, and whether rotation is configured.
+2. Join against `services/secret_hygiene.py`, so a secret the dashboard itself wrote is
+   marked managed.
+3. Cards: unrotated for a year, rotation off, readable by a wildcard principal.
+
+**Decide first.** The dashboard must never read a value. Test that the listing code never
+calls the value-reading endpoint, the way the workload-credential test asserts `generate`
+is unreachable.
+
+### 3.8 Red Hat OpenShift
+
+**Extension point.** `k8s_service` and `k8s_provision`. This is a new cluster kind, not a
+new registry entry: OpenShift has its own auth (OAuth server and SCCs, not plain RBAC and
+PSA), its own console, and ROSA, ARO and self-managed variants with different lifecycles.
+
+**Slices.**
+1. **Register only.** Add an existing OpenShift cluster by API URL and token. Reuse the
+   Kubernetes workflows that do not depend on the distribution. Do not provision.
+2. Identity: map OpenShift's OAuth identity providers and Security Context Constraints into
+   the existing k8s identity view.
+3. Provisioning: ROSA and ARO only, as they are managed services with an API. Self-managed
+   OpenShift is out of scope; the installer is a project of its own.
+
+**Decide first.** Whether register-only is enough. It probably is, for POVs.
+Cost: ROSA and ARO bill from creation and have minimum sizes that dwarf the other cluster
+kinds, so slice 3 needs the existing cloud cost guardrails applied before it is reachable.
+
+### 3.9 Hybrid stacks
+
+Azure Local, VMware Cloud on AWS and Azure VMware Solution are VMware or Hyper-V underneath
+with a cloud control plane on top, so most of what is needed exists.
+
+**Slices.**
+1. VMware Cloud on AWS and Azure VMware Solution register as a `vsphere` hypervisor
+   connection with a label; the work is documentation, the private-link or ExpressRoute
+   reachability, and a connection kind note so the page does not claim it is a public cloud.
+2. Azure Local: read cluster and VM inventory through Azure Resource Manager and
+   Azure Arc. It is not a `hyperv` connection, because the control plane is Azure's.
+3. Power operations only after slice 1 and 2 have run against a real instance.
+
+**Decide first.** Whether the existing `vsphere` kind is accurate enough. Check whether any
+code assumes a vCenter is reachable from a remote agent, since these are reached over a
+private link from the cloud side.
+
+### 3.10 Auth0 and JumpCloud
+
+Fit A, like the first three, but smaller demand.
+
+- **Auth0:** Management API, machine-to-machine client credentials, users and roles. Tenant
+  domain pinned to `auth0.com` variants.
+- **JumpCloud:** v1 and v2 APIs, an API key. Directory insights is a separate surface and
+  not in scope.
+
+Build each only on a named customer request. The pattern is established by §3.1 and §3.3,
+so the cost is low when it is needed.
+
+### 3.11 AD FS and FreeIPA
+
+- **AD FS** is federation, not a directory: it is configured, not browsed. The useful
+  read is the relying-party trust list and claim rules from a domain controller, over the
+  existing remote agent. It fits the Windows and Entra-hybrid notes
+  (the Entra-for-AWS/GCP-Windows work: Arc or hybrid join, never direct join).
+- **FreeIPA** is an LDAP directory with Kerberos and its own CLI. The existing `ldap`
+  vendor field is the right start (as was done for PingDirectory), with the host-based access
+  control rules read over the same path.
+
+### 3.12 IBM Cloud, Alibaba Cloud, OpenStack
+
+A new cloud is not a registry entry. Each existing cloud has about a dozen service modules
+(VMs, images, networking, run command, listing, cost, NAT, security groups, and others) and
+none shares an interface. Adding one means choosing whether to build the interface first.
+
+**Recommendation.** Do not build these speculatively. If a named customer needs one:
+1. Start read-only: list VMs and networks, feed the unmanaged-discovery path.
+2. Provision only through Terraform, which already supports all three, so the dashboard
+   owns less provider-specific code.
+3. Treat OpenStack as a hypervisor kind (`VALID_KINDS`) before treating it as a cloud, since
+   private OpenStack looks like one to this dashboard.
+
+## 4. Order of work
+
+```
+Wave 1 (small, same pattern, parallelisable)   §3.1 Google Workspace  §3.3 Keycloak  §3.10 Auth0/JumpCloud
+Wave 2 (new module beside a known one)         §3.2 Vault  §3.4 CI/CD identity  §3.5 IAM Identity Center
+Wave 3 (read-only inventories)                 §3.6 PIM / CA  §3.7 cloud secrets discovery
+Wave 4 (only on request)                       §3.8 OpenShift  §3.9 hybrid  §3.11 AD FS / FreeIPA  §3.12 other clouds
+```
+
+Wave 1 touches `directory_idp/` and so cannot run as parallel branches without conflicts in
+`PROVIDERS`, `AUTH_MODES` and `OPTION_KEYS`. Land them one after another, or put the
+registry edit in its own first commit.
+
+## 5. Rules every slice carries
+
+### The preview rule
+
+Each feature is a **preview feature** until it has run against a real tenant. Add it to
+`_PREVIEW_FLAGS` in `web_dashboard/api/setup.py`. The five places the Directories conversion
+touched (`_PREVIEW_FLAGS`, `_PREVIEW_FLAG_CONFIG`, `_CONFIG_ONLY_FEATURES`, the wizard pairs
+and the Settings integrations list) are the checklist, and graduation reverses them. Several
+tests pin the list's contents (`test_cert_lab_wiring`, `test_spire_lab_wiring`,
+`test_settings_integrations`); read them before editing it. A preview nav section must not
+appear in `_NAV_SCOPE` (`tests/test_permission_catalog.py`).
+
+### Guard rails every slice carries
+
+- **No credential on a row but a pointer.** A vault ref or `psmanaged:`, never a value.
+- **Writes are opt-in per connection**, off by default, as `writes_enabled` is on directories.
+- **No silent tenant side effects.** When something already exists, fail loudly; never
+  adopt, overwrite or "fix" it. Read-only discovery must not create anything to read with.
+- **Endpoints are pinned** to the vendor's documented hosts, and a pagination cursor is
+  re-validated against the API base before the bearer token follows it.
+- **Ownership guards answer 404**, not 403.
+- **Mocked-only is stated on the page.** A page that has only run against mocks says so.
+- **A new config field needs a model field**, or the value is discarded on save; and
+  removing one later crashes startup on a leftover `.env` key.
+- **Docs.** A new page under `docs/` carries the audience line, is linked from its folder
+  index, and a moved page breaks five surfaces (`tests/test_docs_*`).
+
+### Overlaps with notes that already exist
+
+- **IAM users, service principals, service accounts and their keys** are
+  [cloud identity discovery](cloud-identity-discovery.md) (slices 1 and 2 built, 3 and 4
+  not). Do not rebuild them here; §3.4 and §3.7 extend its inventory.
+- **Entitle integrations** are [expanding the Entitle footprint](entitle-integration-expansion.md).
+  A new IdP in this note should be checked against its coverage matrix first, because an
+  IdP Entitle can already govern changes what the dashboard needs to show.
+- **Further demo cells** are [the demo cells we do not have](next-demo-cells.md); the
+  Keycloak cell (§3.3) and a CI/CD cell (§3.4) belong in its candidate list when built.
+- **PAM use-case coverage** is [PAM coverage recommendations](pam-coverage-recommendations.md).
+
+## 6. Open questions
+
+1. **Priorities.** The ranking is mine. Customer conversations may move OpenShift above the
+   directories. Which gaps have a named customer or an upcoming POV behind them?
+2. **Vault as target or source** (§3.2). This decides whether `_EXT_PREFIXES` is the right
+   home.
+3. **Delegated access for Google Workspace** (§3.1): is domain-wide delegation acceptable
+   to the customers asking for it, or is a read-only app password flow needed?
+4. **Live access.** Which of these have a lab tenant available? A gap with no lab tenant
+   stays preview indefinitely.
+5. **Whether the cloud gaps belong in this dashboard at all.** IBM, Alibaba and OpenStack
+   may be better served by pointing the customer at Terraform and the remote agent.

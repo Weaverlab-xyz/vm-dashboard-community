@@ -30,6 +30,7 @@ reachable by path, and from here.
 | [Expanding the Entitle footprint](entitle-integration-expansion.md) | you are deciding which Entitle integration the dashboard should register, link or demo next. An inventory of what Entitle lists, a coverage matrix and a ranked plan. Nothing in it is built. |
 | [PAM coverage recommendations](pam-coverage-recommendations.md) | you are deciding which privileged-access use case to build a card, cell or runbook for next. EPM for Windows is the largest gap. Nothing in it is built. |
 | [EPM for Windows](epm-windows.md) | you are about to build EPM for Windows into the dashboard: its own tenant kind, an MSI install play, and adding application definitions to a policy's groups. A plan; nothing in it is built. |
+| [Cloud and identity gaps](identity-and-platform-gaps.md) | you are deciding which identity provider, secrets store, CI/CD identity or platform to add next, or someone asks whether the dashboard covers a non-BeyondTrust system. Twelve ranked gaps, each sliced against its extension point. Nothing in it is built. |
 | [Splitting the next large modules](module-splits.md) | you are about to split `cloud_database_service.py`, `k8s_service.py` or the remote agent, or want to know why the agent is not being split yet. A spike: proposed maps and patch inventory, nothing moved. |
 
 Two more design notes sit with the profile they belong to, in
