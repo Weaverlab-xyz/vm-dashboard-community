@@ -1249,53 +1249,22 @@ function povPage(tabSlugs) {
       return left < 86400000 ? 'text-amber-700' : 'text-gray-600';
     },
 
-    // The suspend schedule. Prompts rather than a modal, matching setExpiry() above: this
-    // page has no modal machinery, and inventing some for four fields an SE touches once
-    // per POV would be more surface than the feature is worth.
+    // The suspend schedule, edited in the shared picker (static/js/schedule_dialog.js):
+    // time inputs, a timezone list and day checkboxes.
     async setSchedule(env) {
       const cur = env.schedule || {};
       // A platform with its own idle timer (Skytap) suspends itself: only ask for a start.
       const startOnly = env.idle_suspend_by === 'platform';
-      const suspend = startOnly ? '' : window.prompt(
-        'Suspend this POV at what local time each day? 24-hour HH:MM.\n' +
-        'Leave blank for a start-only schedule (or to remove the schedule).',
-        cur.suspend_at_local || '19:00');
-      if (suspend === null) return;
-      let resume = '', tz = '', days = '';
-      if (startOnly) {
-        resume = window.prompt(
-          'Start this POV at what local time? 24-hour HH:MM. Leave blank to remove the schedule.',
-          cur.resume_at_local || '08:00');
-        if (resume === null) return;
-      } else if (suspend.trim()) {
-        resume = window.prompt(
-          'Resume it at what time? Blank means it stays down until you start it.',
-          cur.resume_at_local || '08:00');
-        if (resume === null) return;
-      } else {
-        resume = window.prompt(
-          'Start this POV at what local time? 24-hour HH:MM. Leave blank to remove the schedule.',
-          cur.resume_at_local || '08:00');
-        if (resume === null) return;
-      }
-      if (suspend.trim() || resume.trim()) {
-        tz = window.prompt(
-          'Which timezone? An IANA name, e.g. Europe/London. Blank means UTC.',
-          cur.schedule_timezone || 'UTC');
-        if (tz === null) return;
-        days = window.prompt(
-          'Which days? Seven characters of 0 or 1, Monday first.\n' +
-          '1111100 is Mon-Fri, 1111111 is every day.',
-          cur.schedule_days || '1111100');
-        if (days === null) return;
-      }
+      const pick = await window.openScheduleDialog({cur, startOnly});
+      if (pick === null) return;
+      const suspend = pick.suspend, resume = pick.resume, tz = pick.tz, days = pick.days;
       this.error = ''; this.notice = '';
       try {
         const data = await this.post(`/api/pov/managed/${env.id}/schedule`, {
-          suspend_at_local: suspend.trim(),
-          resume_at_local: (resume || '').trim(),
-          schedule_timezone: (tz || '').trim(),
-          schedule_days: (days || '').trim(),
+          suspend_at_local: suspend,
+          resume_at_local: resume,
+          schedule_timezone: tz,
+          schedule_days: days,
         });
         this.notice = `${env.name}: ` + (data.schedule.scheduled
           ? data.schedule.summary
