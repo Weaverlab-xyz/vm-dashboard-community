@@ -121,10 +121,15 @@ and the cards that need them will say so. Add **Secrets scanning** for the disco
 
 The two Insights cards need **Identity Security Insights** under Preview features, and a
 workload identity (or a PAT) set up as the [guide](../../../preview/insights.md) describes. They
-are estate-only, like the rest of the persona layer; the other cards below are profile-neutral.
+are estate-only, unlike the other cards.
 
-Every one of these is profile-neutral, so this focus works identically on an estate instance and a
-[POV instance](../../pov/README.md).
+The two session cards (watch a live session and end it, and find the one command in a recording)
+need **Privileged Remote Access**.
+
+Nine of the eleven cards are profile-neutral and work the same on an estate instance and a
+[POV instance](../../pov/README.md). The two Insights cards are estate-only: on a POV the
+equivalent cards read the customer's own Insights site instead (see
+[Identity Security Insights](../../../preview/insights.md#on-a-pov-the-fourth-product)).
 
 Read [Auto-delete Timer](../../../operations/auto-delete-timer.md) before switching it on. It deletes
 infrastructure, and it has its own second gate for exactly that reason.

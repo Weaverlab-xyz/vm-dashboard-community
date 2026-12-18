@@ -168,9 +168,15 @@ with, answered without logging into anything.
 Management additionally requires an active storage backend — it has nowhere to read a playbook
 from otherwise — so see [Storage Management](../../../operations/storage-management.md) before enabling it.
 
-This focus is one of the few that works essentially unchanged on a
-[POV instance](../../pov/README.md): Ansible, Password Safe, Entitle and the remote agent are
-all profile-neutral.
+The later cards add their own features: **Kubernetes**, **Certificate Lab**, **SPIRE Lab**,
+**Workload Credentials**, **Credential Gateway** and **Cloud functions**. A card whose feature
+is off says so and points at its panel.
+
+Four of the ten cards (secretless Ansible, the Workload Credentials card, ephemeral SSH and
+drift) work on a [POV instance](../../pov/README.md), because Ansible, Password Safe, Entitle
+and the remote agent are profile-neutral. The other six need a feature that is estate-only
+(Kubernetes, Certificate Lab, SPIRE Lab, Credential Gateway, Cloud functions), so they report
+as unavailable on a POV by design.
 
 ## Talking to this buyer
 

@@ -80,6 +80,17 @@ table sideways:
 
 These are read-only. To edit them, use the controls on the POV list page.
 
+### The product tabs
+
+Three tabs exist only when the POV names the matching customer tenant, and read that
+customer's own site rather than this install's:
+
+| Tab | Needs the tenant | What it does | Guide |
+|---|---|---|---|
+| **Insights** | Identity Security Insights | Identities, recommendations, detections and paths to privilege, with an AI explanation | [Identity Security Insights](../../preview/insights.md#on-a-pov-the-fourth-product) |
+| **Endpoint** | EPM for Linux | The packages built on the customer's site, and activating or installing the agent on a Linux guest | [EPM for Linux](../../beyondtrust/epml.md#on-a-pov-the-customers-own-site) |
+| **EPM-W** | EPM for Windows | The customer's computers and policies, installing the agent on a Windows guest, and adding one application to a policy group | [EPM for Windows](../../beyondtrust/epmw.md) |
+
 ## The pages
 
 | Page | What's in it |
