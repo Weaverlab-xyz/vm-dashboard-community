@@ -68,6 +68,20 @@ class NotificationEndpoint(Base):
     fmt = Column(String(16), nullable=False, default="custom")   # custom | slack | teams
     secret = Column(Text)                           # Fernet-encrypted; HMAC key, custom only
     enabled = Column(Boolean, default=True, nullable=False)
+    # Entra ID bearer auth (services/notify_auth). NULL/"none" = the URL is the whole
+    # credential, as it is for Slack and an "Anyone" Flow. "entra" / "oauth2" = also send
+    # `Authorization: Bearer <client-credentials token>`, which a Flow whose trigger is
+    # "Any user in my tenant" requires. The client secret is Fernet-encrypted, never
+    # returned by the API, and may be a vault reference like `secret`.
+    auth_mode = Column(String(16))
+    auth_tenant_id = Column(String(128))
+    auth_client_id = Column(String(128))
+    auth_client_secret = Column(Text)
+    auth_scope = Column(String(255))               # entra: NULL = notify_auth.DEFAULT_SCOPE
+    # auth_mode "oauth2": the same grant against any token URL (Okta, Auth0, Keycloak, an
+    # internal gateway). tenant_id is unused there; token_url/audience are unused for entra.
+    auth_token_url = Column(String(512))
+    auth_audience = Column(String(255))
     # CSV override of notify_event_types. Empty/NULL = inherit the global list, which
     # is what almost every endpoint wants — the per-endpoint filter exists so one noisy
     # sink can be narrowed without narrowing everyone.

@@ -436,6 +436,19 @@ MIGRATIONS: tuple = (
     # (docs/design/epm-windows.md, D2). NULL for every existing tenant and every other kind.
     Migration("0021_tenant_install_key",
               (add_column("beyondtrust_tenants", "install_key_enc", "TEXT"),)),
+    # Entra ID bearer auth on a notification endpoint (services/notify_auth). All NULL for
+    # every existing endpoint, which reads as "none": the URL stays the whole credential.
+    Migration("0022_notification_endpoint_entra_auth",
+              (add_column("notification_endpoints", "auth_mode", "VARCHAR(16)"),
+               add_column("notification_endpoints", "auth_tenant_id", "VARCHAR(128)"),
+               add_column("notification_endpoints", "auth_client_id", "VARCHAR(128)"),
+               add_column("notification_endpoints", "auth_client_secret", "TEXT"),
+               add_column("notification_endpoints", "auth_scope", "VARCHAR(255)"))),
+    # Generic OAuth2 client-credentials (auth_mode "oauth2"): the operator names the token
+    # URL, and optionally an audience. NULL for every existing endpoint.
+    Migration("0023_notification_endpoint_oauth2_token_url",
+              (add_column("notification_endpoints", "auth_token_url", "VARCHAR(512)"),
+               add_column("notification_endpoints", "auth_audience", "VARCHAR(255)"))),
 )
 
 

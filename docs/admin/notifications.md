@@ -185,6 +185,66 @@ Three things that will otherwise cost you an afternoon:
 Messages post as the **Flow bot**; the name and icon can't be customised. That's a
 Microsoft limitation, not a setting we've omitted.
 
+### Entra ID authentication (Flow set to "Any user in my tenant")
+
+Some tenants grey out **Anyone** on a Workflows trigger and allow only **Any user in my
+tenant**. That trigger answers `401` to a bare POST: it wants an Entra token in an
+`Authorization: Bearer` header. Tick **Authenticate with Microsoft Entra ID** on the
+endpoint and the dashboard signs in with an app registration (client-credentials grant)
+and sends the token with every delivery. It works with any format; it is an auth setting,
+not a fourth format.
+
+You need:
+
+1. An **app registration** in the tenant that owns the Flow, with a **client secret**.
+   Its tenant ID and application (client) ID are on its Overview page. No API permission
+   is added to the registration; the scope below is what the token is minted for.
+2. On the endpoint: **Tenant ID**, **Client ID**, **Client secret**, and the **Scope**.
+   Leave Scope blank for the Power Automate default, `https://service.flow.microsoft.com//.default`
+   (the doubled slash is part of Microsoft's resource identifier, not a typo).
+
+The client secret is Fernet-encrypted at rest like every other secret here, is never
+returned by the API, and may be a vault reference (`azure_kv://…` and friends) resolved at
+send time. Tokens are cached per process and refreshed two minutes before expiry; changing
+the secret takes effect on the next send.
+
+Things that will cost you an afternoon:
+
+- **`AADSTS7000222` / `invalid_client`** in the delivery log means the client secret has
+  expired or is wrong. Entra secrets expire (6–24 months), and alerts stop when they do.
+  Put the expiry in a calendar.
+- **`401` after a successful sign-in** means the token's audience is not what the Flow
+  validates. The default scope is Power Automate's; if your tenant or receiver wants a
+  different resource, set **Scope** to it. This is the one setting that cannot be verified
+  without a real call: press **Test** first.
+- **`403`** means the token was accepted but the identity is not allowed to run the Flow.
+  Check the Flow's trigger setting and its sharing, and any data-loss-prevention policy
+  that restricts the HTTP trigger.
+- **Sign-in needs outbound HTTPS to `login.microsoftonline.com`**, in addition to the
+  Flow's own `*.logic.azure.com`. Behind a corporate proxy it uses the same CA bundle as
+  the delivery itself.
+
+### OAuth2 client credentials (any token URL)
+
+For a receiver protected by an identity provider other than Entra — Okta, Auth0, Keycloak,
+an internal gateway — choose **Authentication → OAuth2 client credentials** and give the
+endpoint a **Token URL**, a **Client ID** and a **Client secret**. The dashboard POSTs
+`grant_type=client_credentials` with the credentials in the form body
+(`client_secret_post`, which those servers accept), and sends the returned `access_token` as
+`Authorization: Bearer`. **Scope** and **Audience** are optional and sent only if filled in;
+Auth0, for one, needs an audience.
+
+- The token URL must be `https://`, and gets the same safety check as the webhook URL:
+  loopback, link-local and cloud-metadata addresses are always refused, private ranges only
+  if **Allow internal webhook targets** is on. It is checked when you save and again at
+  every fetch.
+- **Redirects are not followed**, because a redirect would carry the client secret to a new
+  host. If the server moves, use its final address.
+- A server that wants HTTP Basic client authentication instead of body parameters is not
+  supported yet.
+- Errors come back from the server's own `error` / `error_description`, and appear in the
+  delivery log as `Token server sign-in failed: …`.
+
 ### `custom` — and how to send email
 
 A stable, versioned JSON envelope. **There is no SMTP client in this codebase**, and adding
@@ -265,6 +325,8 @@ You're behind a TLS-inspecting proxy. `httpx` verifies against `certifi` and ign
 from those variables, so the fix is to make sure your CA actually reaches the container:
 use the corp-CA overlay, or `--corp-ca` at onboard time. There is deliberately no
 "disable TLS verification" switch.
+
+**Every delivery to a Flow answers `401`.** The trigger is set to "Any user in my tenant". Turn on Entra ID authentication for the endpoint (above).
 
 **A Teams post arrives blank.** The Flow isn't reading the Adaptive Card from the
 attachment. See the envelope note above.

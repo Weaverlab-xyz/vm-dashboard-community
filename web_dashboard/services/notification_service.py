@@ -34,7 +34,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import NotificationDelivery, NotificationEndpoint
-from . import notify_policy, notify_transports
+from . import notify_auth, notify_policy, notify_transports
 
 logger = logging.getLogger(__name__)
 
@@ -79,25 +79,54 @@ def endpoint_url(ep: NotificationEndpoint) -> str:
     return _cs().decrypt_value(ep.url or "")
 
 
-def endpoint_secret(ep: NotificationEndpoint) -> str:
-    """The HMAC key, resolving an external-vault reference if that is what is stored.
-
-    Storing ``aws_sm://…`` / ``azure_kv://…`` / ``bt_safe://…`` here works for free
+def _resolve_stored_secret(ep: NotificationEndpoint, stored: str, what: str) -> str:
+    """Decrypt a stored secret, resolving an external-vault reference if that is what is
+    stored. Storing ``aws_sm://…`` / ``azure_kv://…`` / ``bt_safe://…`` works for free
     because config_service already owns the resolution — the operator gets the same
-    vault story as every other secret in the app.
-    """
-    raw = _cs().decrypt_value(ep.secret or "")
+    vault story as every other secret in the app."""
+    cs = _cs()
+    raw = cs.decrypt_value(stored or "")
     if not raw:
         return ""
-    cs = _cs()
     try:
         if cs.is_reference(raw):
             return cs.resolve_reference(raw) or ""
     except Exception:
-        logger.warning("could not resolve the vault reference on notification endpoint %s",
-                       ep.id, exc_info=True)
+        logger.warning("could not resolve the vault reference on the %s of notification "
+                       "endpoint %s", what, ep.id, exc_info=True)
         return ""
     return raw
+
+
+def endpoint_secret(ep: NotificationEndpoint) -> str:
+    """The HMAC key (``custom`` format only)."""
+    return _resolve_stored_secret(ep, ep.secret, "signing secret")
+
+
+def endpoint_uses_auth(ep: NotificationEndpoint) -> bool:
+    return (ep.auth_mode or "none") in ("entra", "oauth2")
+
+
+async def endpoint_bearer(ep: NotificationEndpoint) -> str:
+    """The OAuth2 bearer token for this endpoint, or "" when it does not use one.
+
+    The token request is blocking (msal / httpx), so it runs in a thread; this
+    is called from the drain loop and from the Test button, both on the event loop. A
+    failure is raised as :class:`notify_transports.NotifyError` so it takes the same
+    retry-and-record path as any other delivery failure, with the token server's own text.
+    """
+    if not endpoint_uses_auth(ep):
+        return ""
+    secret = _resolve_stored_secret(ep, ep.auth_client_secret, "client secret")
+    try:
+        return await asyncio.to_thread(
+            notify_auth.get_token,
+            mode=ep.auth_mode, tenant_id=ep.auth_tenant_id or "",
+            client_id=ep.auth_client_id or "", secret=secret, scope=ep.auth_scope or "",
+            token_url=ep.auth_token_url or "", audience=ep.auth_audience or "")
+    except notify_auth.TokenError as exc:
+        who = "Token server" if ep.auth_mode == "oauth2" else "Entra"
+        raise notify_transports.NotifyError(f"{who} sign-in failed: {exc}") from exc
 
 
 def endpoint_public(ep: NotificationEndpoint) -> dict:
@@ -109,6 +138,13 @@ def endpoint_public(ep: NotificationEndpoint) -> dict:
         "fmt": ep.fmt,
         "url_hint": notify_transports.redact_url(endpoint_url(ep)),
         "has_secret": bool(ep.secret),
+        "auth_mode": ep.auth_mode or "none",
+        "auth_tenant_id": ep.auth_tenant_id or "",
+        "auth_client_id": ep.auth_client_id or "",
+        "has_auth_client_secret": bool(ep.auth_client_secret),
+        "auth_scope": ep.auth_scope or "",
+        "auth_token_url": ep.auth_token_url or "",
+        "auth_audience": ep.auth_audience or "",
         "enabled": bool(ep.enabled),
         "event_types": ep.event_types or "",
         "created_at": ep.created_at.isoformat() if ep.created_at else None,
@@ -118,9 +154,39 @@ def endpoint_public(ep: NotificationEndpoint) -> dict:
     }
 
 
+def _auth_columns(cs, mode: str, tenant_id: str, client_id: str, client_secret: str,
+                  scope: str, token_url: str = "", audience: str = "") -> dict:
+    """The auth columns for a new row. Anything but ``entra`` / ``oauth2`` stores nothing,
+    so a stray secret can never sit encrypted behind a mode that ignores it; and each mode
+    keeps only the fields it uses."""
+    blank: dict = {"auth_mode": None, "auth_tenant_id": None, "auth_client_id": None,
+             "auth_client_secret": None, "auth_scope": None, "auth_token_url": None,
+             "auth_audience": None}
+    if mode not in ("entra", "oauth2"):
+        return blank
+    secret = (client_secret or "").strip()
+    out = dict(blank)
+    out.update({
+        "auth_mode": mode,
+        "auth_client_id": (client_id or "").strip() or None,
+        "auth_client_secret": cs.encrypt_value(secret) if secret else None,
+        "auth_scope": (scope or "").strip() or None,
+    })
+    if mode == "entra":
+        out["auth_tenant_id"] = (tenant_id or "").strip() or None
+    else:
+        out["auth_token_url"] = (token_url or "").strip() or None
+        out["auth_audience"] = (audience or "").strip() or None
+    return out
+
+
 def create_endpoint(db: Session, *, name: str, url: str, fmt: str = "custom",
                     secret: str = "", event_types: str = "",
-                    enabled: bool = True, actor: str = "") -> NotificationEndpoint:
+                    enabled: bool = True, actor: str = "",
+                    auth_mode: str = "none", auth_tenant_id: str = "",
+                    auth_client_id: str = "", auth_client_secret: str = "",
+                    auth_scope: str = "", auth_token_url: str = "",
+                    auth_audience: str = "") -> NotificationEndpoint:
     cs = _cs()
     ep = NotificationEndpoint(
         name=(name or "").strip()[:100] or "endpoint",
@@ -130,6 +196,8 @@ def create_endpoint(db: Session, *, name: str, url: str, fmt: str = "custom",
         event_types=(event_types or "").strip() or None,
         enabled=bool(enabled),
         created_by=actor or None,
+        **_auth_columns(cs, auth_mode, auth_tenant_id, auth_client_id,
+                        auth_client_secret, auth_scope, auth_token_url, auth_audience),
     )
     db.add(ep)
     db.commit()
@@ -156,6 +224,29 @@ def update_endpoint(db: Session, endpoint_id: str, **fields) -> Optional[Notific
         # A blank secret clears it; the UI sends the field only when the operator
         # actually typed something, so this can't be triggered by a toggle.
         ep.secret = cs.encrypt_value(val) if val else None
+    if "auth_mode" in fields:
+        new_mode = fields["auth_mode"] if fields["auth_mode"] in ("entra", "oauth2") else None
+        if new_mode != ep.auth_mode:
+            # Changing or turning off the mode forgets every auth field, the secret
+            # included: nothing should stay encrypted at rest behind a mode that no longer
+            # uses it, and a secret for one identity provider must never be sent to another.
+            ep.auth_tenant_id = ep.auth_client_id = ep.auth_client_secret = None
+            ep.auth_scope = ep.auth_token_url = ep.auth_audience = None
+        ep.auth_mode = new_mode
+    if ep.auth_mode in ("entra", "oauth2"):
+        for key in ("auth_client_id", "auth_scope"):
+            if key in fields:
+                setattr(ep, key, (fields[key] or "").strip() or None)
+        if ep.auth_mode == "entra" and "auth_tenant_id" in fields:
+            ep.auth_tenant_id = (fields["auth_tenant_id"] or "").strip() or None
+        if ep.auth_mode == "oauth2":
+            for key in ("auth_token_url", "auth_audience"):
+                if key in fields:
+                    setattr(ep, key, (fields[key] or "").strip() or None)
+        # Same contract as `secret`: the form sends it only when the operator typed one,
+        # so a toggle-only PATCH cannot blank it.
+        if (fields.get("auth_client_secret") or "").strip():
+            ep.auth_client_secret = cs.encrypt_value(fields["auth_client_secret"].strip())
     if "event_types" in fields:
         ep.event_types = (fields["event_types"] or "").strip() or None
     if "enabled" in fields:
@@ -396,7 +487,8 @@ async def _deliver(db: Session, row: NotificationDelivery) -> bool:
             url, ep.fmt, payload,
             secret=endpoint_secret(ep) if ep.fmt == "custom" else "",
             event_type=row.event_type, delivery_id=row.id,
-            timeout=notify_policy.http_timeout_s())
+            timeout=notify_policy.http_timeout_s(),
+            bearer=await endpoint_bearer(ep))
     except notify_transports.RateLimited as exc:
         _retry(db, row, str(exc), delay=exc.retry_after or None)
         _note_endpoint_failure(db, ep, str(exc))
@@ -690,7 +782,8 @@ async def test_send(db: Session, endpoint_id: str, *, actor: str = "") -> dict:
             url, ep.fmt, payload,
             secret=endpoint_secret(ep) if ep.fmt == "custom" else "",
             event_type=event.event_type, delivery_id=row.id,
-            timeout=notify_policy.http_timeout_s())
+            timeout=notify_policy.http_timeout_s(),
+            bearer=await endpoint_bearer(ep))
     except Exception as exc:                           # noqa: BLE001
         err = str(exc) or type(exc).__name__
         _finish(db, row, "failed", error=err)
