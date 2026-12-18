@@ -139,7 +139,11 @@ def test_routes_with_a_mocked_service():
 
 def test_persona_card_and_docs_exist():
     p = _read("web_dashboard", "services", "personas.py")
-    assert "itops-epmw-endpoint-estate" in p and 'requires_flags=("epmw_enabled",)' in p
+    for card in ("itops-epmw-endpoint-estate", "itops-epmw-install-agent",
+                 "security-epmw-allow-an-application"):
+        assert card in p
+    assert '"/epmw#install"' in p.replace("target=", "") or 'target="/epmw#install"' in p
+    assert 'target="/epmw#apply"' in p and 'requires_flags=("epmw_enabled",)' in p
     assert os.path.isfile(os.path.join(_ROOT, "docs", "preview", "epmw.md"))
     assert "epmw_enabled" in _read("docs", "preview", "epmw.md")
 

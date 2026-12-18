@@ -598,6 +598,18 @@ _ITOPS = Persona(
             requires_flags=("epmw_enabled",),
         ),
         UseCase(
+            id="itops-epmw-install-agent",
+            title="Put the endpoint agent on a Windows machine, enrolled",
+            summary="Pick a synced Windows VM and the agent installer from your own "
+                    "storage and queue the install. The installation key is applied at "
+                    "dispatch and never shown, stored on the job or printed in the "
+                    "output; the machine appears under Computers once it enrolls.",
+            target="/epmw#install",
+            minutes=8,
+            docs="preview/epmw",
+            requires_flags=("epmw_enabled", "ansible_enabled"),
+        ),
+        UseCase(
             id="itops-vdi-support",
             title="Support a user on a virtual desktop, recorded",
             summary="Stand up a virtual desktop and join the user's session to help them "
@@ -974,6 +986,19 @@ _SECURITY = Persona(
             minutes=10,
             docs="beyondtrust/privileged-remote-access",
             requires_flags=("pra_enabled",),
+        ),
+        UseCase(
+            id="security-epmw-allow-an-application",
+            title="Let one blocked application run, with a record",
+            summary="Take an application the endpoint agent just stopped, add it to the "
+                    "one policy the API account is scoped to, and assign the new revision "
+                    "to a named computer group. Both groups are chosen and confirmed "
+                    "first, only allow-listed groups are offered, and the change is "
+                    "audited whether or not it succeeds.",
+            target="/epmw#apply",
+            minutes=8,
+            docs="preview/epmw",
+            requires_flags=("epmw_enabled",),
         ),
     ),
 )
