@@ -1,6 +1,6 @@
 # EPM for Windows (preview)
 
-> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want a Demo instance to read the computers, policies and events of a BeyondTrust Endpoint Privilege Management for Windows instance.
+> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want an estate instance to read the computers, policies and events of a BeyondTrust Endpoint Privilege Management for Windows instance.
 
 **Preview.** Off by default (`epmw_enabled`); turn it on under Settings → Preview features →
 *EPM for Windows*, then **Configure** it. Nothing here has run against a live instance yet: the
