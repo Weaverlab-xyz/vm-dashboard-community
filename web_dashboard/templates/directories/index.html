@@ -52,7 +52,7 @@
     Safe</strong> does the same for directories Password Safe already manages.
     <strong>Register identity provider</strong> adds an Entra ID tenant, Okta org, PingOne
     environment or Google Workspace domain: browse its users and groups, and, once you turn
-    writes on for it, change group membership (Google Workspace is read-only for now).
+    writes on for it, change group membership.
   </p>
 
   <div x-show="toast" x-cloak x-transition
@@ -132,7 +132,7 @@
                       class="text-xs border border-gray-200 text-gray-600 hover:bg-gray-50 px-2.5 py-1.5 rounded-lg">Browse</button>
               <button x-show="d.is_idp" @click="testIdp(d)"
                       class="text-xs border border-gray-200 text-gray-600 hover:bg-gray-50 px-2.5 py-1.5 rounded-lg">Test</button>
-              <button x-show="d.is_idp && d.provider !== 'google_workspace'" @click="toggleWrites(d)"
+              <button x-show="d.is_idp" @click="toggleWrites(d)"
                       class="text-xs border border-gray-200 text-gray-600 hover:bg-gray-50 px-2.5 py-1.5 rounded-lg"
                       x-text="d.writes_enabled ? 'Make read-only' : 'Allow writes'"></button>
               <button x-show="d.source !== 'registered' && d.admin_password_backend && d.admin_password_custody !== 'passwordsafe_managed'"
@@ -666,9 +666,9 @@
           <strong>Domain-wide delegation is powerful.</strong> The service account can act as the
           admin above for every scope you delegate to it. Delegate only the two read scopes,
           <code>admin.directory.user.readonly</code> and <code>admin.directory.group.readonly</code>,
-          and make the admin a dedicated one with a read-only role. The credential is the service
-          account's JSON key, or nothing in the keyless mode. Read-only for now: membership changes
-          are not available yet. Tested against a mocked API only.
+          plus <code>admin.directory.group.member</code> only if you allow membership changes, and
+          make the admin a dedicated one with a role that can do no more. The credential is the
+          service account's JSON key, or nothing in the keyless mode. Tested against a mocked API only.
         </div>
         <div x-show="idp.auth_mode === 'dashboard_gcp'" class="space-y-2">
           <div>
@@ -735,7 +735,7 @@
           </select>
         </div>
       </div>
-      <label x-show="idp.provider !== 'google_workspace'" class="flex items-start gap-2 text-sm text-gray-700 p-3 bg-amber-50 rounded-lg">
+      <label class="flex items-start gap-2 text-sm text-gray-700 p-3 bg-amber-50 rounded-lg">
         <input type="checkbox" x-model="idp.writes_enabled" class="rounded text-blue-600 mt-0.5">
         <span>Allow group-membership changes from the dashboard. Each add or remove is confirmed and
           audited, and dynamic, synced and role-assignable groups are always refused.</span>
@@ -1363,7 +1363,6 @@ function directoriesPage() {
       const i = this.idp;
       i.auth_mode = this.idpModes()[0] || '';
       i.endpoint = i.provider === 'pingone' ? 'com' : '';
-      if (i.provider === 'google_workspace') i.writes_enabled = false;
     },
     authModeLabel(m) {
       return ({ client_secret: 'Client secret', dashboard_azure: "Dashboard's Azure identity",
@@ -1400,8 +1399,7 @@ function directoriesPage() {
       i.saving = true; i.error = '';
       const body = { provider: i.provider, name: i.name.trim(), endpoint: (i.endpoint || '').trim(),
                      tenant_id: i.tenant_id.trim(), client_id: i.client_id.trim(),
-                     auth_mode: i.auth_mode, options: {},
-                     writes_enabled: i.provider !== 'google_workspace' && !!i.writes_enabled };
+                     auth_mode: i.auth_mode, writes_enabled: !!i.writes_enabled, options: {} };
       if (i.provider === 'okta' && i.key_id.trim()) body.options.key_id = i.key_id.trim();
       if (i.auth_mode === 'dashboard_gcp') body.options.service_account = (i.service_account || '').trim();
       if (!this.noSecret(i.auth_mode)) {

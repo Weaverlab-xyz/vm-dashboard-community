@@ -756,7 +756,7 @@ def idp_options(user: User = Depends(require_explicit_permission("directories", 
                       for p in directory_service.IDP_PROVIDERS],
         "pingone_regions": list(pingone.TLDS),
         "google_workspace_scopes": list(google_workspace.READ_SCOPES),
-        "read_only_providers": list(directory_service._READ_ONLY_IDPS),
+        "google_workspace_write_scope": google_workspace.WRITE_SCOPE,
         "vault_prefixes": list(directory_idp.vault_prefixes()),
     }
 

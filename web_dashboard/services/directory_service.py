@@ -1559,7 +1559,6 @@ async def register_idp(db: Session, *, provider: str, name: str = "", endpoint: 
                           options=options)
     if problem:
         raise DirectoryError(problem)
-    _refuse_unbuilt_writes(provider, writes_enabled)
     provider, endpoint, tenant_id, client_id, auth_mode = _normalize_idp(
         provider, endpoint, tenant_id, client_id, auth_mode)
     row = ManagedDirectory(
@@ -1614,7 +1613,6 @@ def update_idp(db: Session, row: ManagedDirectory, *, name: Optional[str] = None
     validated by :func:`idp_problem` like a registration."""
     from . import directory_idp
     _require_idp(row)
-    _refuse_unbuilt_writes(row.provider, writes_enabled)
     if credentials_ref is not None or managed_account:
         problem = idp_problem(db, provider=row.provider, endpoint=row.endpoint or "",
                               tenant_id=row.tenant_id or "", client_id=row.client_id or "",
@@ -1634,17 +1632,6 @@ def update_idp(db: Session, row: ManagedDirectory, *, name: Optional[str] = None
     db.refresh(row)
     directory_idp.forget(row.id)
     return row
-
-
-# Providers that can be browsed but whose membership writes are not built yet.
-_READ_ONLY_IDPS = ("google_workspace",)
-
-
-def _refuse_unbuilt_writes(provider: str, writes_enabled) -> None:
-    if writes_enabled and (provider or "").strip().lower() in _READ_ONLY_IDPS:
-        raise DirectoryError(f"{PROVIDER_LABELS[provider.strip().lower()]} is read-only "
-                             f"for now: membership changes are not available yet, so "
-                             f"leave writes off")
 
 
 def _require_idp(row: ManagedDirectory) -> None:

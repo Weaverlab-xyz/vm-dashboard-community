@@ -4,14 +4,15 @@ Mocked only: every call goes to an httpx.MockTransport, so these pin what the mo
 sends, not what Google answers. What they pin:
 
 - sign-in is the JWT-bearer grant: an RS256 assertion signed with the service account's
-  key, ``sub`` the delegated admin, read scopes only, sent to the pinned token host
-  whatever the key file's ``token_uri`` says;
+  key, ``sub`` the delegated admin, read scopes only unless writes are on, sent to the
+  pinned token host whatever the key file's ``token_uri`` says;
 - a missing delegation is reported as one, and a bad key is refused without echoing it;
 - users, groups, members and a user's groups come from the pinned API host with
   ``customer=my_customer``, search uses the Directory API query syntax, and paging
   follows ``nextPageToken``;
 - a page token or an id that is not in Google's alphabet is refused before any call;
-- writes are refused everywhere: the module, editability, registration and the toggle;
+- membership writes use the documented verbs, "already a member" and "not a member" are
+  not errors, and change_membership still needs the per-directory toggle;
 - registration validates the domain and the admin email, refuses a duplicate domain,
   and stores the credential's pointer, never the key;
 - the keyless mode stores no credential, has the dashboard's GCP identity sign the same
@@ -53,6 +54,7 @@ UID = "112233445566778899001"
 GID = "03rdcrjn1abcdef"
 REF = "bt_safe://Dashboard/gws-key"
 SA = "dir-reader@my-project.iam.gserviceaccount.com"
+DUP, GONE, LOCKED = "200000000000000000001", "200000000000000000002", "200000000000000000003"
 
 
 def _run(coro):
@@ -123,6 +125,23 @@ class _Google:
                  "description": "lab"}]})
         if rest == f"/groups/{GID}":
             return httpx.Response(200, json={"id": GID, "name": "Lab Admins"})
+        if rest == f"/groups/{GID}/members" and req.method == "POST":
+            uid = json.loads(req.content)["id"]
+            if uid == DUP:
+                return httpx.Response(409, json={"error": {"code": 409,
+                                                           "message": "Member already exists."}})
+            if uid == LOCKED:
+                return httpx.Response(403, json={"error": {"code": 403,
+                                                           "message": "Not Authorized to access this resource/api"}})
+            return httpx.Response(200, json={"id": uid, "role": "MEMBER"})
+        if rest.startswith(f"/groups/{GID}/members/") and req.method == "DELETE":
+            if rest.endswith(LOCKED):
+                return httpx.Response(403, json={"error": {"code": 403,
+                                                           "message": "Not Authorized to access this resource/api"}})
+            if rest.endswith(GONE):
+                return httpx.Response(404, json={"error": {"code": 404,
+                                                           "message": "Resource Not Found: memberKey"}})
+            return httpx.Response(204)
         if rest == f"/groups/{GID}/members":
             return httpx.Response(200, json={"members": [
                 {"id": UID, "email": "ann@example.com", "type": "USER", "status": "ACTIVE"},
@@ -170,8 +189,10 @@ def test_sign_in_is_a_delegated_jwt_bearer_grant_to_the_pinned_host():
         assert claims["exp"] - claims["iat"] == 3600
         assert claims["scope"].split() == list(gws.READ_SCOPES)
         assert all(s.endswith(".readonly") for s in claims["scope"].split())
-        # Writes on or off, only read scopes are asked for in this release.
-        assert gws.scopes(_conn(writes_enabled=True)) == gws.scopes(_conn())
+        # The member scope is asked for only while writes are on.
+        assert gws.scopes(_conn(writes_enabled=True)).split() == [*gws.READ_SCOPES,
+                                                                   gws.WRITE_SCOPE]
+        assert gws.WRITE_SCOPE.endswith("/admin.directory.group.member")
     finally:
         _uninstall()
 
@@ -245,7 +266,7 @@ def test_groups_members_and_a_users_groups():
         _run(gws.list_groups(conn, "Bearer t", q="Lab Admins"))
         assert g.calls[-1].url.params["query"] == "name:'Lab Admins'"
         grp = _run(gws.get_group(conn, "Bearer t", GID))
-        assert grp["id"] == GID and grp["editable"] is False
+        assert grp["id"] == GID and grp["editable"] is True
         members = _run(gws.group_members(conn, "Bearer t", GID))
         assert g.calls[-1].url.path == f"/admin/directory/v1/groups/{GID}/members"
         assert [m["display_name"] for m in members["items"]] == ["ann@example.com",
@@ -258,7 +279,8 @@ def test_groups_members_and_a_users_groups():
         assert all(c.url.host in ("admin.googleapis.com", "oauth2.googleapis.com")
                    for c in g.calls)
         info = _run(gws.test(conn, "Bearer t"))
-        assert info["ok"] and ADMIN in info["detail"] and "Read-only" in info["detail"]
+        assert info["ok"] and ADMIN in info["detail"] and "group.member" in info["detail"]
+        assert "Writes are on" in _run(gws.test(_conn(writes_enabled=True), "Bearer t"))["detail"]
     finally:
         _uninstall()
 
@@ -282,11 +304,45 @@ def test_bad_ids_and_page_tokens_never_reach_google():
         _uninstall()
 
 
-def test_writes_are_refused_by_the_module():
-    assert gws.group_editable({"id": GID}) == gws.WRITES_REFUSAL
-    for fn in (gws.add_member, gws.remove_member):
-        _refuses(lambda: _run(fn(_conn(writes_enabled=True), "Bearer t", GID, UID)),
-                 "not available yet")
+def test_membership_writes_use_the_documented_verbs():
+    assert gws.group_editable({"id": GID}) == ""
+    g = _install(_Google())
+    try:
+        conn = _conn(writes_enabled=True)
+        assert _run(gws.add_member(conn, "Bearer t", GID, UID)) == {"changed": True}
+        req = g.calls[-1]
+        assert (req.method, req.url.path) == ("POST", f"/admin/directory/v1/groups/{GID}/members")
+        assert json.loads(req.content) == {"id": UID, "role": "MEMBER"}
+        assert _run(gws.add_member(conn, "Bearer t", GID, DUP)) == {"changed": False}
+        assert _run(gws.remove_member(conn, "Bearer t", GID, UID)) == {"changed": True}
+        req = g.calls[-1]
+        assert (req.method, req.url.path) == ("DELETE",
+                                              f"/admin/directory/v1/groups/{GID}/members/{UID}")
+        assert _run(gws.remove_member(conn, "Bearer t", GID, GONE)) == {"changed": False}
+        _refuses(lambda: _run(gws.add_member(conn, "Bearer t", GID, LOCKED)), "HTTP 403")
+        _refuses(lambda: _run(gws.remove_member(conn, "Bearer t", GID, LOCKED)), "HTTP 403")
+        before = len(g.calls)
+        for gid, uid in (("../x", UID), (GID, "a@b.com")):
+            for fn in (gws.add_member, gws.remove_member):
+                _refuses(lambda: _run(fn(conn, "Bearer t", gid, uid)), "not a Google")
+        assert len(g.calls) == before
+    finally:
+        _uninstall()
+
+
+def test_turning_writes_on_without_the_member_scope_names_it():
+    _install(_Google(token_status=401, token_body={
+        "error": "unauthorized_client",
+        "error_description": "Client is unauthorized to retrieve access tokens using this "
+                             "method, or client not authorized for any of the scopes requested."}))
+    try:
+        msg = _refuses(lambda: _run(gws.auth_header(_conn(writes_enabled=True))),
+                       "domain-wide delegation")
+        assert gws.WRITE_SCOPE in msg and "writes are on" in msg
+        msg = _refuses(lambda: _run(gws.auth_header(_conn())), "domain-wide delegation")
+        assert gws.WRITE_SCOPE not in msg
+    finally:
+        _uninstall()
 
 
 def test_domain_and_admin_validation():
@@ -459,11 +515,6 @@ def test_registration_rules_and_the_stored_row():
         assert k(options={"service_account": SA}) == ""
         assert p(endpoint="https://Example.com", client_id="Reader@Example.com",
                  credentials_ref=REF) == ""
-        _refuses(lambda: _run(ds.register_idp(
-            db, provider="google_workspace", endpoint="example.com", client_id=ADMIN,
-            credentials_ref=REF, writes_enabled=True, created_by="alice")),
-            "read-only", ds.DirectoryError)
-        assert g.calls == []           # refused before any sign-in
         row, result = _run(ds.register_idp(
             db, provider="google_workspace", endpoint="https://Example.com/",
             client_id="Reader@Example.com", credentials_ref=REF, created_by="alice"))
@@ -475,16 +526,20 @@ def test_registration_rules_and_the_stored_row():
         assert ds.to_dict(row)["is_idp"] is True
         assert "already registered" in p(endpoint="example.com", client_id="other@example.com",
                                          credentials_ref=REF)
-        _refuses(lambda: ds.update_idp(db, row, writes_enabled=True), "read-only",
-                 ds.DirectoryError)
-        db.refresh(row)
-        assert not row.writes_enabled
-        assert ds.update_idp(db, row, name="Example Workspace").name == "Example Workspace"
-        row.writes_enabled = True          # even a row forced on is refused per group
-        db.commit()
+        # Writes stay off until the toggle; then the sign-in asks for the member scope.
         _refuses(lambda: _run(ds.change_membership(row, group_id=GID, user_id=UID,
                                                    action="add")),
-                 "not available yet", ds.DirectoryError)
+                 "writes are off", ds.DirectoryError)
+        assert ds.update_idp(db, row, name="Example Workspace").name == "Example Workspace"
+        assert ds.update_idp(db, row, writes_enabled=True).writes_enabled
+        out = _run(ds.change_membership(row, group_id=GID, user_id=UID, action="add"))
+        assert out == {"group_id": GID, "group_name": "Lab Admins", "user_id": UID,
+                       "action": "add", "changed": True}
+        token_reqs = [c for c in g.calls if c.url.host == "oauth2.googleapis.com"]
+        import jwt
+        claims = jwt.decode(parse_qs(token_reqs[-1].content.decode())["assertion"][0],
+                            options={"verify_signature": False})
+        assert gws.WRITE_SCOPE in claims["scope"].split()
     finally:
         config_service.resolve_reference = orig
         _uninstall()
@@ -501,7 +556,8 @@ def test_options_endpoint_and_catalog_know_the_provider():
                    "auth_modes": ["service_account_delegated", "dashboard_gcp"],
                    "options": ["service_account"]}]
     assert out["google_workspace_scopes"] == list(gws.READ_SCOPES)
-    assert out["read_only_providers"] == ["google_workspace"]
+    assert out["google_workspace_write_scope"] == gws.WRITE_SCOPE
+    assert "read_only_providers" not in out
     assert "google_workspace" in ps_directory_catalog.IDP_PROVIDERS
     assert ps_directory_catalog.IDP_PROVIDERS == ds.IDP_PROVIDERS
     assert "google workspace" in entitle_directory_link.APPLICATION_HINTS["google_workspace"]

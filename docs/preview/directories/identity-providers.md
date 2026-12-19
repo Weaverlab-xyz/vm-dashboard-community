@@ -15,7 +15,6 @@ can:
 - **browse** its users and groups, search them by prefix, and see who is in a group and
   which groups a user is in;
 - **add or remove** a user in a group, once **writes** are turned on for that directory.
-  Google Workspace is read-only for now: see [Google Workspace](#google-workspace).
 
 The dashboard calls the provider's API itself; no agent is involved.
 
@@ -55,7 +54,7 @@ host.
 | Okta, API token | the token acts as the admin who made it: give it to a read-only admin | that admin also needs Group Membership Admin (or higher) |
 | Okta, API Services app | grant `okta.users.read` and `okta.groups.read` | also grant `okta.groups.manage`, which is requested only while writes are on. Turn off **Require DPoP**; the dashboard does not send DPoP proofs |
 | PingOne | worker app with the **Identity Data Read Only** role | **Identity Data Admin** |
-| Google Workspace | delegate `admin.directory.user.readonly` and `admin.directory.group.readonly`; the admin it acts as needs a role that can read users and groups | not available yet |
+| Google Workspace | delegate `admin.directory.user.readonly` and `admin.directory.group.readonly`; the admin it acts as needs a role that can read users and groups | also delegate `admin.directory.group.member`, which is requested only while writes are on; the admin also needs a role that can manage group members |
 
 To see Entra Connect sync freshness on [Directory health](health.md), an Entra app
 also needs `Organization.Read.All`. It is optional; nothing else uses it.
@@ -78,7 +77,9 @@ provider API's to change:
   groups, and distribution lists or mail-enabled security groups (Exchange owns those).
 - **Okta:** app and directory groups (`APP_GROUP`), and the built-in Everyone group.
 - **PingOne:** dynamic groups.
-- **Google Workspace:** every group, for now. Writes cannot be turned on for it.
+- **Google Workspace:** none by the dashboard. The Directory API does not mark a group
+  as owned elsewhere, so a group Google will not change, such as a dynamic group, is
+  refused by Google, and its message is shown.
 
 The dashboard does **not** create, disable or delete users, reset passwords, or create
 groups. Unregistering a provider only forgets it.
@@ -106,11 +107,13 @@ is signed one of two ways:
 every scope the delegation grants, and the delegation is not limited to this dashboard.
 So:
 
-- delegate **only** these two scopes, which are the only ones the dashboard asks for:
+- delegate **only** the scopes the dashboard asks for:
   - `https://www.googleapis.com/auth/admin.directory.user.readonly`
   - `https://www.googleapis.com/auth/admin.directory.group.readonly`
+  - `https://www.googleapis.com/auth/admin.directory.group.member`, only if you will turn
+    writes on. The dashboard requests it only while writes are on;
 - make the admin a **dedicated account** with a custom role that can only read users and
-  groups, not a super admin;
+  groups (and, for writes, manage group members), not a super admin;
 - prefer **keyless** where the dashboard has a GCP identity. Otherwise keep the JSON key
   in a vault or Password Safe, and rotate it like any other secret.
 
@@ -123,8 +126,9 @@ To set it up:
    (`roles/iam.serviceAccountTokenCreator`) on the service account.
 2. In the Google Admin console, open **Security → Access and data control → API controls →
    Manage domain-wide delegation** and add the service account's **client id** (the
-   number on its details page) with the two scopes above.
-3. Create the admin to act as, and give it the read-only role.
+   number on its details page) with the scopes above: the two read scopes, and the
+   member scope too if you will turn writes on.
+3. Create the admin to act as, and give it the custom role.
 4. Key mode only: store the JSON key, the whole file as one value, in a vault (for
    example `gcp_sm://…` or `bt_safe://…`) or as a Password Safe managed account's
    password.
@@ -138,8 +142,11 @@ The dashboard always calls `oauth2.googleapis.com` for tokens,
 API. It ignores any other address in the key file. The domain you enter only names
 the tenant on the page; it is never called.
 
-If registration fails with a message about domain-wide delegation, the client id or the
-scopes in step 2 do not match. The scopes must be added exactly as written above. If a
+If registration or **Test** fails with a message about domain-wide delegation, the client
+id or the scopes in step 2 do not match. Google refuses the whole sign-in when one
+requested scope is not delegated, so turning **writes** on before delegating
+`admin.directory.group.member` makes every call fail until you delegate it or turn writes
+off again. The scopes must be added exactly as written above. If a
 keyless registration says the dashboard cannot sign as the service account, the Token
 Creator grant or the IAM Credentials API from step 1 is missing.
 

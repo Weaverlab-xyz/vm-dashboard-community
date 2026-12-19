@@ -1,7 +1,7 @@
 """Google Workspace through the Admin SDK Directory API (``admin.googleapis.com``).
 
-**Read-only in this release.** Membership writes are refused here and by
-``directory_service`` until they are built; the scopes asked for are read scopes only.
+Reads users and groups, and, when writes are turned on for the directory, adds and
+removes group members. Nothing else: no user or group is created, changed or deleted.
 
 Both ways to authenticate use a service account with **domain-wide delegation**: the
 dashboard gets a JWT naming the admin it acts as (``sub``) signed for that service
@@ -16,12 +16,16 @@ account, and trades it at Google's token endpoint for an access token.
   (``roles/iam.serviceAccountTokenCreator``) for the dashboard's identity on that
   service account, and no key ever leaves Google.
 
-Delegation is powerful — the service
-account can act as that admin for every scope the delegation grants — so grant it only
-the two read scopes below, and have it act as a dedicated read-only admin:
+Delegation is powerful — the service account can act as that admin for every scope the
+delegation grants — so grant it only the scopes below, and have it act as a dedicated
+admin with a role that can do no more:
 
 * ``https://www.googleapis.com/auth/admin.directory.user.readonly``
 * ``https://www.googleapis.com/auth/admin.directory.group.readonly`` (groups and members)
+* ``https://www.googleapis.com/auth/admin.directory.group.member`` — only if writes are
+  on. It is requested only while they are, and Google refuses the whole token request
+  when a requested scope is not delegated, so turning writes on without delegating it
+  makes sign-in fail loudly rather than half-work.
 
 The row holds:
 
@@ -51,6 +55,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 API = "https://admin.googleapis.com/admin/directory/v1"
 READ_SCOPES = ("https://www.googleapis.com/auth/admin.directory.user.readonly",
                "https://www.googleapis.com/auth/admin.directory.group.readonly")
+WRITE_SCOPE = "https://www.googleapis.com/auth/admin.directory.group.member"
 # The customer the delegated admin belongs to: one tenant per row, whatever domains it has.
 _CUSTOMER = "my_customer"
 _JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
@@ -66,7 +71,6 @@ SIGN_JWT_URL = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccou
 TOKEN_CREATOR = "roles/iam.serviceAccountTokenCreator"
 # A user is in at most this many pages of groups before the list says "and more".
 _USER_GROUP_PAGES = 5
-WRITES_REFUSAL = "read-only here: Google Workspace membership changes are not available yet"
 
 
 def normalize_domain(value: str) -> str:
@@ -115,7 +119,10 @@ def _key(secret: str) -> dict:
 
 
 def scopes(conn: IdPConnection) -> str:
-    return " ".join(READ_SCOPES)
+    want = list(READ_SCOPES)
+    if conn.writes_enabled:
+        want.append(WRITE_SCOPE)
+    return " ".join(want)
 
 
 def _claims(conn: IdPConnection, issuer: str) -> dict:
@@ -188,10 +195,11 @@ async def auth_header(conn: IdPConnection) -> tuple:
         if "unauthorized" in text or "not authorized" in text:
             raise IdPError(
                 f"{LABEL} sign-in: domain-wide delegation is not set up for this service "
-                f"account with the read scopes — in the Admin console, Security → Access "
-                f"and data control → API controls → Manage domain-wide delegation, add its "
-                f"client id with "
-                f"{', '.join(READ_SCOPES)}") from exc
+                f"account with every scope requested — in the Admin console, Security → "
+                f"Access and data control → API controls → Manage domain-wide delegation, "
+                f"give its client id {scopes(conn).replace(' ', ', ')}"
+                + (" (the last one because writes are on)" if conn.writes_enabled else "")
+            ) from exc
         raise
     body = resp.json()
     if not body.get("access_token"):
@@ -230,7 +238,10 @@ def _member(m: dict) -> dict:
 
 
 def group_editable(g: dict) -> str:
-    return WRITES_REFUSAL
+    """The Directory API marks no group as owned elsewhere, so every group is offered; a
+    group Google will not change (a dynamic Cloud Identity group) is refused by Google,
+    and that refusal is shown as it comes."""
+    return ""
 
 
 def _group(g: dict) -> dict:
@@ -257,8 +268,11 @@ async def test(conn: IdPConnection, header: str) -> dict:
     await request(f"{LABEL} test", "GET", f"{API}/groups", headers=_h(header),
                   params={"customer": _CUSTOMER, "maxResults": "1"})
     return {"ok": True, "missing": [], "writes_missing": [],
-            "detail": (f"Google Workspace answered, acting as {conn.client_id.strip()}. "
-                       f"Read-only: membership changes are not available yet.")}
+            "detail": (f"Google Workspace answered, acting as {conn.client_id.strip()}."
+                       + (" Writes are on: the member-management scope was granted."
+                          if conn.writes_enabled else
+                          " Turning writes on also needs the admin.directory.group.member "
+                          "scope delegated."))}
 
 
 async def list_users(conn, header, q="", cursor=""):
@@ -307,8 +321,25 @@ async def user_groups(conn, header, uid):
 
 
 async def add_member(conn, header, gid, uid) -> dict:
-    raise IdPError(f"{LABEL}: {WRITES_REFUSAL}")
+    gid, uid = _id(gid, "group"), _id(uid, "user")
+    try:
+        await request(f"{LABEL} add member", "POST", f"{API}/groups/{gid}/members",
+                      headers=_h(header), json={"id": uid, "role": "MEMBER"})
+    except IdPError as exc:
+        if "(HTTP 409)" in str(exc):        # "Member already exists."
+            return {"changed": False}
+        raise
+    return {"changed": True}
 
 
 async def remove_member(conn, header, gid, uid) -> dict:
-    raise IdPError(f"{LABEL}: {WRITES_REFUSAL}")
+    gid, uid = _id(gid, "group"), _id(uid, "user")
+    try:
+        await request(f"{LABEL} remove member", "DELETE",
+                      f"{API}/groups/{gid}/members/{uid}", headers=_h(header))
+    except IdPError as exc:
+        # change_membership read the group first, so a 404 here is the member.
+        if "(HTTP 404)" in str(exc):
+            return {"changed": False}
+        raise
+    return {"changed": True}
