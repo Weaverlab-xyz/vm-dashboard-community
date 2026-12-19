@@ -15,7 +15,6 @@ can:
 - **browse** its users and groups, search them by prefix, and see who is in a group and
   which groups a user is in;
 - **add or remove** a user in a group, once **writes** are turned on for that directory.
-  Keycloak is read-only for now: see [Keycloak](#keycloak).
 
 The dashboard calls the provider's API itself; no agent is involved.
 
@@ -57,7 +56,7 @@ host.
 | Okta, API Services app | grant `okta.users.read` and `okta.groups.read` | also grant `okta.groups.manage`, which is requested only while writes are on. Turn off **Require DPoP**; the dashboard does not send DPoP proofs |
 | PingOne | worker app with the **Identity Data Read Only** role | **Identity Data Admin** |
 | Google Workspace | delegate `admin.directory.user.readonly` and `admin.directory.group.readonly`; the admin it acts as needs a role that can read users and groups | also delegate `admin.directory.group.member`, which is requested only while writes are on; the admin also needs a role that can manage group members |
-| Keycloak | the client's service account needs the `realm-management` role `view-users`; on Keycloak 26.8 or later the client also needs the `kc-admin-api` client scope as a Default scope | not available yet |
+| Keycloak | the client's service account needs the `realm-management` role `view-users`; on Keycloak 26.8 or later the client also needs the `kc-admin-api` client scope as a Default scope | also assign `manage-users`. **Test** says whether the client has it |
 
 To see Entra Connect sync freshness on [Directory health](health.md), an Entra app
 also needs `Organization.Read.All`. It is optional; nothing else uses it.
@@ -83,7 +82,9 @@ provider API's to change:
 - **Google Workspace:** none by the dashboard. The Directory API does not mark a group
   as owned elsewhere, so a group Google will not change, such as a dynamic group, is
   refused by Google, and its message is shown.
-- **Keycloak:** every group, for now. Writes cannot be turned on for it.
+- **Keycloak:** none by the dashboard. Keycloak's group data does not say whether a
+  federation mapper (LDAP, for example) owns a group, so such a group is refused by
+  Keycloak, and its message is shown.
 
 The dashboard does **not** create, disable or delete users, reset passwords, or create
 groups. Unregistering a provider only forgets it.
@@ -158,19 +159,19 @@ It is unconfirmed whether Cloud Identity Free tenants serve the same API in the 
 
 ## Keycloak
 
-**Read-only for now.** You can browse a realm's users and groups. Writes cannot be turned
-on for a Keycloak directory yet.
-
-This was run against a real Keycloak 26.8.3 server: sign-in, paging, search, nested
-groups, members, a user's groups, and the wrong-secret, wrong-realm and missing-role
-errors all behaved as described here. Older versions have not been tried.
+This was run against a real Keycloak 26.8.3 server. Sign-in, paging, search, nested
+groups, members, a user's groups, adding and removing a member, and the wrong-secret,
+wrong-realm and missing-role errors all behaved as described here. Older versions have
+not been tried.
 
 To set it up, in the realm you want to browse:
 
 1. Create a client with **Client authentication** on and **Service accounts roles** on.
    Turn off the other flows.
 2. On the client's **Service account roles** tab, assign the `realm-management` client
-   role `view-users`. It brings `query-users` and `query-groups` with it.
+   role `view-users`. It brings `query-users` and `query-groups` with it. To allow
+   membership changes, also assign `manage-users`. **Test** on the row reads the
+   client's roles from its token and says whether `manage-users` is there.
 3. On Keycloak **26.8 or later**, open the client's **Client scopes** tab and add the
    built-in `kc-admin-api` scope as a **Default** scope. From 26.8 the Admin API only
    accepts tokens whose audience names it, and only that scope adds it. Without it,
@@ -189,6 +190,10 @@ way it does for Okta. It can still keep the URL off the dashboard's own machine.
 The group list shows a realm's **top-level** groups. A search finds groups at any depth.
 Every group is named by its path, such as `/Engineering/Platform`. Search matches the
 start of a name, username or email address.
+
+Keycloak answers an add or a remove the same way whether or not anything changed. So
+before each change the dashboard reads the user's groups, and reports **no change**
+when the user was already in the group (for an add) or not in it (for a remove).
 
 ## Entitle
 

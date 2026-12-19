@@ -52,7 +52,7 @@
     Safe</strong> does the same for directories Password Safe already manages.
     <strong>Register identity provider</strong> adds an Entra ID tenant, Okta org, PingOne
     environment, Google Workspace domain or Keycloak realm: browse its users and groups, and,
-    once you turn writes on for it, change group membership (Keycloak is read-only for now).
+    once you turn writes on for it, change group membership.
   </p>
 
   <div x-show="toast" x-cloak x-transition
@@ -691,9 +691,9 @@
         </div>
         <div class="text-xs text-gray-500 p-3 bg-gray-50 rounded-lg">
           A confidential client in the realm with service accounts on. Give its service account the
-          <code>realm-management</code> role <code>view-users</code>, and on Keycloak 26.8 or later add the
-          <code>kc-admin-api</code> client scope to it as a Default scope. Add <code>/auth</code> to the URL only
-          if the server still uses that path. Read-only for now.
+          <code>realm-management</code> role <code>view-users</code> (and <code>manage-users</code> to allow
+          membership changes), and on Keycloak 26.8 or later add the <code>kc-admin-api</code> client scope to it
+          as a Default scope. Add <code>/auth</code> to the URL only if the server still uses that path.
         </div>
       </div>
       <div x-show="idp.provider !== 'okta' && idp.provider !== 'google_workspace' && idp.auth_mode !== 'dashboard_azure'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1375,7 +1375,7 @@ function directoriesPage() {
       return ['dashboard_azure', 'dashboard_gcp'].includes(mode);
     },
     readOnlyIdp(provider) {
-      return (this.idpOpts.read_only_providers || ['keycloak']).includes(provider);
+      return (this.idpOpts.read_only_providers || []).includes(provider);
     },
     idpProviderChanged() {
       const i = this.idp;

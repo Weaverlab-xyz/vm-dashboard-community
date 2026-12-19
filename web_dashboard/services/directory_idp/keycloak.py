@@ -1,12 +1,12 @@
 """Keycloak through its Admin REST API (``/admin/realms/{realm}``).
 
-**Read-only in this release.** Membership writes are refused here and by
-``directory_service`` until they are built.
+Reads users and groups, and, when writes are turned on for the directory, adds and
+removes group members. Nothing else: no user or group is created, changed or deleted.
 
 A confidential client in the realm, with **Service accounts roles** on and **Client
 authentication** on, signs in with client credentials. Give its service account the
 ``realm-management`` client role ``view-users`` (which brings ``query-users`` and
-``query-groups``) to browse. On Keycloak 26.8 and later, also add the built-in
+``query-groups``) to browse, and also ``manage-users`` for membership writes. On Keycloak 26.8 and later, also add the built-in
 ``kc-admin-api`` client scope to the client as a **Default** scope: the Admin API then
 checks that a token's audience names it, and only that scope's mapper adds it (seen
 against 26.8.3 — without it every Admin API call is a 401 after a good sign-in).
@@ -27,7 +27,9 @@ offset, digits only, so it cannot carry a URL; every call is built from the row.
 Groups are hierarchical. The list shows top-level groups; a search returns matching
 groups at any depth, flattened, each named by its path.
 """
+import base64
 import ipaddress
+import json
 import re
 import time
 from urllib.parse import quote, urlsplit
@@ -43,8 +45,8 @@ _HOST_RE = re.compile(r"^[a-z0-9.-]+$")
 _BLOCKED_HOSTS = ("localhost", "localhost.localdomain", "ip6-localhost")
 # A user is in at most this many groups before the list stops.
 _USER_GROUPS_MAX = 500
-WRITES_REFUSAL = "read-only here: Keycloak membership changes are not available yet"
 READ_ROLE = "view-users"
+WRITE_ROLE = "manage-users"
 ADMIN_API_SCOPE = "kc-admin-api"
 
 
@@ -149,7 +151,10 @@ def _user(u: dict) -> dict:
 
 
 def group_editable(g: dict) -> str:
-    return WRITES_REFUSAL
+    """Keycloak's group representation does not say whether a federation mapper owns
+    the group, so every group is offered; Keycloak refuses one it will not change, and
+    that refusal is shown as it comes."""
+    return ""
 
 
 def _group(g: dict) -> dict:
@@ -168,11 +173,11 @@ def _flatten(groups: list) -> list:
     return out
 
 
-def _refused(exc: IdPError) -> IdPError:
+def _refused(exc: IdPError, role: str = READ_ROLE) -> IdPError:
     """Name the fix for the two refusals a working sign-in can still get."""
     if "(HTTP 403)" in str(exc):
         return IdPError(f"{exc} — give the client's service account the realm-management "
-                        f"role {READ_ROLE}")
+                        f"role {role}")
     if "(HTTP 401)" in str(exc):
         # Seen on 26.8: the token is fine but lacks the Admin API audience, which only
         # the built-in kc-admin-api client scope adds. New clients do not get it.
@@ -195,6 +200,19 @@ async def _list(conn, header, path, params, cursor, label):
     return rows, (str(first + len(rows)) if len(rows) >= size else "")
 
 
+def _token_roles(header: str):
+    """The realm-management roles the access token carries, or None when it does not
+    say (a lightweight token, or one that is not a JWT). Read only to explain; the
+    server still decides."""
+    try:
+        payload = header.split(" ", 1)[-1].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        roles = ((claims.get("resource_access") or {}).get("realm-management") or {}).get("roles")
+    except (IndexError, ValueError, AttributeError):
+        return None
+    return list(roles) if isinstance(roles, list) else None
+
+
 async def test(conn: IdPConnection, header: str) -> dict:
     api = _api(conn)
     for path in ("/users", "/groups"):
@@ -203,9 +221,17 @@ async def test(conn: IdPConnection, header: str) -> dict:
                           params={"max": "1", "briefRepresentation": "true"})
         except IdPError as exc:
             raise _refused(exc) from exc
-    return {"ok": True, "missing": [], "writes_missing": [],
-            "detail": (f"Keycloak answered for realm {conn.tenant_id}. Read-only: "
-                       f"membership changes are not available yet.")}
+    roles = _token_roles(header)
+    writes_missing = [WRITE_ROLE] if roles is not None and WRITE_ROLE not in roles else []
+    if writes_missing:
+        note = (f" Writes need the realm-management role {WRITE_ROLE}, which this client "
+                f"does not have.")
+    elif roles is None:
+        note = f" Writes need the realm-management role {WRITE_ROLE}."
+    else:
+        note = f" The client has {WRITE_ROLE}, so writes can be turned on."
+    return {"ok": True, "missing": [], "writes_missing": writes_missing,
+            "detail": f"Keycloak answered for realm {conn.tenant_id}." + note}
 
 
 async def list_users(conn, header, q="", cursor=""):
@@ -262,9 +288,35 @@ async def user_groups(conn, header, uid):
             "next": ""}
 
 
+async def _is_member(conn, header, gid, uid):
+    """True / False from the user's groups, or None when the list may be cut short."""
+    groups = (await user_groups(conn, header, uid))["items"]
+    if any(g["id"] == gid for g in groups):
+        return True
+    return None if len(groups) >= _USER_GROUPS_MAX else False
+
+
+async def _write(conn, header, gid, uid, method, label) -> None:
+    try:
+        await request(f"{LABEL} {label}", method,
+                      f"{_api(conn)}/users/{uid}/groups/{gid}", headers=_h(header))
+    except IdPError as exc:
+        raise _refused(exc, WRITE_ROLE) from exc
+
+
 async def add_member(conn, header, gid, uid) -> dict:
-    raise IdPError(f"{LABEL}: {WRITES_REFUSAL}")
+    # Keycloak answers 204 whether or not the user was already in the group, so the
+    # membership is read first to report what actually changed.
+    gid, uid = _id(gid, "group"), _id(uid, "user")
+    if await _is_member(conn, header, gid, uid):
+        return {"changed": False}
+    await _write(conn, header, gid, uid, "PUT", "add member")
+    return {"changed": True}
 
 
 async def remove_member(conn, header, gid, uid) -> dict:
-    raise IdPError(f"{LABEL}: {WRITES_REFUSAL}")
+    gid, uid = _id(gid, "group"), _id(uid, "user")
+    if await _is_member(conn, header, gid, uid) is False:
+        return {"changed": False}
+    await _write(conn, header, gid, uid, "DELETE", "remove member")
+    return {"changed": True}

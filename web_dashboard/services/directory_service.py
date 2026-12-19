@@ -1654,7 +1654,7 @@ def update_idp(db: Session, row: ManagedDirectory, *, name: Optional[str] = None
 
 
 # Providers that can be browsed but whose membership writes are not built yet.
-READ_ONLY_IDPS = ("keycloak",)
+READ_ONLY_IDPS: tuple = ()
 
 
 def _refuse_unbuilt_writes(provider: str, writes_enabled) -> None:
