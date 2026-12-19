@@ -85,9 +85,11 @@ PROVIDER_LABELS = {
     "entra_id": "Microsoft Entra ID",
     "okta": "Okta",
     "pingone": "PingOne",
+    "google_workspace": "Google Workspace",
 }
 ONPREM_PROVIDERS = ("onprem_ad", "ldap")
-IDP_PROVIDERS = ("entra_id", "okta", "pingone")    # == tuple(directory_idp.PROVIDERS)
+IDP_PROVIDERS = ("entra_id", "okta", "pingone",
+                 "google_workspace")    # == tuple(directory_idp.PROVIDERS)
 # LDAP servers a provider="ldap" row can name as its vendor.
 LDAP_VENDORS = {
     "openldap": "OpenLDAP",
@@ -1412,7 +1414,7 @@ def unregister(db: Session, *, directory_id: str) -> None:
     db.commit()
 
 
-# ── Cloud identity providers (Entra ID, Okta, PingOne) ────────────────────────
+# ── Cloud identity providers (Entra ID, Okta, PingOne, Google Workspace) ──────
 #
 # Registered, never built: the tenant already exists and the dashboard only reads it and,
 # when an operator opts in per directory, changes group membership. The provider calls
@@ -1422,6 +1424,7 @@ _IDP_REQUIRED = {
     "entra_id": ("tenant_id", "client_id"),
     "okta": ("endpoint",),
     "pingone": ("endpoint", "tenant_id", "client_id"),
+    "google_workspace": ("endpoint", "client_id"),
 }
 
 
@@ -1439,15 +1442,19 @@ def _idp_credentials_ref(credentials_ref: str, managed_account: Optional[dict]) 
 
 def _normalize_idp(provider: str, endpoint: str, tenant_id: str, client_id: str,
                    auth_mode: str) -> tuple:
-    from .directory_idp import AUTH_MODES, okta
+    from .directory_idp import AUTH_MODES, google_workspace, okta
     provider = (provider or "").strip().lower()
     endpoint = (endpoint or "").strip()
     if provider == "okta":
         endpoint = okta.normalize_endpoint(endpoint) or endpoint
     elif provider == "pingone":
         endpoint = endpoint.lower().lstrip(".")
+    elif provider == "google_workspace":
+        endpoint = google_workspace.normalize_domain(endpoint) or endpoint.lower()
     tenant_id = (tenant_id or "").strip().lower()
     client_id = (client_id or "").strip()
+    if provider == "google_workspace":
+        client_id = client_id.lower()
     modes = AUTH_MODES.get(provider, ())
     auth_mode = (auth_mode or "").strip().lower() or (modes[0] if modes else "")
     return provider, endpoint, tenant_id, client_id, auth_mode
@@ -1460,13 +1467,13 @@ def _idp_duplicate(db: Session, provider: str, endpoint: str, tenant_id: str,
     if exclude_id:
         q = q.filter(ManagedDirectory.id != exclude_id)
     for other in q.all():
-        if provider == "okta":
+        if provider in ("okta", "google_workspace"):
             same = (other.endpoint or "") == endpoint
         else:
             same = bool(tenant_id) and (other.tenant_id or "") == tenant_id and (
                 provider != "pingone" or (other.endpoint or "") == endpoint)
         if same:
-            what = "org" if provider == "okta" else "tenant"
+            what = {"okta": "org", "google_workspace": "domain"}.get(provider, "tenant")
             return (f"that {PROVIDER_LABELS[provider]} {what} is already registered as "
                     f"{other.name}")
     return ""
@@ -1478,8 +1485,8 @@ def idp_problem(db: Session, *, provider: str, endpoint: str = "", tenant_id: st
                 exclude_id: str = "") -> str:
     """Why this identity provider cannot be registered, or "" when it can. Returns rather
     than raises, like :func:`onprem_problem`, so a batch caller can report each reason."""
-    from .directory_idp import (AUTH_MODES, NO_SECRET_MODES, OPTION_KEYS, entra, okta,
-                                pingone, vault_prefixes)
+    from .directory_idp import (AUTH_MODES, NO_SECRET_MODES, OPTION_KEYS, entra,
+                                google_workspace, okta, pingone, vault_prefixes)
     provider, endpoint, tenant_id, client_id, auth_mode = _normalize_idp(
         provider, endpoint, tenant_id, client_id, auth_mode)
     if provider not in IDP_PROVIDERS:
@@ -1507,6 +1514,12 @@ def idp_problem(db: Session, *, provider: str, endpoint: str = "", tenant_id: st
             return f"the PingOne region must be one of {', '.join(pingone.TLDS)}"
         if not pingone.valid_environment(tenant_id):
             return "the PingOne environment id must be a UUID"
+    if provider == "google_workspace":
+        if not google_workspace.normalize_domain(endpoint):
+            return "the Google Workspace domain must be the primary domain, e.g. example.com"
+        if not google_workspace.valid_admin(client_id):
+            return ("the admin to act as must be an email address — a dedicated read-only "
+                    "admin, since the service account acts as them")
     bad_opts = sorted(set(options or {}) - set(OPTION_KEYS[provider]))
     if bad_opts:
         return f"unknown {label} option(s): {', '.join(bad_opts)}"
@@ -1541,6 +1554,7 @@ async def register_idp(db: Session, *, provider: str, name: str = "", endpoint: 
                           options=options)
     if problem:
         raise DirectoryError(problem)
+    _refuse_unbuilt_writes(provider, writes_enabled)
     provider, endpoint, tenant_id, client_id, auth_mode = _normalize_idp(
         provider, endpoint, tenant_id, client_id, auth_mode)
     row = ManagedDirectory(
@@ -1574,8 +1588,12 @@ async def register_idp(db: Session, *, provider: str, name: str = "", endpoint: 
         directory_idp.forget(row.id)
     if not result.get("ok"):
         raise DirectoryError(result.get("detail") or "the connection test failed")
-    default_name = ((urlsplit(endpoint).hostname or "") if provider == "okta"
-                    else f"{PROVIDER_LABELS[provider]} {(row.tenant_id or '')[:8]}")
+    if provider == "okta":
+        default_name = urlsplit(endpoint).hostname or ""
+    elif provider == "google_workspace":
+        default_name = endpoint
+    else:
+        default_name = f"{PROVIDER_LABELS[provider]} {(row.tenant_id or '')[:8]}"
     row.name = ((name or "").strip() or default_name).strip()[:255]
     db.add(row)
     db.commit()
@@ -1591,6 +1609,7 @@ def update_idp(db: Session, row: ManagedDirectory, *, name: Optional[str] = None
     validated by :func:`idp_problem` like a registration."""
     from . import directory_idp
     _require_idp(row)
+    _refuse_unbuilt_writes(row.provider, writes_enabled)
     if credentials_ref is not None or managed_account:
         problem = idp_problem(db, provider=row.provider, endpoint=row.endpoint or "",
                               tenant_id=row.tenant_id or "", client_id=row.client_id or "",
@@ -1610,6 +1629,17 @@ def update_idp(db: Session, row: ManagedDirectory, *, name: Optional[str] = None
     db.refresh(row)
     directory_idp.forget(row.id)
     return row
+
+
+# Providers that can be browsed but whose membership writes are not built yet.
+_READ_ONLY_IDPS = ("google_workspace",)
+
+
+def _refuse_unbuilt_writes(provider: str, writes_enabled) -> None:
+    if writes_enabled and (provider or "").strip().lower() in _READ_ONLY_IDPS:
+        raise DirectoryError(f"{PROVIDER_LABELS[provider.strip().lower()]} is read-only "
+                             f"for now: membership changes are not available yet, so "
+                             f"leave writes off")
 
 
 def _require_idp(row: ManagedDirectory) -> None:

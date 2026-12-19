@@ -487,10 +487,13 @@ def test_unresolvable_vault_ref_and_unknown_scheme_refuse():
 
 def test_option_keys_are_closed_and_pinned():
     assert directory_idp.OPTION_KEYS == {"entra_id": (), "okta": ("key_id",),
-                                         "pingone": ("token_endpoint_auth",)}
+                                         "pingone": ("token_endpoint_auth",),
+                                         "google_workspace": ()}
     row = _Row(provider="okta", options=json.dumps({"key_id": "k", "password": "leak"}))
     assert directory_idp.options_of(row) == {"key_id": "k"}
-    assert set(directory_idp.PROVIDERS) == {"entra_id", "okta", "pingone"}
+    assert set(directory_idp.PROVIDERS) == {"entra_id", "okta", "pingone", "google_workspace"}
+    from web_dashboard.services import directory_service
+    assert directory_service.IDP_PROVIDERS == tuple(directory_idp.PROVIDERS)
 
 
 if __name__ == "__main__":
