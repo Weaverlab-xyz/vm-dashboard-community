@@ -49,7 +49,14 @@ _SECRET_REGISTRY = secret_hygiene.SECRET_REGISTRY
 _BACKEND_PREFIXES = secret_hygiene.BACKEND_PREFIXES
 
 _VALID_BACKENDS = frozenset(_BACKEND_PREFIXES)
-_EXTERNAL_BACKENDS = _VALID_BACKENDS - {"database"}
+# Backends whose references resolve but which the dashboard cannot write to yet, so they
+# are neither the storage backend, a migration target, nor where Windows administrator
+# passwords go. HashiCorp Vault reads KV secrets only in its first slice
+# (services/vault_service). The read is all the prefix needs; refusing the rest here
+# keeps a direct API call from choosing a store every write to would fail.
+_READ_ONLY_BACKENDS = frozenset({"vault"})
+_WRITABLE_BACKENDS = _VALID_BACKENDS - _READ_ONLY_BACKENDS
+_EXTERNAL_BACKENDS = _WRITABLE_BACKENDS - {"database"}
 
 # Credentials each backend reads to authenticate. Migrating one of these to the
 # same backend would brick config resolution on next restart (the dashboard
@@ -249,6 +256,35 @@ async def test_workload_credentials(request: Request):
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+@router.post("/vault/test")
+async def test_vault(request: Request):
+    """Sign in to HashiCorp Vault and look the token up, without reading a secret.
+
+    Tests what is **saved**, like the Workload Credentials probe above. 400 when a setting
+    is missing or the preview is off; 502 when Vault answered with a refusal, whose text
+    (Vault's own) is what tells a wrong secret ID from a missing policy.
+    """
+    _require_admin(request)
+    from ..services import vault_service
+    if not vault_service.enabled():
+        raise HTTPException(status_code=400, detail="HashiCorp Vault is a preview feature "
+                            "and is turned off. Turn it on under Settings → Preview.")
+    if not vault_service.configured():
+        raise HTTPException(
+            status_code=400,
+            detail="Set " + ", ".join(vault_service.missing_settings()) + ", save, then test.")
+    try:
+        return await asyncio.to_thread(vault_service.test_connection)
+    except vault_service.VaultError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+def _read_only_detail(backend: str) -> str:
+    return (f"{backend!r} is read-only for now: vault:// references resolve, but the "
+            "dashboard does not write to HashiCorp Vault yet, so it cannot be the storage "
+            "backend or a migration target.")
+
+
 @router.get("/config")
 async def get_backend_config(request: Request):
     _require_admin(request)
@@ -272,10 +308,14 @@ async def get_backend_config(request: Request):
 @router.patch("/config")
 async def update_backend_config(payload: BackendConfigPayload, request: Request):
     _require_admin(request)
+    if payload.backend in _READ_ONLY_BACKENDS:
+        raise HTTPException(status_code=400, detail=_read_only_detail(payload.backend))
     if payload.backend not in _VALID_BACKENDS:
         raise HTTPException(status_code=400, detail=f"Unknown backend: {payload.backend!r}")
     from ..services import windows_admin_secret
     win = (payload.windows_admin_secret_backend or "").strip().lower()
+    if win in _READ_ONLY_BACKENDS:
+        raise HTTPException(status_code=400, detail=_read_only_detail(win))
     if win and (win == windows_admin_secret.FORBIDDEN_BACKEND
                 or win not in _VALID_BACKENDS):
         raise HTTPException(
@@ -403,6 +443,8 @@ async def migrate_secrets(payload: MigratePayload, request: Request):
     """
     _require_admin(request)
 
+    if payload.target_backend in _READ_ONLY_BACKENDS:
+        raise HTTPException(status_code=400, detail=_read_only_detail(payload.target_backend))
     if payload.target_backend not in _EXTERNAL_BACKENDS:
         raise HTTPException(
             status_code=400,

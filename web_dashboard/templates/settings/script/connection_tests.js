@@ -12,6 +12,9 @@ function settingsConnectionTests() {
     // Distinct from wlcSources: that reports stored lease state, this authenticates live.
     wlcTest: { running: false, ok: null, error: '', message: '' },
     btIdTest: { running: false, ok: null, error: '', message: '', claims: '' },
+    // HashiCorp Vault sign-in + token lookup (Test connection in the Vault panel). Reads
+    // no secret. Raises on failure, like the Workload Credentials probe.
+    vaultTest: { running: false, ok: null, error: '', message: '' },
 
     // Skytap "Test connection". One page of the template catalogue, which proves the
     // token AND what it can see — an account that authenticates but exposes no templates
@@ -28,6 +31,17 @@ function settingsConnectionTests() {
         this.wlcTest = { running: false, ok: true, error: '', message: r.message || 'Connected.' };
       } catch (e) {
         this.wlcTest = { running: false, ok: false, error: e.message || String(e), message: '' };
+      }
+    },
+
+    // Sign in to HashiCorp Vault with the SAVED settings and look the token up.
+    async testVaultConnection() {
+      this.vaultTest = { running: true, ok: null, error: '', message: '' };
+      try {
+        const r = await API.post('/api/secrets/vault/test', {});
+        this.vaultTest = { running: false, ok: true, error: '', message: r.message || 'Signed in.' };
+      } catch (e) {
+        this.vaultTest = { running: false, ok: false, error: e.message || String(e), message: '' };
       }
     },
 
