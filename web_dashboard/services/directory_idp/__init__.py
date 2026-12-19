@@ -1,5 +1,5 @@
 """Cloud identity providers as managed directories: Entra ID, Okta, PingOne, Google
-Workspace.
+Workspace, Keycloak.
 
 The domain directories (AD, LDAP) are changed by Ansible through an agent; these are
 SaaS APIs the dashboard calls itself, so they get a small provider registry instead of
@@ -29,19 +29,20 @@ import logging
 import time
 from typing import Optional
 
-from . import base, entra, google_workspace, okta, pingone
+from . import base, entra, google_workspace, keycloak, okta, pingone
 from .base import IdPConnection, IdPError
 
 logger = logging.getLogger(__name__)
 
 PROVIDERS = {"entra_id": entra, "okta": okta, "pingone": pingone,
-             "google_workspace": google_workspace}
+             "google_workspace": google_workspace, "keycloak": keycloak}
 
 AUTH_MODES = {
     "entra_id": ("client_secret", "dashboard_azure"),
     "okta": ("ssws", "private_key_jwt"),
     "pingone": ("client_secret",),
     "google_workspace": ("service_account_delegated", "dashboard_gcp"),
+    "keycloak": ("client_secret",),
 }
 # Auth modes that need no credential reference at all.
 NO_SECRET_MODES = ("dashboard_azure", "dashboard_gcp")
@@ -54,6 +55,7 @@ OPTION_KEYS = {
     "okta": ("key_id",),
     "pingone": ("token_endpoint_auth",),
     "google_workspace": ("service_account",),
+    "keycloak": (),
 }
 
 PSMANAGED_PREFIX = "psmanaged:"

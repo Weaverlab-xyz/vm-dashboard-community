@@ -23,7 +23,7 @@ Managed Active Directory API (gated by ``directories_enabled``).
   DELETE /api/directories/{id}                  — destroy (built here) or unregister
   PUT    /api/directories/{id}/join-account     — Azure: pin the Entra DS join account
 
-Cloud identity providers (Entra ID, Okta, PingOne, Google Workspace):
+Cloud identity providers (Entra ID, Okta, PingOne, Google Workspace, Keycloak):
 
   GET    /api/directories/idp/options            — providers, auth modes, regions
   POST   /api/directories/register-idp           — record one (signs in and reads first)
@@ -711,17 +711,17 @@ def delete_directory(directory_id: str, db: Session = Depends(get_db),
     return out
 
 
-# ── Cloud identity providers (Entra ID, Okta, PingOne, Google Workspace) ──────
+# ── Cloud identity providers (Entra, Okta, PingOne, Google Workspace, Keycloak) 
 #
 # Reads are directories:read; membership changes and editing the row are
 # directories:write, and the row must also have writes turned on (change_membership
 # refuses otherwise). Every change is audited with the tenant, group and user ids.
 
 class RegisterIdPRequest(BaseModel):
-    provider: str                   # entra_id | okta | pingone | google_workspace
+    provider: str                   # entra_id | okta | pingone | google_workspace | keycloak
     name: str = ""
-    endpoint: str = ""              # Okta org URL | PingOne region TLD | Google domain
-    tenant_id: str = ""             # Entra tenant | PingOne environment
+    endpoint: str = ""              # Okta org URL | PingOne TLD | Google domain | Keycloak URL
+    tenant_id: str = ""             # Entra tenant | PingOne environment | Keycloak realm
     client_id: str = ""             # Google: the admin email the service account acts as
     auth_mode: str = ""             # blank = the provider's first mode
     credentials_ref: str = ""       # a vault ref, never the secret
@@ -757,6 +757,7 @@ def idp_options(user: User = Depends(require_explicit_permission("directories", 
         "pingone_regions": list(pingone.TLDS),
         "google_workspace_scopes": list(google_workspace.READ_SCOPES),
         "google_workspace_write_scope": google_workspace.WRITE_SCOPE,
+        "read_only_providers": list(directory_service.READ_ONLY_IDPS),
         "vault_prefixes": list(directory_idp.vault_prefixes()),
     }
 

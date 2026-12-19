@@ -1,6 +1,6 @@
 # Identity providers
 
-> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want to browse users and groups in Entra ID, Okta, PingOne or Google Workspace from the dashboard, or change group membership there.
+> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want to browse users and groups in Entra ID, Okta, PingOne, Google Workspace or Keycloak from the dashboard, or change group membership there.
 
 Part of [Directories](../directories.md).
 
@@ -8,13 +8,14 @@ This page is about **managing** an identity provider's users and groups. To have
 **sign in** to the dashboard through one, see [OIDC and single sign-on](../../platform/oidc.md).
 
 **Register identity provider** adds a Microsoft Entra ID tenant, an Okta org, a
-PingOne environment or a Google Workspace domain. These are not domains a server joins. They are where users and
+PingOne environment, a Google Workspace domain or a Keycloak realm. These are not domains a server joins. They are where users and
 groups live, and where Entitle and Password Safe grant access. Once one is registered you
 can:
 
 - **browse** its users and groups, search them by prefix, and see who is in a group and
   which groups a user is in;
 - **add or remove** a user in a group, once **writes** are turned on for that directory.
+  Keycloak is read-only for now: see [Keycloak](#keycloak).
 
 The dashboard calls the provider's API itself; no agent is involved.
 
@@ -40,6 +41,7 @@ Pasting the secret itself is refused.
 | Okta | Org URL, `https://<org>.okta.com` | API token, or an API Services app with a private key (client id and key id) |
 | PingOne | Region (`com`, `eu`, `ca`, `asia`, `com.au`, `sg`), environment id, client id | Client secret of a worker app |
 | Google Workspace | Primary domain (`example.com`), the admin email to act as; for keyless, the delegated service account's email | A service account with domain-wide delegation: its JSON key, or **keyless** through the dashboard's own GCP identity |
+| Keycloak | Server URL (`https://sso.example.com`), realm name, client id | Client secret of a confidential client with service accounts on |
 
 The Okta URL must be the org's own `okta.com`, `oktapreview.com`, `okta-emea.com` or
 `okta-gov.com` address. The management API is served there even when the org has a
@@ -55,6 +57,7 @@ host.
 | Okta, API Services app | grant `okta.users.read` and `okta.groups.read` | also grant `okta.groups.manage`, which is requested only while writes are on. Turn off **Require DPoP**; the dashboard does not send DPoP proofs |
 | PingOne | worker app with the **Identity Data Read Only** role | **Identity Data Admin** |
 | Google Workspace | delegate `admin.directory.user.readonly` and `admin.directory.group.readonly`; the admin it acts as needs a role that can read users and groups | also delegate `admin.directory.group.member`, which is requested only while writes are on; the admin also needs a role that can manage group members |
+| Keycloak | the client's service account needs the `realm-management` role `view-users`; on Keycloak 26.8 or later the client also needs the `kc-admin-api` client scope as a Default scope | not available yet |
 
 To see Entra Connect sync freshness on [Directory health](health.md), an Entra app
 also needs `Organization.Read.All`. It is optional; nothing else uses it.
@@ -80,6 +83,7 @@ provider API's to change:
 - **Google Workspace:** none by the dashboard. The Directory API does not mark a group
   as owned elsewhere, so a group Google will not change, such as a dynamic group, is
   refused by Google, and its message is shown.
+- **Keycloak:** every group, for now. Writes cannot be turned on for it.
 
 The dashboard does **not** create, disable or delete users, reset passwords, or create
 groups. Unregistering a provider only forgets it.
@@ -151,6 +155,40 @@ keyless registration says the dashboard cannot sign as the service account, the 
 Creator grant or the IAM Credentials API from step 1 is missing.
 
 It is unconfirmed whether Cloud Identity Free tenants serve the same API in the same way.
+
+## Keycloak
+
+**Read-only for now.** You can browse a realm's users and groups. Writes cannot be turned
+on for a Keycloak directory yet.
+
+This was run against a real Keycloak 26.8.3 server: sign-in, paging, search, nested
+groups, members, a user's groups, and the wrong-secret, wrong-realm and missing-role
+errors all behaved as described here. Older versions have not been tried.
+
+To set it up, in the realm you want to browse:
+
+1. Create a client with **Client authentication** on and **Service accounts roles** on.
+   Turn off the other flows.
+2. On the client's **Service account roles** tab, assign the `realm-management` client
+   role `view-users`. It brings `query-users` and `query-groups` with it.
+3. On Keycloak **26.8 or later**, open the client's **Client scopes** tab and add the
+   built-in `kc-admin-api` scope as a **Default** scope. From 26.8 the Admin API only
+   accepts tokens whose audience names it, and only that scope adds it. Without it,
+   sign-in works but every read fails with HTTP 401, and the error says to add the scope.
+4. Store the client secret in a vault or Password Safe.
+5. Under **Register identity provider**, choose **Keycloak**. Enter:
+   - the **server URL**, such as `https://sso.example.com`. Add `/auth` only if the
+     server still uses that old path;
+   - the **realm** name exactly as it is written, because realm names are case-sensitive;
+   - the **client id**, and the secret's reference.
+
+The server URL must use HTTPS, and it cannot be a loopback, link-local or metadata
+address. Keycloak is self-hosted, so the dashboard cannot pin it to one vendor domain the
+way it does for Okta. It can still keep the URL off the dashboard's own machine.
+
+The group list shows a realm's **top-level** groups. A search finds groups at any depth.
+Every group is named by its path, such as `/Engineering/Platform`. Search matches the
+start of a name, username or email address.
 
 ## Entitle
 

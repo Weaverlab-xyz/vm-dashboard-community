@@ -86,10 +86,11 @@ PROVIDER_LABELS = {
     "okta": "Okta",
     "pingone": "PingOne",
     "google_workspace": "Google Workspace",
+    "keycloak": "Keycloak",
 }
 ONPREM_PROVIDERS = ("onprem_ad", "ldap")
-IDP_PROVIDERS = ("entra_id", "okta", "pingone",
-                 "google_workspace")    # == tuple(directory_idp.PROVIDERS)
+IDP_PROVIDERS = ("entra_id", "okta", "pingone", "google_workspace",
+                 "keycloak")    # == tuple(directory_idp.PROVIDERS)
 # LDAP servers a provider="ldap" row can name as its vendor.
 LDAP_VENDORS = {
     "openldap": "OpenLDAP",
@@ -1425,6 +1426,7 @@ _IDP_REQUIRED = {
     "okta": ("endpoint",),
     "pingone": ("endpoint", "tenant_id", "client_id"),
     "google_workspace": ("endpoint", "client_id"),
+    "keycloak": ("endpoint", "tenant_id", "client_id"),
 }
 
 
@@ -1442,7 +1444,7 @@ def _idp_credentials_ref(credentials_ref: str, managed_account: Optional[dict]) 
 
 def _normalize_idp(provider: str, endpoint: str, tenant_id: str, client_id: str,
                    auth_mode: str) -> tuple:
-    from .directory_idp import AUTH_MODES, google_workspace, okta
+    from .directory_idp import AUTH_MODES, google_workspace, keycloak, okta
     provider = (provider or "").strip().lower()
     endpoint = (endpoint or "").strip()
     if provider == "okta":
@@ -1451,7 +1453,11 @@ def _normalize_idp(provider: str, endpoint: str, tenant_id: str, client_id: str,
         endpoint = endpoint.lower().lstrip(".")
     elif provider == "google_workspace":
         endpoint = google_workspace.normalize_domain(endpoint) or endpoint.lower()
-    tenant_id = (tenant_id or "").strip().lower()
+    elif provider == "keycloak":
+        endpoint = keycloak.normalize_endpoint(endpoint) or endpoint
+    tenant_id = (tenant_id or "").strip()
+    if provider != "keycloak":          # Keycloak realm names are case-sensitive
+        tenant_id = tenant_id.lower()
     client_id = (client_id or "").strip()
     if provider == "google_workspace":
         client_id = client_id.lower()
@@ -1471,9 +1477,10 @@ def _idp_duplicate(db: Session, provider: str, endpoint: str, tenant_id: str,
             same = (other.endpoint or "") == endpoint
         else:
             same = bool(tenant_id) and (other.tenant_id or "") == tenant_id and (
-                provider != "pingone" or (other.endpoint or "") == endpoint)
+                provider not in ("pingone", "keycloak") or (other.endpoint or "") == endpoint)
         if same:
-            what = {"okta": "org", "google_workspace": "domain"}.get(provider, "tenant")
+            what = {"okta": "org", "google_workspace": "domain",
+                    "keycloak": "realm"}.get(provider, "tenant")
             return (f"that {PROVIDER_LABELS[provider]} {what} is already registered as "
                     f"{other.name}")
     return ""
@@ -1486,7 +1493,8 @@ def idp_problem(db: Session, *, provider: str, endpoint: str = "", tenant_id: st
     """Why this identity provider cannot be registered, or "" when it can. Returns rather
     than raises, like :func:`onprem_problem`, so a batch caller can report each reason."""
     from .directory_idp import (AUTH_MODES, NO_SECRET_MODES, OPTION_KEYS, entra,
-                                google_workspace, okta, pingone, vault_prefixes)
+                                google_workspace, keycloak, okta, pingone,
+                                vault_prefixes)
     provider, endpoint, tenant_id, client_id, auth_mode = _normalize_idp(
         provider, endpoint, tenant_id, client_id, auth_mode)
     if provider not in IDP_PROVIDERS:
@@ -1514,6 +1522,13 @@ def idp_problem(db: Session, *, provider: str, endpoint: str = "", tenant_id: st
             return f"the PingOne region must be one of {', '.join(pingone.TLDS)}"
         if not pingone.valid_environment(tenant_id):
             return "the PingOne environment id must be a UUID"
+    if provider == "keycloak":
+        if not keycloak.normalize_endpoint(endpoint):
+            return ("the Keycloak server URL must be https://<host>[:port], with /auth only "
+                    "if the server still uses that path — and not a loopback, link-local "
+                    "or metadata address")
+        if not keycloak.valid_realm(tenant_id):
+            return "the Keycloak realm name may use letters, digits, '.', '_' and '-'"
     if provider == "google_workspace":
         if not google_workspace.normalize_domain(endpoint):
             return "the Google Workspace domain must be the primary domain, e.g. example.com"
@@ -1559,6 +1574,7 @@ async def register_idp(db: Session, *, provider: str, name: str = "", endpoint: 
                           options=options)
     if problem:
         raise DirectoryError(problem)
+    _refuse_unbuilt_writes(provider, writes_enabled)
     provider, endpoint, tenant_id, client_id, auth_mode = _normalize_idp(
         provider, endpoint, tenant_id, client_id, auth_mode)
     row = ManagedDirectory(
@@ -1596,6 +1612,8 @@ async def register_idp(db: Session, *, provider: str, name: str = "", endpoint: 
         default_name = urlsplit(endpoint).hostname or ""
     elif provider == "google_workspace":
         default_name = endpoint
+    elif provider == "keycloak":
+        default_name = f"{urlsplit(endpoint).hostname or ''} {row.tenant_id or ''}"
     else:
         default_name = f"{PROVIDER_LABELS[provider]} {(row.tenant_id or '')[:8]}"
     row.name = ((name or "").strip() or default_name).strip()[:255]
@@ -1613,6 +1631,7 @@ def update_idp(db: Session, row: ManagedDirectory, *, name: Optional[str] = None
     validated by :func:`idp_problem` like a registration."""
     from . import directory_idp
     _require_idp(row)
+    _refuse_unbuilt_writes(row.provider, writes_enabled)
     if credentials_ref is not None or managed_account:
         problem = idp_problem(db, provider=row.provider, endpoint=row.endpoint or "",
                               tenant_id=row.tenant_id or "", client_id=row.client_id or "",
@@ -1632,6 +1651,17 @@ def update_idp(db: Session, row: ManagedDirectory, *, name: Optional[str] = None
     db.refresh(row)
     directory_idp.forget(row.id)
     return row
+
+
+# Providers that can be browsed but whose membership writes are not built yet.
+READ_ONLY_IDPS = ("keycloak",)
+
+
+def _refuse_unbuilt_writes(provider: str, writes_enabled) -> None:
+    provider = (provider or "").strip().lower()
+    if writes_enabled and provider in READ_ONLY_IDPS:
+        raise DirectoryError(f"{PROVIDER_LABELS[provider]} is read-only for now: "
+                             f"membership changes are not available yet, so leave writes off")
 
 
 def _require_idp(row: ManagedDirectory) -> None:
