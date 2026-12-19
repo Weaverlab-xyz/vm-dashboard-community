@@ -1387,6 +1387,24 @@ class EpmwFeatureConfig(BaseModel):
     epmw_assignable_groups: str = ""
 
 
+class VaultFeatureConfig(BaseModel):
+    """HashiCorp Vault (preview) -- the address and sign-in ``vault://`` references use.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns ``vault_enabled``.
+    ``vault_token`` and ``vault_approle_secret_id`` are in ``SECRET_KEYS``, so the panel
+    never returns them. The save is checked by ``_guard_vault``: an address the dashboard
+    would send its token to has to pass ``vault_service.normalize_addr``.
+    """
+    vault_addr: str = ""
+    vault_namespace: str = ""
+    vault_ca_cert: str = ""
+    vault_auth_mode: str = "token"
+    vault_token: str = ""
+    vault_approle_mount: str = "approle"
+    vault_approle_role_id: str = ""
+    vault_approle_secret_id: str = ""
+
+
 class PovUiRobotFeatureConfig(BaseModel):
     """The one shared login the POV UI robot (a Playwright browser on the control node) signs
     in with, for every POV: a local Pathfinder account that administers the POV tenants.
@@ -2581,6 +2599,7 @@ _FEATURE_MODELS = {
     "spire_lab": SpireLabFeatureConfig,
     "insights": InsightsFeatureConfig,
     "epmw": EpmwFeatureConfig,
+    "vault": VaultFeatureConfig,
     "workload_credentials": WorkloadCredentialsFeatureConfig,
     "bt_platform_identity": BtPlatformIdentityFeatureConfig,
     "pov_ui_robot":   PovUiRobotFeatureConfig,
@@ -2599,6 +2618,7 @@ _FEATURE_MODELS = {
 # would be a switch with one position.
 _CONFIG_ONLY_FEATURES = {"vdesktops", "multi_region", "oidc", "worker",
                          "cert_lab", "spire_lab", "directories", "insights", "epmw",
+                         "vault",
                          "bt_platform_identity", "spiffe",
                          "change_windows", "pov_ui_robot"}
 
@@ -2740,6 +2760,15 @@ def _write_feature(feature: str, payload_dict: dict, touched: set | None = None)
         except Exception:
             pass
 
+    if feature == "vault":
+        # A cached AppRole token, mount lookups and resolved values all belong to the old
+        # settings; a save must take effect now, not when they expire.
+        try:
+            from ..services import vault_service
+            vault_service.reset()
+        except Exception:
+            logger.warning("Vault: could not clear its caches after a settings change.")
+
     if feature == "bt_platform_identity":
         # The memo is keyed on platform|audience|client id, but a changed service
         # name or token file is not in the key — clear it so a save always takes.
@@ -2758,6 +2787,41 @@ def _write_feature(feature: str, payload_dict: dict, touched: set | None = None)
             external_workload.clear_state()
         except Exception:
             pass
+
+
+def _guard_vault(filtered: dict) -> None:
+    """Refuse a HashiCorp Vault save the client would refuse at every read.
+
+    The address is normalised in place (``https://host:8200/`` and ``…/v1`` both store as
+    ``https://host:8200``), so what is stored is what is sent to. A Vault sign-in secret
+    stored as a ``vault://`` reference is refused here as well as at read time: it would
+    ask Vault for the key to Vault.
+    """
+    from ..services import vault_service
+    try:
+        if filtered.get("vault_addr"):
+            filtered["vault_addr"] = vault_service.normalize_addr(filtered["vault_addr"])
+    except vault_service.VaultError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    mode = (filtered.get("vault_auth_mode") or "").strip().lower()
+    if "vault_auth_mode" in filtered:
+        if mode not in vault_service.AUTH_MODES:
+            raise HTTPException(status_code=400,
+                                detail="vault_auth_mode must be token or approle.")
+        filtered["vault_auth_mode"] = mode
+    ns = (filtered.get("vault_namespace") or "").strip().strip("/")
+    if "vault_namespace" in filtered:
+        if not vault_service.valid_namespace(ns):
+            raise HTTPException(status_code=400, detail="The Vault namespace may hold only "
+                                "letters, digits, dots, dashes, underscores and slashes.")
+        filtered["vault_namespace"] = ns
+    for key in vault_service.SECRET_FIELDS:
+        if str(filtered.get(key) or "").strip().startswith(vault_service.PREFIX):
+            raise HTTPException(
+                status_code=400,
+                detail="The dashboard signs in to Vault with this value, so it cannot be a "
+                       "vault:// reference. Store it here, or as a reference into another "
+                       "backend.")
 
 
 def _guard_wlc_auth_mode(filtered: dict, touched: set | None) -> None:
@@ -2831,6 +2895,7 @@ _DEFAULT_WHEN_BLANK = (
     "ps_auth_mode", "ps_workload_api_url",
     "epml_auth_mode",
     "insights_auth_mode",
+    "vault_auth_mode", "vault_approle_mount",
     "entitle_auth_mode", "entitle_workload_api_url",
 )
 
@@ -2893,6 +2958,8 @@ def patch_feature_config(feature_name: str, payload: dict, request: Request):
         )
     if feature_name == "workload_credentials":
         _guard_wlc_auth_mode(filtered, touched)
+    if feature_name == "vault":
+        _guard_vault(filtered)
     _write_feature(feature_name, filtered, touched=touched)
     logger.info("Feature '%s' configuration updated.", feature_name)
     return {"ok": True}
@@ -3225,6 +3292,15 @@ _PREVIEW_FLAGS = {
         "Privilege Management for Windows instance, over its Management API, with an API "
         "account you create in its console. Can also install the agent on a synced Windows VM "
         "and add an application to one policy, once configured. Administrators only."),
+    # Preview because only the read side is built: vault:// references into KV mounts, with
+    # token or AppRole sign-in. Writes, keyless sign-in and dynamic credentials are later
+    # slices (docs/design/identity-and-platform-gaps.md §3.2). Off means a vault://
+    # reference does not resolve and nothing calls Vault.
+    "vault_enabled": (
+        "HashiCorp Vault",
+        "Preview. Resolve vault:// references to secrets in HashiCorp Vault KV mounts, "
+        "signing in with a token or AppRole. Read-only for now: the dashboard does not "
+        "write to Vault, and a path on a credential engine is refused."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "
@@ -3251,6 +3327,7 @@ _PREVIEW_FLAG_CONFIG = {
     "spire_lab_enabled": "spire_lab",
     "insights_enabled": "insights",
     "epmw_enabled": "epmw",
+    "vault_enabled": "vault",
 }
 
 

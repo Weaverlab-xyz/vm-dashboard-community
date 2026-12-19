@@ -20,7 +20,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-BACKENDS = ("aws_sm", "azure_kv", "gcp_sm", "bt_secrets_safe")
+BACKENDS = ("aws_sm", "azure_kv", "gcp_sm", "bt_secrets_safe", "vault")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
 
@@ -50,7 +50,15 @@ def upsert(db: Session, vault_id: str, backend: str, endpoint: str,
     endpoint = (endpoint or "").strip()
     if not endpoint or len(endpoint) > 1024:
         raise VaultError("endpoint is required (a Key Vault URL, an AWS region, a GCP "
-                         "project, or a Secrets Safe host)")
+                         "project, a Secrets Safe host, or a HashiCorp Vault address)")
+    if backend == "vault":
+        # The dashboard sends its Vault token to this address, so it gets the same rules
+        # as the one on the settings panel (vault_service.normalize_addr).
+        from . import vault_service
+        try:
+            endpoint = vault_service.normalize_addr(endpoint)
+        except vault_service.VaultError as e:
+            raise VaultError(str(e)) from e
     try:
         canonical = workgroup_service.canonical_or_none(db, workgroup)
     except workgroup_service.WorkgroupError as e:

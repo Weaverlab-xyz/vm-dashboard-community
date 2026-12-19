@@ -1,0 +1,108 @@
+{# Settings slide-over panel "vault". Included by settings.html inside settingsPage(); the state it binds (panelCfg, panelOpen, …) lives in that page's script. #}
+      <template x-if="panel?.key === 'vault' && !panelLoading">
+        <div class="space-y-4">
+          <p class="text-sm text-gray-500">
+            <strong>Preview.</strong> Where <code>vault://</code> references are read from: a
+            <strong>HashiCorp Vault</strong> (or OpenBao) server's KV mounts. Read-only for now:
+            the dashboard does not write to Vault. Enable or disable the feature with the Preview
+            toggle.
+            <a href="/docs/preview/vault" target="_blank"
+               class="text-blue-600 hover:text-blue-800 underline">Guide</a>.
+          </p>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Vault address</label>
+            <input type="text" x-model="panelCfg.vault_addr"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                   placeholder="https://vault.example.com:8200">
+            <p class="text-[11px] text-gray-400 mt-1">
+              HTTPS only. Not this machine or a link-local address; a private address is fine.
+              A trailing <code>/v1</code> is dropped.
+            </p>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Namespace <span class="text-gray-400 font-normal">(optional)</span></label>
+            <input type="text" x-model="panelCfg.vault_namespace"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                   placeholder="admin/team-a">
+            <p class="text-[11px] text-gray-400 mt-1">
+              Vault Enterprise and HCP Vault only. Leave blank for the root namespace.
+            </p>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">CA certificate <span class="text-gray-400 font-normal">(optional)</span></label>
+            <textarea x-model="panelCfg.vault_ca_cert" rows="3"
+                      class="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+            <p class="text-[11px] text-gray-400 mt-1">
+              A PEM certificate to trust in addition to the system bundle, for a Vault with a
+              private CA. Verification is never turned off.
+            </p>
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Sign in with</label>
+            <select x-model="panelCfg.vault_auth_mode"
+                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+              <option value="token">A token (stored secret)</option>
+              <option value="approle">AppRole (role ID + stored secret ID)</option>
+            </select>
+          </div>
+          <div x-show="(panelCfg.vault_auth_mode || 'token') === 'token'" x-cloak>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Token</label>
+            <input type="password" x-model="panelCfg.vault_token" autocomplete="new-password"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                   :placeholder="(panelCfg._secrets_set || []).includes('vault_token')
+                                 ? '•••••••• stored — leave blank to keep'
+                                 : 'hvs.…'">
+            <p class="text-[11px] text-gray-400 mt-1">
+              A periodic or long-lived token with a narrow read policy, not a root token.
+            </p>
+          </div>
+          <div x-show="panelCfg.vault_auth_mode === 'approle'" x-cloak class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">AppRole mount</label>
+                <input type="text" x-model="panelCfg.vault_approle_mount"
+                       class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                       placeholder="approle">
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">Role ID</label>
+                <input type="text" x-model="panelCfg.vault_approle_role_id"
+                       class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500">
+              </div>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-1">Secret ID</label>
+              <input type="password" x-model="panelCfg.vault_approle_secret_id" autocomplete="new-password"
+                     class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                     :placeholder="(panelCfg._secrets_set || []).includes('vault_approle_secret_id')
+                                   ? '•••••••• stored — leave blank to keep'
+                                   : 'Paste the secret ID'">
+              <p class="text-[11px] text-gray-400 mt-1">
+                The dashboard logs in with these and keeps the token it gets until shortly before
+                its lease ends. Use a secret ID with no use limit, or every sign-in uses one up.
+              </p>
+            </div>
+          </div>
+          <p class="text-[11px] text-gray-400">
+            Either secret may be a reference into another backend (<code>aws_sm://…</code>), but
+            not a <code>vault://</code> one: that would ask Vault for the key to Vault.
+          </p>
+          <div>
+            <div class="flex items-center gap-2">
+              <button type="button" @click="testVaultConnection()" :disabled="vaultTest.running"
+                      class="text-xs px-2 py-1 border border-gray-300 rounded hover:bg-gray-50 disabled:opacity-50">
+                <span x-text="vaultTest.running ? 'Testing…' : 'Test connection'"></span>
+              </button>
+              <span x-show="vaultTest.ok === true" x-cloak
+                    class="text-xs text-green-700" x-text="vaultTest.message"></span>
+            </div>
+            <p x-show="vaultTest.ok === false" x-cloak
+               class="text-xs text-red-600 mt-2" x-text="vaultTest.error"></p>
+            <p class="text-[11px] text-gray-400 mt-1">
+              Signs in and looks the token up (<code>auth/token/lookup-self</code>), reporting its
+              policies. Reads no secret. Tests the <strong>saved</strong> values, so save first.
+            </p>
+          </div>
+        </div>
+      </template>

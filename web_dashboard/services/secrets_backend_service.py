@@ -1025,6 +1025,28 @@ def delete_wlc(ref: str) -> None:
     logger.info("WC: deleted secret %s", ref)
 
 
+# ── HashiCorp Vault (preview, read-only) ──────────────────────────────────────
+#
+# vault:// references into KV mounts. The client is services/vault_service; it refuses a
+# path on any engine but KV, because a credential engine behind a reference would issue
+# a credential on every resolution. No write, list, update or delete yet, so Vault is not
+# offered as a storage backend (api/secrets.py refuses it as one).
+
+def test_vault() -> dict:
+    from . import vault_service
+    return vault_service.test_connection()
+
+
+def read_vault(ref: str, vault_id: str | None = None) -> str:
+    from . import vault_service
+    return vault_service.read(ref, vault_id=vault_id)
+
+
+def describe_vault(ref: str, vault_id: str | None = None):
+    from . import vault_service
+    return vault_service.describe(ref, vault_id=vault_id)
+
+
 # ── Dispatch table ────────────────────────────────────────────────────────────
 
 _TEST_FN = {
@@ -1033,6 +1055,7 @@ _TEST_FN = {
     "gcp_sm":          test_gcp_sm,
     "bt_secrets_safe": test_bt_secrets_safe,
     "wlc":             test_wlc,
+    "vault":           test_vault,
 }
 
 _WRITE_FN = {
@@ -1049,6 +1072,7 @@ _READ_FN = {
     "gcp_sm":          read_gcp_sm,
     "bt_secrets_safe": read_bt_secrets_safe,
     "wlc":             read_wlc,
+    "vault":           read_vault,
 }
 
 
@@ -1162,6 +1186,7 @@ _DESCRIBE_FN = {
     "gcp_sm":          describe_gcp_sm,
     "bt_secrets_safe": describe_bt_secrets_safe,
     "wlc":             describe_wlc,
+    "vault":           describe_vault,
 }
 
 

@@ -52,6 +52,8 @@ SECRET_REGISTRY: list = [
     ("pov_ui_robot_password",     "POV UI robot account password"),
     ("pov_ui_robot_totp_secret",  "POV UI robot account TOTP secret"),
     ("wlc_pat",                   "BeyondTrust Workload Credentials PAT"),
+    ("vault_token",               "HashiCorp Vault token"),
+    ("vault_approle_secret_id",   "HashiCorp Vault AppRole secret ID"),
     ("cert_ps_bi_api_key",        "BeyondInsight API Key (Certificate Lab)"),
     ("cert_ps_bi_client_secret",  "BeyondInsight OAuth Client Secret (Certificate Lab)"),
     ("entitle_api_token",         "Entitle API Token"),
@@ -114,6 +116,7 @@ BACKEND_PREFIXES: dict = {
     "gcp_sm":          "gcp_sm://",
     "bt_secrets_safe": "bt_safe://",
     "wlc":             "wlc://",
+    "vault":           "vault://",
 }
 
 

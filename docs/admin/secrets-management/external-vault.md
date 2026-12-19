@@ -19,6 +19,7 @@ by calling the vault API, caches the result for 5 minutes, and discards it.
 | **GCP Secret Manager** | `gcp_sm://` | The dashboard's service account: the stored key or its SPIFFE identity |
 | **BeyondTrust Secrets Safe** | `bt_safe://` | ps-cli credentials already configured in the dashboard |
 | **BeyondTrust Workload Credentials** | `wlc://` | Site ID, plus either a personal access token or the container's own Azure workload identity (see below) |
+| **HashiCorp Vault** (preview, read-only) | `vault://` | A token or AppRole. References resolve; migration into Vault is not built yet. See [HashiCorp Vault](../../preview/vault.md) |
 
 Each backend reuses the cloud provider credentials you have already entered —
 no additional IAM setup is needed beyond granting the existing SP / SA / IAM
