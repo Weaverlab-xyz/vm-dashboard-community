@@ -2,7 +2,9 @@
 
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are deciding which identity provider, secrets store, CI/CD identity or platform to add next, or someone asks "does the dashboard cover X?" and X is not a BeyondTrust product.
 
-> **Status:** Plan, v1. **Nothing here is built.** It lists the gaps found by comparing what
+> **Status:** Plan, v1. **Wave 1's two directories are built** (Google Workspace, §3.1, and
+> Keycloak, §3.3, slices 1 and 2 of each, in PRs #1541–#1545); everything else is still a plan.
+> Auth0 and JumpCloud (§3.10) wait for a named request, as planned. It lists the gaps found by comparing what
 > the dashboard drives today with what customers and competitors commonly run, ranks them,
 > and slices each one against the extension point that already exists. The inventory of what
 > is covered comes from the repo's own registries (`PROVIDERS`, `VALID_KINDS`,
@@ -80,6 +82,19 @@ The "no credential on the row but a pointer" rule applies unchanged.
 **Untestable without a tenant.** Delegation, token exchange, paging. Ship with
 `MockTransport` tests like the existing three and say so on the page.
 
+**Built** (#1541, #1542, #1543). Slices 1 to 3 shipped as `directory_idp/google_workspace.py`,
+behind the existing Directories preview rather than a flag of its own:
+- **Read-only first:** the read scopes are `admin.directory.user.readonly` and
+  `admin.directory.group.readonly`. The write scope, `admin.directory.group.member`, is
+  requested only when writes are on.
+- **Both auth modes:** `service_account_delegated` (a key behind a pointer) and
+  `dashboard_gcp`, keyless, which signs the delegation JWT with IAM Credentials `signJwt` and
+  names `roles/iam.serviceAccountTokenCreator` when that is refused.
+- **Pinned hosts:** `oauth2`, `iamcredentials` and `admin.googleapis.com`.
+
+It has run against mocks only; the page says so. The Cloud Identity Free question above is still
+*unconfirmed*. See [Identity providers](../preview/directories/identity-providers.md).
+
 ### 3.2 HashiCorp Vault
 
 Two different jobs; do them as two slice groups so the first is not blocked on the second.
@@ -124,6 +139,21 @@ a Keycloak the dashboard builds.
 **Decide first.** Whether slice 3 is worth its maintenance. A cell is the only way to demo
 IdP-side changes without touching a customer directory, but it adds an image to bake and
 patch. Do 1 and 2 first and judge from use.
+
+**Built** (#1544, #1545). Slices 1 and 2 shipped as `directory_idp/keycloak.py`, and both ran
+against a live Keycloak 26.8.3. Four findings from that run shaped the code:
+- **Users and groups only.** Realm roles were left out of slice 1; add them if a request names
+  them.
+- **The Admin API audience.** On 26.8, a token for the Admin API must carry the Admin API
+  audience. A new confidential client gets it only from the built-in `kc-admin-api` client
+  scope, so without that scope every read is a 401. The setup steps and the 401 message both
+  say so.
+- **Writes answer 204 whether or not anything changed,** so the provider reads the user's
+  groups before each add or remove to report `changed` honestly.
+- **Roles:** reads need `view-users` and writes need `manage-users`; Test reads the second
+  from the token.
+
+Slice 3, the cell, is not built, and the call on it still waits for use.
 
 ### 3.4 CI/CD workload identity (GitHub Actions, GitLab)
 
@@ -280,7 +310,9 @@ Wave 4 (only on request)                       §3.8 OpenShift  §3.9 hybrid  §
 
 Wave 1 touches `directory_idp/` and so cannot run as parallel branches without conflicts in
 `PROVIDERS`, `AUTH_MODES` and `OPTION_KEYS`. Land them one after another, or put the
-registry edit in its own first commit.
+registry edit in its own first commit. (They landed one after another, in five PRs. The
+temporary `READ_ONLY_IDPS` gate in `directory_service` let a provider ship reads before
+writes; it is empty again and can be reused.)
 
 ## 5. Rules every slice carries
 
@@ -328,8 +360,11 @@ appear in `_NAV_SCOPE` (`tests/test_permission_catalog.py`).
 2. **Vault as target or source** (§3.2). This decides whether `_EXT_PREFIXES` is the right
    home.
 3. **Delegated access for Google Workspace** (§3.1): is domain-wide delegation acceptable
-   to the customers asking for it, or is a read-only app password flow needed?
+   to the customers asking for it, or is a read-only app password flow needed? *Partly
+   answered:* both delegated modes shipped, the keyless one storing no key, with read-only
+   scopes unless writes are on. Whether customers accept delegation at all is still open.
 4. **Live access.** Which of these have a lab tenant available? A gap with no lab tenant
-   stays preview indefinitely.
+   stays preview indefinitely. *So far:* Keycloak has been run against a throwaway 26.8.3
+   server. Google Workspace has not yet been run against a tenant.
 5. **Whether the cloud gaps belong in this dashboard at all.** IBM, Alibaba and OpenStack
    may be better served by pointing the customer at Terraform and the remote agent.
