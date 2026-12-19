@@ -223,8 +223,8 @@ The wizard turns a flag on; the per-integration fields live in Settings:
   themselves for a limited time. See [BeyondTrust](docs/beyondtrust.md).
 - **Directories** (`directories_enabled`, preview) — build or register Active Directory in
   AWS, Azure and GCP and join Windows servers to it, manage on-prem AD and LDAP through a
-  remote agent, browse and change group membership in Entra ID, Okta, PingOne and
-  Google Workspace, and browse Keycloak. See [Preview](docs/preview.md).
+  remote agent, and browse and change group membership in Entra ID, Okta, PingOne,
+  Google Workspace and Keycloak. See [Preview](docs/preview.md).
 - **Virtual Desktops** (`vdesktops_enabled`, preview) — pools of private desktop VMs that
   people reach through the PRA Gateway. See [Preview](docs/preview.md).
 - **Cloud Functions** (`cloud_functions_enabled`) — one Python handler deployed as an AWS

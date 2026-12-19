@@ -15,7 +15,11 @@ they pin:
 - a 403 names the realm-management role, and a 401 after a good sign-in names the
   kc-admin-api client scope that Keycloak 26.8 requires;
 - ids are checked before they reach a path;
-- writes are refused everywhere: the module, editability, registration and the toggle;
+- membership writes are PUT / DELETE on ``/users/{uid}/groups/{gid}``; Keycloak answers
+  204 whether or not anything changed (seen live), so the user's groups are read first
+  and "already in" / "not in" report changed: false without a write;
+- a 403 on a write names manage-users, and Test reads the client's roles from its token
+  to say whether writes can work;
 - registration validates the URL and realm, refuses a duplicate realm on the same
   server, allows the same realm name on another server, and stores no secret.
 
@@ -67,12 +71,23 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _jwt(claims):
+    import base64
+
+    def b64(o):
+        return base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+    return f"{b64({'alg': 'RS256'})}.{b64(claims)}.sig"
+
+
 class _Keycloak:
     """One realm, answering the way Keycloak 26.8.3 did."""
 
-    def __init__(self, admin_status=200):
+    def __init__(self, admin_status=200, roles=None, can_write=True):
         self.calls = []
         self.admin_status = admin_status
+        self.roles = roles              # None: an opaque token, as most mocks use
+        self.can_write = can_write
+        self.member = {ANN: [ENG, PLAT], "u3": []}
 
     def __call__(self, req):
         self.calls.append(req)
@@ -83,7 +98,10 @@ class _Keycloak:
                 return httpx.Response(401, json={"error": "unauthorized_client",
                                                  "error_description": "Invalid client or "
                                                  "Invalid client credentials"})
-            return httpx.Response(200, json={"access_token": "KAT", "expires_in": 300,
+            token = "KAT"
+            if self.roles is not None:
+                token = _jwt({"resource_access": {"realm-management": {"roles": self.roles}}})
+            return httpx.Response(200, json={"access_token": token, "expires_in": 300,
                                              "token_type": "Bearer"})
         if path.startswith("/realms/"):
             return httpx.Response(404, json={"error": "Realm does not exist"})
@@ -111,15 +129,31 @@ class _Keycloak:
                 {"id": ENG, "name": "Engineering", "path": "/Engineering", "subGroupCount": 1},
                 {"id": "lab", "name": "Lab Admins", "path": "/Lab Admins", "subGroupCount": 0},
             ][first:first + size])
+        if rest == "/groups/lab":
+            return httpx.Response(200, json={"id": "lab", "name": "Lab Admins",
+                                             "path": "/Lab Admins"})
         if rest == f"/groups/{PLAT}":
             return httpx.Response(200, json={"id": PLAT, "name": "Platform",
                                              "path": "/Engineering/Platform"})
         if rest == f"/groups/{PLAT}/members":
             return httpx.Response(200, json=_USERS[:2][first:first + size])
-        if rest == f"/users/{ANN}/groups":
-            return httpx.Response(200, json=[
-                {"id": ENG, "name": "Engineering", "path": "/Engineering"},
-                {"id": PLAT, "name": "Platform", "path": "/Engineering/Platform"}])
+        names = {ENG: "/Engineering", PLAT: "/Engineering/Platform", "lab": "/Lab Admins"}
+        for uid, groups in self.member.items():
+            if rest == f"/users/{uid}/groups":
+                return httpx.Response(200, json=[{"id": g, "name": names[g].rsplit("/", 1)[-1],
+                                                  "path": names[g]} for g in groups])
+            prefix = f"/users/{uid}/groups/"
+            if rest.startswith(prefix) and req.method in ("PUT", "DELETE"):
+                gid = rest[len(prefix):]
+                if not self.can_write:
+                    return httpx.Response(403, json={"error": "HTTP 403 Forbidden"})
+                if gid not in names:
+                    return httpx.Response(404, json={"error": "Group not found"})
+                if req.method == "PUT" and gid not in groups:
+                    groups.append(gid)
+                if req.method == "DELETE" and gid in groups:
+                    groups.remove(gid)
+                return httpx.Response(204)
         return httpx.Response(404, json={"error": "Could not find group by id"})
 
 
@@ -223,7 +257,7 @@ def test_groups_are_named_by_path_and_searches_flatten():
         out = _run(kc.list_groups(c, "Bearer t", q="Eng"))
         assert [g["name"] for g in out["items"]] == ["/Engineering"]
         g = _run(kc.get_group(c, "Bearer t", PLAT))
-        assert g["name"] == "/Engineering/Platform" and g["editable"] is False
+        assert g["name"] == "/Engineering/Platform" and g["editable"] is True
         m = _run(kc.group_members(c, "Bearer t", PLAT))
         assert k.calls[-1].url.path == f"{API}/groups/{PLAT}/members"
         assert [u["login"] for u in m["items"]] == ["anders", "ann"] and m["next"] == ""
@@ -271,11 +305,69 @@ def test_refusals_name_the_fix():
         _uninstall()
 
 
-def test_writes_are_refused_by_the_module():
-    assert kc.group_editable({"id": PLAT}) == kc.WRITES_REFUSAL
-    for fn in (kc.add_member, kc.remove_member):
-        _refuses(lambda: _run(fn(_conn(writes_enabled=True), "Bearer t", PLAT, ANN)),
-                 "not available yet")
+def test_membership_writes_report_what_changed():
+    assert kc.group_editable({"id": PLAT}) == ""
+    k = _install(_Keycloak())
+    try:
+        c = _conn(writes_enabled=True)
+        # Already in: read, no write.
+        assert _run(kc.add_member(c, "Bearer t", PLAT, ANN)) == {"changed": False}
+        assert [r.method for r in k.calls] == ["GET"]
+        # Not in: read, then PUT.
+        assert _run(kc.add_member(c, "Bearer t", "lab", "u3")) == {"changed": True}
+        put = k.calls[-1]
+        assert (put.method, put.url.path) == ("PUT", f"{API}/users/u3/groups/lab")
+        assert put.headers["Authorization"] == "Bearer t"
+        assert k.member["u3"] == ["lab"]
+        assert _run(kc.remove_member(c, "Bearer t", "lab", "u3")) == {"changed": True}
+        assert (k.calls[-1].method, k.calls[-1].url.path) == ("DELETE", f"{API}/users/u3/groups/lab")
+        n = len(k.calls)
+        assert _run(kc.remove_member(c, "Bearer t", "lab", "u3")) == {"changed": False}
+        assert [r.method for r in k.calls[n:]] == ["GET"]           # no DELETE sent
+        _refuses(lambda: _run(kc.add_member(c, "Bearer t", "00000000-0000-0000-0000-000000000000",
+                                            "u3")), "Group not found")
+        n = len(k.calls)
+        for gid, uid in (("../x", ANN), (PLAT, "a/b")):
+            for fn in (kc.add_member, kc.remove_member):
+                _refuses(lambda: _run(fn(c, "Bearer t", gid, uid)), "not a Keycloak")
+        assert len(k.calls) == n
+        _install(_Keycloak(can_write=False))
+        for fn, gid, uid in ((kc.add_member, "lab", "u3"), (kc.remove_member, PLAT, ANN)):
+            _refuses(lambda: _run(fn(c, "Bearer t", gid, uid)), "realm-management role manage-users")
+    finally:
+        _uninstall()
+
+
+def test_a_long_group_list_is_not_taken_as_proof_of_absence():
+    many = [{"id": f"g{i}", "name": f"g{i}", "path": f"/g{i}"} for i in range(kc._USER_GROUPS_MAX)]
+
+    def handler(req):
+        if req.method == "GET":
+            return httpx.Response(200, json=many)
+        return httpx.Response(204)
+    calls = []
+    _install(lambda r: (calls.append(r), handler(r))[1])
+    try:
+        assert _run(kc.remove_member(_conn(), "Bearer t", PLAT, ANN)) == {"changed": True}
+        assert [r.method for r in calls] == ["GET", "DELETE"]
+    finally:
+        _uninstall()
+
+
+def test_test_reads_the_clients_roles_from_its_token():
+    for roles, missing, needle in ((["view-users", "manage-users"], [], "can be turned on"),
+                                   (["view-users"], ["manage-users"], "does not have"),
+                                   (None, [], "Writes need")):
+        _install(_Keycloak(roles=roles))
+        try:
+            header, _ = _run(kc.auth_header(_conn()))
+            info = _run(kc.test(_conn(), header))
+            assert info["writes_missing"] == missing, (roles, info)
+            assert needle in info["detail"], info["detail"]
+        finally:
+            _uninstall()
+    for bad in ("Bearer not-a-jwt", "Bearer a.!!!.c", "Bearer " + _jwt({"resource_access": []})):
+        assert kc._token_roles(bad) is None, bad
 
 
 # ── registration (directory_service) ──────────────────────────────────────────
@@ -307,11 +399,6 @@ def test_registration_rules_and_the_stored_row():
         assert "unknown Keycloak option" in p(endpoint=URL, tenant_id=REALM,
                                               client_id="dashboard", credentials_ref=REF,
                                               options={"x": 1})
-        _refuses(lambda: _run(ds.register_idp(
-            db, provider="keycloak", endpoint=URL, tenant_id=REALM, client_id="dashboard",
-            credentials_ref=REF, writes_enabled=True, created_by="alice")),
-            "read-only", ds.DirectoryError)
-        assert k.calls == []
         row, result = _run(ds.register_idp(
             db, provider="keycloak", endpoint="sso.example.com/", tenant_id=REALM,
             client_id="dashboard", credentials_ref=REF, created_by="alice"))
@@ -325,16 +412,17 @@ def test_registration_rules_and_the_stored_row():
                  credentials_ref=REF) == ""            # same realm name, other server
         assert p(endpoint=URL, tenant_id="labrealm", client_id="dashboard",
                  credentials_ref=REF) == ""            # case matters in Keycloak
-        _refuses(lambda: ds.update_idp(db, row, writes_enabled=True), "read-only",
-                 ds.DirectoryError)
-        db.refresh(row)
-        assert not row.writes_enabled
-        assert ds.update_idp(db, row, name="Lab SSO").name == "Lab SSO"
-        row.writes_enabled = True        # even a row forced on is refused per group
-        db.commit()
-        _refuses(lambda: _run(ds.change_membership(row, group_id=PLAT, user_id=ANN,
+        # Writes stay off until the toggle.
+        _refuses(lambda: _run(ds.change_membership(row, group_id="lab", user_id="u3",
                                                    action="add")),
-                 "not available yet", ds.DirectoryError)
+                 "writes are off", ds.DirectoryError)
+        assert ds.update_idp(db, row, name="Lab SSO").name == "Lab SSO"
+        assert ds.update_idp(db, row, writes_enabled=True).writes_enabled
+        out = _run(ds.change_membership(row, group_id="lab", user_id="u3", action="add"))
+        assert out == {"group_id": "lab", "group_name": "/Lab Admins", "user_id": "u3",
+                       "action": "add", "changed": True}
+        out = _run(ds.change_membership(row, group_id="lab", user_id="u3", action="remove"))
+        assert out["changed"] is True and k.member["u3"] == []
     finally:
         config_service.resolve_reference = orig
         _uninstall()
@@ -348,7 +436,7 @@ def test_options_endpoint_and_catalog_know_the_provider():
     out = api.idp_options(user=None)
     assert [x for x in out["providers"] if x["id"] == "keycloak"] == [
         {"id": "keycloak", "label": "Keycloak", "auth_modes": ["client_secret"], "options": []}]
-    assert out["read_only_providers"] == ["keycloak"]
+    assert out["read_only_providers"] == []
     assert ps_directory_catalog.IDP_PROVIDERS == ds.IDP_PROVIDERS
     assert entitle_directory_link.APPLICATION_HINTS["keycloak"] == ("keycloak",)
 

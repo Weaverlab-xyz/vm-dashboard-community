@@ -1,6 +1,6 @@
 # Directories
 
-> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want Windows servers joined to an Active Directory domain, want to manage an on-premises AD or LDAP directory, or want to browse and change group membership in Entra ID, Okta, PingOne or Google Workspace, or browse Keycloak.
+> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want Windows servers joined to an Active Directory domain, want to manage an on-premises AD or LDAP directory, or want to browse and change group membership in Entra ID, Okta, PingOne, Google Workspace or Keycloak.
 
 **Preview.** Off by default. Turn it on with the **Directories** toggle under **Preview
 features** in Settings (`directories_enabled`); its **Configure** link opens the settings
