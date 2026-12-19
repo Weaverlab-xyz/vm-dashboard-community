@@ -72,6 +72,7 @@ _EXT_PREFIXES: dict[str, str] = {
     "gcp_sm://":   "gcp_sm",
     "bt_safe://":  "bt_secrets_safe",
     "wlc://":      "wlc",
+    "vault://":    "vault",
 }
 
 
