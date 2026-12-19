@@ -40,7 +40,7 @@ Pasting the secret itself is refused.
 | Entra ID | Tenant id, client id | Client secret, or the **dashboard's Azure identity** (the tenant is then read from its token) |
 | Okta | Org URL, `https://<org>.okta.com` | API token, or an API Services app with a private key (client id and key id) |
 | PingOne | Region (`com`, `eu`, `ca`, `asia`, `com.au`, `sg`), environment id, client id | Client secret of a worker app |
-| Google Workspace | Primary domain (`example.com`), the admin email to act as | A service account's JSON key, with domain-wide delegation |
+| Google Workspace | Primary domain (`example.com`), the admin email to act as; for keyless, the delegated service account's email | A service account with domain-wide delegation: its JSON key, or **keyless** through the dashboard's own GCP identity |
 
 The Okta URL must be the org's own `okta.com`, `oktapreview.com`, `okta-emea.com` or
 `okta-gov.com` address. The management API is served there even when the org has a
@@ -91,8 +91,16 @@ real Workspace tenant yet, so treat the first registration as the real test, and
 us what it says.
 
 It reads users and groups through the Admin SDK Directory API with a **service account
-that has domain-wide delegation**. The dashboard signs a token request with the service
-account's key, naming an admin to act as, and Google answers with a token for that admin.
+that has domain-wide delegation**. The dashboard sends Google a signed token request
+naming an admin to act as, and Google answers with a token for that admin. The request
+is signed one of two ways:
+
+- **Service account key:** the dashboard signs it with the service account's JSON key,
+  which you keep in a vault or Password Safe.
+- **Keyless:** no key is stored. The dashboard's own GCP identity, the one it already
+  uses for GCP (a configured key, workload identity federation, or the machine's
+  default credentials), asks Google's IAM Credentials API to sign as the service
+  account. The key never leaves Google.
 
 **Domain-wide delegation is powerful.** The service account can act as that admin for
 every scope the delegation grants, and the delegation is not limited to this dashboard.
@@ -103,27 +111,37 @@ So:
   - `https://www.googleapis.com/auth/admin.directory.group.readonly`
 - make the admin a **dedicated account** with a custom role that can only read users and
   groups, not a super admin;
-- keep the JSON key in a vault or Password Safe, and rotate it like any other secret.
+- prefer **keyless** where the dashboard has a GCP identity. Otherwise keep the JSON key
+  in a vault or Password Safe, and rotate it like any other secret.
 
 To set it up:
 
-1. In a Google Cloud project, create a service account and a **JSON key** for it. Enable
-   the **Admin SDK API** in that project.
+1. In a Google Cloud project, create a service account. Enable the **Admin SDK API** in
+   that project. For the key mode, create a **JSON key** for the service account. For
+   keyless, create no key. Instead, enable the **IAM Service Account Credentials API**
+   and grant the dashboard's GCP identity **Service Account Token Creator**
+   (`roles/iam.serviceAccountTokenCreator`) on the service account.
 2. In the Google Admin console, open **Security → Access and data control → API controls →
    Manage domain-wide delegation** and add the service account's **client id** (the
    number on its details page) with the two scopes above.
 3. Create the admin to act as, and give it the read-only role.
-4. Store the JSON key, the whole file as one value, in a vault (for example
-   `gcp_sm://…` or `bt_safe://…`) or as a Password Safe managed account's password.
+4. Key mode only: store the JSON key, the whole file as one value, in a vault (for
+   example `gcp_sm://…` or `bt_safe://…`) or as a Password Safe managed account's
+   password.
 5. Under **Register identity provider**, choose **Google Workspace**. Enter the primary
-   domain, the admin's email, and the key's reference.
+   domain and the admin's email. Then either choose **Service account key** and give
+   the key's reference, or choose **Dashboard's GCP identity (keyless)** and give the
+   service account's email.
 
-The dashboard always calls `oauth2.googleapis.com` for tokens and `admin.googleapis.com`
-for the API. It ignores any other address in the key file. The domain you enter only names
+The dashboard always calls `oauth2.googleapis.com` for tokens,
+`iamcredentials.googleapis.com` for keyless signing and `admin.googleapis.com` for the
+API. It ignores any other address in the key file. The domain you enter only names
 the tenant on the page; it is never called.
 
 If registration fails with a message about domain-wide delegation, the client id or the
-scopes in step 2 do not match. The scopes must be added exactly as written above.
+scopes in step 2 do not match. The scopes must be added exactly as written above. If a
+keyless registration says the dashboard cannot sign as the service account, the Token
+Creator grant or the IAM Credentials API from step 1 is missing.
 
 It is unconfirmed whether Cloud Identity Free tenants serve the same API in the same way.
 

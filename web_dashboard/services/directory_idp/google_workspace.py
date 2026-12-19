@@ -3,10 +3,20 @@
 **Read-only in this release.** Membership writes are refused here and by
 ``directory_service`` until they are built; the scopes asked for are read scopes only.
 
-One way to authenticate, ``service_account_delegated``: a service account with
-**domain-wide delegation**. The row's secret is the service account's JSON key; the
-dashboard signs a JWT with it (RS256) naming the admin it acts as (``sub``) and trades it
-at Google's token endpoint for an access token. Delegation is powerful — the service
+Both ways to authenticate use a service account with **domain-wide delegation**: the
+dashboard gets a JWT naming the admin it acts as (``sub``) signed for that service
+account, and trades it at Google's token endpoint for an access token.
+
+* ``service_account_delegated`` — the row's secret is the service account's JSON key,
+  and the dashboard signs the JWT itself (RS256).
+* ``dashboard_gcp`` — keyless. No secret on the row: the dashboard's own GCP identity
+  (``gcp_service``: a configured key, workload identity federation, or ADC) asks the IAM
+  Credentials API to sign the JWT as the service account named in
+  ``options.service_account``. That needs Service Account Token Creator
+  (``roles/iam.serviceAccountTokenCreator``) for the dashboard's identity on that
+  service account, and no key ever leaves Google.
+
+Delegation is powerful — the service
 account can act as that admin for every scope the delegation grants — so grant it only
 the two read scopes below, and have it act as a dedicated read-only admin:
 
@@ -19,14 +29,16 @@ The row holds:
   for the duplicate check; it is never a host the dashboard calls.
 * ``client_id`` — the admin's email address, the delegation subject.
 
-Both hosts are fixed — ``oauth2.googleapis.com`` for tokens and ``admin.googleapis.com``
-for the API — whatever the key file's ``token_uri`` says, so neither the row nor the key
+The hosts are fixed — ``oauth2.googleapis.com`` for tokens, ``iamcredentials.googleapis.com``
+for keyless signing and ``admin.googleapis.com`` for the API — whatever the key file's
+``token_uri`` says, so neither the row nor the key
 can aim the dashboard somewhere else. Google pages with an opaque ``pageToken`` rather
 than a next URL; it is checked against a token alphabet and only ever sent as a query
 parameter to the pinned host.
 
 Tested against a mocked API only: see docs/preview/directories/identity-providers.md.
 """
+import asyncio
 import json
 import re
 import time
@@ -46,6 +58,12 @@ _ID_RE = re.compile(r"^[0-9A-Za-z]{1,64}$")
 _PAGE_TOKEN_RE = re.compile(r"^[0-9A-Za-z_\-.~+/=]{1,2048}$")
 _DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,253}$")
+# A Google service account: <name>@<project>.iam.gserviceaccount.com, or a project's
+# default compute account, <number>-compute@developer.gserviceaccount.com.
+_SA_RE = re.compile(r"^[a-z0-9][a-z0-9-]{4,61}[a-z0-9]@([a-z][a-z0-9-]{4,28}[a-z0-9]"
+                    r"\.iam|developer)\.gserviceaccount\.com$")
+SIGN_JWT_URL = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{sa}:signJwt"
+TOKEN_CREATOR = "roles/iam.serviceAccountTokenCreator"
 # A user is in at most this many pages of groups before the list says "and more".
 _USER_GROUP_PAGES = 5
 WRITES_REFUSAL = "read-only here: Google Workspace membership changes are not available yet"
@@ -63,6 +81,10 @@ def normalize_domain(value: str) -> str:
 
 def valid_admin(email: str) -> bool:
     return bool(_EMAIL_RE.match((email or "").strip()))
+
+
+def valid_service_account(email: str) -> bool:
+    return bool(_SA_RE.match((email or "").strip()))
 
 
 def _id(value: str, what: str) -> str:
@@ -96,30 +118,71 @@ def scopes(conn: IdPConnection) -> str:
     return " ".join(READ_SCOPES)
 
 
+def _claims(conn: IdPConnection, issuer: str) -> dict:
+    now = int(time.time())
+    return {"iss": issuer, "sub": conn.client_id.strip(), "scope": scopes(conn),
+            "aud": TOKEN_URL, "iat": now, "exp": now + 3600, "jti": str(uuid.uuid4())}
+
+
 def _assertion(conn: IdPConnection, key: dict) -> str:
     from .. import jwt_util as jwt
-    now = int(time.time())
     headers = {"kid": key["private_key_id"]} if key.get("private_key_id") else None
     try:
-        return jwt.encode({"iss": key["client_email"], "sub": conn.client_id.strip(),
-                           "scope": scopes(conn), "aud": TOKEN_URL, "iat": now,
-                           "exp": now + 3600, "jti": str(uuid.uuid4())},
+        return jwt.encode(_claims(conn, key["client_email"]),
                           key["private_key"], algorithm="RS256", headers=headers)
     except Exception as exc:  # noqa: BLE001 — never echo a key parse error
         raise IdPError(f"{LABEL}: the service account key could not sign a token "
                        f"request — download a fresh JSON key") from exc
 
 
+def _dashboard_token() -> str:
+    """A cloud-platform access token for the dashboard's own GCP identity. Synchronous:
+    google-auth refreshes over requests. Tests replace it."""
+    from .. import gcp_service
+    return gcp_service.gke_get_token()
+
+
+async def _signed_by_iam(conn: IdPConnection) -> str:
+    """The delegation JWT, signed by Google as ``options.service_account``."""
+    sa = (conn.options.get("service_account") or "").strip().lower()
+    if not valid_service_account(sa):
+        raise IdPError(f"{LABEL}: the keyless mode needs the delegated service account's "
+                       f"email, <name>@<project>.iam.gserviceaccount.com")
+    try:
+        token = await asyncio.to_thread(_dashboard_token)
+    except Exception as exc:  # noqa: BLE001 — a missing identity is an operator message
+        raise IdPError(f"{LABEL}: the dashboard has no usable GCP identity to sign with "
+                       f"({type(exc).__name__}) — configure GCP access or workload "
+                       f"identity federation, or use a JSON key") from exc
+    try:
+        resp = await request(f"{LABEL} keyless signing", "POST", SIGN_JWT_URL.format(sa=sa),
+                             headers={"Authorization": f"Bearer {token}"},
+                             json={"payload": json.dumps(_claims(conn, sa))})
+    except IdPError as exc:
+        if "(HTTP 403)" in str(exc) or "(HTTP 404)" in str(exc):
+            raise IdPError(
+                f"{LABEL} keyless signing: the dashboard's GCP identity cannot sign as "
+                f"{sa} — grant it Service Account Token Creator ({TOKEN_CREATOR}) on "
+                f"that service account, and check the IAM Credentials API is enabled") from exc
+        raise
+    signed = (resp.json() or {}).get("signedJwt") or ""
+    if not signed:
+        raise IdPError(f"{LABEL} keyless signing: Google returned no signed token")
+    return signed
+
+
 async def auth_header(conn: IdPConnection) -> tuple:
-    if conn.auth_mode != "service_account_delegated":
+    if conn.auth_mode not in ("service_account_delegated", "dashboard_gcp"):
         raise IdPError(f"{LABEL}: unsupported auth mode {conn.auth_mode!r}")
     if not valid_admin(conn.client_id):
         raise IdPError(f"{LABEL}: the admin to act as must be an email address")
-    key = _key(conn.secret)
+    if conn.auth_mode == "dashboard_gcp":
+        assertion = await _signed_by_iam(conn)
+    else:
+        assertion = _assertion(conn, _key(conn.secret))
     try:
         resp = await request(f"{LABEL} sign-in", "POST", TOKEN_URL,
-                             data={"grant_type": _JWT_BEARER,
-                                   "assertion": _assertion(conn, key)})
+                             data={"grant_type": _JWT_BEARER, "assertion": assertion})
     except IdPError as exc:
         text = str(exc).lower()
         if "unauthorized" in text or "not authorized" in text:
