@@ -3174,9 +3174,9 @@ _PREVIEW_FLAGS = {
         "Directories",
         "Preview. Build or register Active Directory domains for Windows servers on AWS "
         "and GCP, register on-prem AD and LDAP directories reached through a remote "
-        "agent, and browse Entra ID, Okta and PingOne users and groups, with opt-in "
-        "group-membership changes. Managed AD bills around the clock and has no "
-        "auto-delete timer."),
+        "agent, and browse Entra ID, Okta, PingOne and Google Workspace users and "
+        "groups, with opt-in group-membership changes (Google Workspace is read-only "
+        "for now). Managed AD bills around the clock and has no auto-delete timer."),
     "cert_lab_enabled": (
         "Certificate Lab",
         "Preview. Build a private CA (GCP CAS or AWS Private CA) that can be destroyed "

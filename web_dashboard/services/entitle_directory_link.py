@@ -25,6 +25,7 @@ APPLICATION_HINTS = {
     "entra_id": ("azure active directory", "azure ad", "entra"),
     "okta": ("okta",),
     "pingone": ("pingone", "ping identity", "ping one"),
+    "google_workspace": ("google workspace", "g suite", "gsuite"),
     "onprem_ad": ("active directory",),
     "aws_managed_ad": ("active directory",),
     "aws_ad_connector": ("active directory",),

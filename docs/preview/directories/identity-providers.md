@@ -1,20 +1,21 @@
 # Identity providers
 
-> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want to browse users and groups in Entra ID, Okta or PingOne from the dashboard, or change group membership there.
+> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want to browse users and groups in Entra ID, Okta, PingOne or Google Workspace from the dashboard, or change group membership there.
 
 Part of [Directories](../directories.md).
 
 This page is about **managing** an identity provider's users and groups. To have people
 **sign in** to the dashboard through one, see [OIDC and single sign-on](../../platform/oidc.md).
 
-**Register identity provider** adds a Microsoft Entra ID tenant, an Okta org or a
-PingOne environment. These are not domains a server joins. They are where users and
+**Register identity provider** adds a Microsoft Entra ID tenant, an Okta org, a
+PingOne environment or a Google Workspace domain. These are not domains a server joins. They are where users and
 groups live, and where Entitle and Password Safe grant access. Once one is registered you
 can:
 
 - **browse** its users and groups, search them by prefix, and see who is in a group and
   which groups a user is in;
 - **add or remove** a user in a group, once **writes** are turned on for that directory.
+  Google Workspace is read-only for now: see [Google Workspace](#google-workspace).
 
 The dashboard calls the provider's API itself; no agent is involved.
 
@@ -39,6 +40,7 @@ Pasting the secret itself is refused.
 | Entra ID | Tenant id, client id | Client secret, or the **dashboard's Azure identity** (the tenant is then read from its token) |
 | Okta | Org URL, `https://<org>.okta.com` | API token, or an API Services app with a private key (client id and key id) |
 | PingOne | Region (`com`, `eu`, `ca`, `asia`, `com.au`, `sg`), environment id, client id | Client secret of a worker app |
+| Google Workspace | Primary domain (`example.com`), the admin email to act as | A service account's JSON key, with domain-wide delegation |
 
 The Okta URL must be the org's own `okta.com`, `oktapreview.com`, `okta-emea.com` or
 `okta-gov.com` address. The management API is served there even when the org has a
@@ -53,6 +55,7 @@ host.
 | Okta, API token | the token acts as the admin who made it: give it to a read-only admin | that admin also needs Group Membership Admin (or higher) |
 | Okta, API Services app | grant `okta.users.read` and `okta.groups.read` | also grant `okta.groups.manage`, which is requested only while writes are on. Turn off **Require DPoP**; the dashboard does not send DPoP proofs |
 | PingOne | worker app with the **Identity Data Read Only** role | **Identity Data Admin** |
+| Google Workspace | delegate `admin.directory.user.readonly` and `admin.directory.group.readonly`; the admin it acts as needs a role that can read users and groups | not available yet |
 
 To see Entra Connect sync freshness on [Directory health](health.md), an Entra app
 also needs `Organization.Read.All`. It is optional; nothing else uses it.
@@ -75,9 +78,54 @@ provider API's to change:
   groups, and distribution lists or mail-enabled security groups (Exchange owns those).
 - **Okta:** app and directory groups (`APP_GROUP`), and the built-in Everyone group.
 - **PingOne:** dynamic groups.
+- **Google Workspace:** every group, for now. Writes cannot be turned on for it.
 
 The dashboard does **not** create, disable or delete users, reset passwords, or create
 groups. Unregistering a provider only forgets it.
+
+## Google Workspace
+
+**Tested against a mocked API only.** The dashboard's tests cover the sign-in, search,
+paging and refusals against a stand-in for Google's API. Nobody has run it against a
+real Workspace tenant yet, so treat the first registration as the real test, and tell
+us what it says.
+
+It reads users and groups through the Admin SDK Directory API with a **service account
+that has domain-wide delegation**. The dashboard signs a token request with the service
+account's key, naming an admin to act as, and Google answers with a token for that admin.
+
+**Domain-wide delegation is powerful.** The service account can act as that admin for
+every scope the delegation grants, and the delegation is not limited to this dashboard.
+So:
+
+- delegate **only** these two scopes, which are the only ones the dashboard asks for:
+  - `https://www.googleapis.com/auth/admin.directory.user.readonly`
+  - `https://www.googleapis.com/auth/admin.directory.group.readonly`
+- make the admin a **dedicated account** with a custom role that can only read users and
+  groups, not a super admin;
+- keep the JSON key in a vault or Password Safe, and rotate it like any other secret.
+
+To set it up:
+
+1. In a Google Cloud project, create a service account and a **JSON key** for it. Enable
+   the **Admin SDK API** in that project.
+2. In the Google Admin console, open **Security → Access and data control → API controls →
+   Manage domain-wide delegation** and add the service account's **client id** (the
+   number on its details page) with the two scopes above.
+3. Create the admin to act as, and give it the read-only role.
+4. Store the JSON key, the whole file as one value, in a vault (for example
+   `gcp_sm://…` or `bt_safe://…`) or as a Password Safe managed account's password.
+5. Under **Register identity provider**, choose **Google Workspace**. Enter the primary
+   domain, the admin's email, and the key's reference.
+
+The dashboard always calls `oauth2.googleapis.com` for tokens and `admin.googleapis.com`
+for the API. It ignores any other address in the key file. The domain you enter only names
+the tenant on the page; it is never called.
+
+If registration fails with a message about domain-wide delegation, the client id or the
+scopes in step 2 do not match. The scopes must be added exactly as written above.
+
+It is unconfirmed whether Cloud Identity Free tenants serve the same API in the same way.
 
 ## Entitle
 

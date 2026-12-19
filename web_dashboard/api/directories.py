@@ -23,7 +23,7 @@ Managed Active Directory API (gated by ``directories_enabled``).
   DELETE /api/directories/{id}                  — destroy (built here) or unregister
   PUT    /api/directories/{id}/join-account     — Azure: pin the Entra DS join account
 
-Cloud identity providers (Entra ID, Okta, PingOne):
+Cloud identity providers (Entra ID, Okta, PingOne, Google Workspace):
 
   GET    /api/directories/idp/options            — providers, auth modes, regions
   POST   /api/directories/register-idp           — record one (signs in and reads first)
@@ -711,18 +711,18 @@ def delete_directory(directory_id: str, db: Session = Depends(get_db),
     return out
 
 
-# ── Cloud identity providers (Entra ID, Okta, PingOne) ────────────────────────
+# ── Cloud identity providers (Entra ID, Okta, PingOne, Google Workspace) ──────
 #
 # Reads are directories:read; membership changes and editing the row are
 # directories:write, and the row must also have writes turned on (change_membership
 # refuses otherwise). Every change is audited with the tenant, group and user ids.
 
 class RegisterIdPRequest(BaseModel):
-    provider: str                   # entra_id | okta | pingone
+    provider: str                   # entra_id | okta | pingone | google_workspace
     name: str = ""
-    endpoint: str = ""              # Okta org URL | PingOne region TLD
+    endpoint: str = ""              # Okta org URL | PingOne region TLD | Google domain
     tenant_id: str = ""             # Entra tenant | PingOne environment
-    client_id: str = ""
+    client_id: str = ""             # Google: the admin email the service account acts as
     auth_mode: str = ""             # blank = the provider's first mode
     credentials_ref: str = ""       # a vault ref, never the secret
     managed_account: Optional[ManagedAccountRef] = None
@@ -748,13 +748,15 @@ def _idp_or_404(db: Session, directory_id: str, user: User):
 @router.get("/idp/options")
 def idp_options(user: User = Depends(require_explicit_permission("directories", "read"))):
     from ..services import directory_idp
-    from ..services.directory_idp import pingone
+    from ..services.directory_idp import google_workspace, pingone
     return {
         "providers": [{"id": p, "label": directory_service.PROVIDER_LABELS[p],
                        "auth_modes": list(directory_idp.AUTH_MODES[p]),
                        "options": list(directory_idp.OPTION_KEYS[p])}
                       for p in directory_service.IDP_PROVIDERS],
         "pingone_regions": list(pingone.TLDS),
+        "google_workspace_scopes": list(google_workspace.READ_SCOPES),
+        "read_only_providers": list(directory_service._READ_ONLY_IDPS),
         "vault_prefixes": list(directory_idp.vault_prefixes()),
     }
 

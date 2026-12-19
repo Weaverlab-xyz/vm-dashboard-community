@@ -1,6 +1,6 @@
 # Directories
 
-> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want Windows servers joined to an Active Directory domain, want to manage an on-premises AD or LDAP directory, or want to browse and change group membership in Entra ID, Okta or PingOne.
+> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want Windows servers joined to an Active Directory domain, want to manage an on-premises AD or LDAP directory, or want to browse and change group membership in Entra ID, Okta or PingOne, or browse Google Workspace.
 
 **Preview.** Off by default. Turn it on with the **Directories** toggle under **Preview
 features** in Settings (`directories_enabled`); its **Configure** link opens the settings
@@ -10,14 +10,14 @@ The one page holds two kinds of directory, which this section keeps apart:
 
 - **Domains**, which a Windows server joins: Active Directory built in a cloud or already
   there, and your on-premises AD or LDAP reached through a remote agent.
-- **Identity providers**, which a server never joins: Entra ID, Okta and PingOne, where
-  users and groups live and where Entitle and Password Safe grant access.
+- **Identity providers**, which a server never joins: Entra ID, Okta, PingOne and Google
+  Workspace, where users and groups live and where Entitle and Password Safe grant access.
 
 | Page | Read it when |
 |---|---|
 | [Active Directory in the cloud](directories/active-directory.md) | you want Windows servers on AWS, GCP or Azure joined to a managed AD domain, built here or one that already exists |
 | [On-premises directories](directories/on-premises.md) | you want to manage an on-prem AD or LDAP directory through a remote agent, extend your own domain to AWS or GCP, or have cloud servers Entra hybrid joined |
-| [Identity providers](directories/identity-providers.md) | you want to browse users and groups in Entra ID, Okta or PingOne, or change group membership there |
+| [Identity providers](directories/identity-providers.md) | you want to browse users and groups in Entra ID, Okta, PingOne or Google Workspace, or change group membership there |
 | [Directory health](directories/health.md) | you want to know whether each directory is up and answering, or why one shows as degraded |
 
 Related: [OIDC and single sign-on](../platform/oidc.md) covers people **signing in** to the dashboard

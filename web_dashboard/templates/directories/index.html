@@ -50,9 +50,9 @@
     <strong>Register on-prem</strong> records an on-premises AD or LDAP directory reached through a
     remote agent, so Config Management playbooks can change it; <strong>Import from Password
     Safe</strong> does the same for directories Password Safe already manages.
-    <strong>Register identity provider</strong> adds an Entra ID tenant, Okta org or PingOne
-    environment: browse its users and groups, and, once you turn writes on for it, change
-    group membership.
+    <strong>Register identity provider</strong> adds an Entra ID tenant, Okta org, PingOne
+    environment or Google Workspace domain: browse its users and groups, and, once you turn
+    writes on for it, change group membership (Google Workspace is read-only for now).
   </p>
 
   <div x-show="toast" x-cloak x-transition
@@ -87,7 +87,7 @@
             <td class="px-4 py-3 text-xs text-gray-600">
               <div x-show="!d.is_idp" x-text="d.cloud.toUpperCase() + ' · ' + (d.region || (d.locations || []).join(', ') || '—')"></div>
               <div x-show="!d.is_idp" class="font-mono text-gray-400" x-text="d.directory_id || d.resource_name || (d.host ? d.host + ':' + d.port : '')"></div>
-              <div x-show="d.is_idp" x-text="'Cloud · ' + (d.provider === 'okta' ? d.endpoint : (d.provider === 'pingone' ? 'pingone.' + d.endpoint : 'Microsoft Graph'))"></div>
+              <div x-show="d.is_idp" x-text="'Cloud · ' + (d.provider === 'okta' || d.provider === 'google_workspace' ? d.endpoint : (d.provider === 'pingone' ? 'pingone.' + d.endpoint : 'Microsoft Graph'))"></div>
               <div x-show="d.is_idp && d.tenant_id" class="font-mono text-gray-400" x-text="d.tenant_id"></div>
               <div x-show="d.cloud === 'local'" class="text-gray-400" x-text="'via agent ' + (agentName(d.agent_id) || d.agent_id || '— none')"></div>
               <div x-show="(d.dns_ips || []).length" class="text-gray-400" x-text="'DNS ' + (d.dns_ips || []).join(', ')"></div>
@@ -132,7 +132,7 @@
                       class="text-xs border border-gray-200 text-gray-600 hover:bg-gray-50 px-2.5 py-1.5 rounded-lg">Browse</button>
               <button x-show="d.is_idp" @click="testIdp(d)"
                       class="text-xs border border-gray-200 text-gray-600 hover:bg-gray-50 px-2.5 py-1.5 rounded-lg">Test</button>
-              <button x-show="d.is_idp" @click="toggleWrites(d)"
+              <button x-show="d.is_idp && d.provider !== 'google_workspace'" @click="toggleWrites(d)"
                       class="text-xs border border-gray-200 text-gray-600 hover:bg-gray-50 px-2.5 py-1.5 rounded-lg"
                       x-text="d.writes_enabled ? 'Make read-only' : 'Allow writes'"></button>
               <button x-show="d.source !== 'registered' && d.admin_password_backend && d.admin_password_custody !== 'passwordsafe_managed'"
@@ -627,6 +627,7 @@
             <option value="entra_id">Microsoft Entra ID</option>
             <option value="okta">Okta</option>
             <option value="pingone">PingOne</option>
+            <option value="google_workspace">Google Workspace</option>
           </select>
         </div>
         <div>
@@ -650,7 +651,27 @@
           <template x-for="t in (idpOpts.pingone_regions || ['com'])" :key="t"><option :value="t" x-text="'pingone.' + t"></option></template>
         </select>
       </div>
-      <div x-show="idp.provider !== 'okta' && idp.auth_mode !== 'dashboard_azure'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div x-show="idp.provider === 'google_workspace'" class="space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Primary domain</label>
+            <input x-model="idp.endpoint" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="example.com">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Admin to act as</label>
+            <input x-model="idp.client_id" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="dashboard-reader@example.com">
+          </div>
+        </div>
+        <div class="text-xs text-amber-800 p-3 bg-amber-50 rounded-lg">
+          <strong>Domain-wide delegation is powerful.</strong> The service account can act as the
+          admin above for every scope you delegate to it. Delegate only the two read scopes,
+          <code>admin.directory.user.readonly</code> and <code>admin.directory.group.readonly</code>,
+          and make the admin a dedicated one with a read-only role. The credential is the service
+          account's JSON key. Read-only for now: membership changes are not available yet.
+          Tested against a mocked API only.
+        </div>
+      </div>
+      <div x-show="idp.provider !== 'okta' && idp.provider !== 'google_workspace' && idp.auth_mode !== 'dashboard_azure'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1" x-text="idp.provider === 'pingone' ? 'Environment id' : 'Tenant id'"></label>
           <input x-model="idp.tenant_id" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="00000000-0000-…">
@@ -702,7 +723,7 @@
           </select>
         </div>
       </div>
-      <label class="flex items-start gap-2 text-sm text-gray-700 p-3 bg-amber-50 rounded-lg">
+      <label x-show="idp.provider !== 'google_workspace'" class="flex items-start gap-2 text-sm text-gray-700 p-3 bg-amber-50 rounded-lg">
         <input type="checkbox" x-model="idp.writes_enabled" class="rounded text-blue-600 mt-0.5">
         <span>Allow group-membership changes from the dashboard. Each add or remove is confirmed and
           audited, and dynamic, synced and role-assignable groups are always refused.</span>
@@ -1194,7 +1215,8 @@ function directoriesPage() {
       finally { this.psi.loading = false; }
     },
     psiKind(c) {
-      if (c.idp) return ({ entra_id: 'Entra ID', okta: 'Okta', pingone: 'PingOne' })[c.provider] || c.provider;
+      if (c.idp) return ({ entra_id: 'Entra ID', okta: 'Okta', pingone: 'PingOne',
+                           google_workspace: 'Google Workspace' })[c.provider] || c.provider;
       if (c.provider === 'ldap') return c.vendor === 'pingdirectory' ? 'PingDirectory' : 'LDAP';
       return 'Active Directory';
     },
@@ -1319,19 +1341,23 @@ function directoriesPage() {
       const p = (this.idpOpts.providers || []).find(x => x.id === this.idp.provider);
       return p ? p.auth_modes : ({ entra_id: ['client_secret', 'dashboard_azure'],
                                    okta: ['ssws', 'private_key_jwt'],
-                                   pingone: ['client_secret'] })[this.idp.provider] || [];
+                                   pingone: ['client_secret'],
+                                   google_workspace: ['service_account_delegated'] })[this.idp.provider] || [];
     },
     idpProviderChanged() {
       const i = this.idp;
       i.auth_mode = this.idpModes()[0] || '';
       i.endpoint = i.provider === 'pingone' ? 'com' : '';
+      if (i.provider === 'google_workspace') i.writes_enabled = false;
     },
     authModeLabel(m) {
       return ({ client_secret: 'Client secret', dashboard_azure: "Dashboard's Azure identity",
-                ssws: 'API token', private_key_jwt: 'API Services app (private key)' })[m] || m;
+                ssws: 'API token', private_key_jwt: 'API Services app (private key)',
+                service_account_delegated: 'Service account, domain-wide delegation' })[m] || m;
     },
     secretLabel() {
-      return ({ ssws: 'API token', private_key_jwt: 'Private key (PEM)' })[this.idp.auth_mode] || 'Client secret';
+      return ({ ssws: 'API token', private_key_jwt: 'Private key (PEM)',
+                service_account_delegated: 'Service account JSON key' })[this.idp.auth_mode] || 'Client secret';
     },
     credentialText(d) {
       if (d.credential_kind === 'dashboard_azure') return "dashboard's Azure identity";
@@ -1357,7 +1383,8 @@ function directoriesPage() {
       i.saving = true; i.error = '';
       const body = { provider: i.provider, name: i.name.trim(), endpoint: (i.endpoint || '').trim(),
                      tenant_id: i.tenant_id.trim(), client_id: i.client_id.trim(),
-                     auth_mode: i.auth_mode, writes_enabled: !!i.writes_enabled, options: {} };
+                     auth_mode: i.auth_mode, options: {},
+                     writes_enabled: i.provider !== 'google_workspace' && !!i.writes_enabled };
       if (i.provider === 'okta' && i.key_id.trim()) body.options.key_id = i.key_id.trim();
       if (i.auth_mode !== 'dashboard_azure') {
         if (i.cred === 'ps') {

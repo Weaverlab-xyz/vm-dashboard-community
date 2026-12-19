@@ -122,7 +122,7 @@ class ManagedDirectory(Base):
     (Managed Service for Microsoft Active Directory). Azure is absent on purpose: Windows
     VMs there join Entra ID directly (windows_server_hook.entra_join_azure).
 
-    Cloud identity providers (Entra ID, Okta, PingOne) are rows too, with
+    Cloud identity providers (Entra ID, Okta, PingOne, Google Workspace) are rows too, with
     ``cloud="saas"``: not joinable, but browsable and with opt-in group-membership
     writes through ``services/directory_idp``.
 
@@ -183,15 +183,16 @@ class ManagedDirectory(Base):
     # id that holds the peer's private key. Never a secret.
     link_config = Column(Text, nullable=True)
 
-    # ── cloud identity providers (cloud="saas": entra_id | okta | pingone) ──────────
+    # ── cloud identity providers (cloud="saas": entra_id | okta | pingone |
+    # google_workspace) ─────────────────────────────────────────────────────────────
     # Reached over the provider's REST API from the dashboard itself, no agent. The
     # credential is still never on the row: ``credentials_ref`` holds a vault ref
     # (bt_safe:// aws_sm:// azure_kv:// gcp_sm://) or the psmanaged: pointer, or nothing
     # for auth_mode="dashboard_azure" (the dashboard's own Azure identity).
-    endpoint = Column(String(255), nullable=True)              # Okta org URL | PingOne TLD
+    endpoint = Column(String(255), nullable=True)              # Okta org URL | PingOne TLD | Google domain
     tenant_id = Column(String(64), nullable=True)              # Entra tenant | PingOne env
-    client_id = Column(String(255), nullable=True)
-    auth_mode = Column(String(32), nullable=True)              # client_secret | private_key_jwt | ssws | dashboard_azure
+    client_id = Column(String(255), nullable=True)             # Google: the delegated admin's email
+    auth_mode = Column(String(32), nullable=True)              # client_secret | private_key_jwt | ssws | dashboard_azure | service_account_delegated
     # Group-membership writes are opt-in per directory: registering one grants nothing.
     writes_enabled = Column(Boolean, nullable=True, default=False)
     options = Column(Text, nullable=True)                      # JSON, closed key set per provider
