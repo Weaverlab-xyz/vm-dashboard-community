@@ -13,7 +13,10 @@ sends, not what Google answers. What they pin:
 - a page token or an id that is not in Google's alphabet is refused before any call;
 - writes are refused everywhere: the module, editability, registration and the toggle;
 - registration validates the domain and the admin email, refuses a duplicate domain,
-  and stores the credential's pointer, never the key.
+  and stores the credential's pointer, never the key;
+- the keyless mode stores no credential, has the dashboard's GCP identity sign the same
+  claims through the pinned IAM Credentials host as the named service account, and names
+  the missing Token Creator grant when Google refuses.
 
 Run: python tests/test_directory_idp_google_workspace.py   (or under pytest)
 """
@@ -41,12 +44,15 @@ from web_dashboard.services.directory_idp import base  # noqa: E402
 from web_dashboard.services.directory_idp import google_workspace as gws  # noqa: E402
 from web_dashboard.services.directory_idp.base import IdPConnection, IdPError  # noqa: E402
 
+TOKEN_CREATOR_ROLE = "roles/iam.serviceAccountTokenCreator"
+
 Base.metadata.create_all(bind=engine)
 
 ADMIN = "reader@example.com"
 UID = "112233445566778899001"
 GID = "03rdcrjn1abcdef"
 REF = "bt_safe://Dashboard/gws-key"
+SA = "dir-reader@my-project.iam.gserviceaccount.com"
 
 
 def _run(coro):
@@ -293,6 +299,129 @@ def test_domain_and_admin_validation():
     assert not gws.valid_admin("reader") and not gws.valid_admin("a@b@c")
 
 
+# ── keyless (dashboard_gcp) ───────────────────────────────────────────────────
+
+class _Keyless(_Google):
+    """Adds the IAM Credentials signJwt endpoint."""
+
+    def __init__(self, sign_status=200, **kw):
+        super().__init__(**kw)
+        self.sign_status = sign_status
+
+    def __call__(self, req):
+        if req.url.host == "iamcredentials.googleapis.com":
+            self.calls.append(req)
+            if self.sign_status != 200:
+                return httpx.Response(self.sign_status, json={"error": {
+                    "code": self.sign_status, "message": "Permission 'iam.serviceAccounts."
+                    "signJwt' denied on resource (or it may not exist)."}})
+            return httpx.Response(200, json={"keyId": "k", "signedJwt": "SIGNED.BY.GOOGLE"})
+        return super().__call__(req)
+
+
+def _keyless_conn(**kw):
+    args = dict(auth_mode="dashboard_gcp", secret="", options={"service_account": SA})
+    args.update(kw)
+    return _conn(**args)
+
+
+def _with_dashboard_token(fn, token="DASH-TOKEN"):
+    orig = gws._dashboard_token
+    if isinstance(token, Exception):
+        def boom():
+            raise token
+        gws._dashboard_token = boom
+    else:
+        gws._dashboard_token = lambda: token
+    try:
+        return fn()
+    finally:
+        gws._dashboard_token = orig
+
+
+def test_keyless_signs_through_iam_credentials_as_the_service_account():
+    g = _install(_Keyless())
+    try:
+        header, _ = _with_dashboard_token(lambda: _run(gws.auth_header(_keyless_conn())))
+        assert header == "Bearer GAT"
+        sign, tok = g.calls
+        assert str(sign.url) == ("https://iamcredentials.googleapis.com/v1/projects/-/"
+                                 f"serviceAccounts/{SA}:signJwt")
+        assert sign.headers["Authorization"] == "Bearer DASH-TOKEN"
+        claims = json.loads(json.loads(sign.content)["payload"])
+        assert claims["iss"] == SA and claims["sub"] == ADMIN
+        assert claims["aud"] == "https://oauth2.googleapis.com/token"
+        assert claims["scope"].split() == list(gws.READ_SCOPES)
+        assert str(tok.url) == "https://oauth2.googleapis.com/token"
+        assert parse_qs(tok.content.decode())["assertion"] == ["SIGNED.BY.GOOGLE"]
+        assert b"DASH-TOKEN" not in tok.content     # the dashboard's token stays with IAM
+    finally:
+        _uninstall()
+
+
+def test_keyless_refusals_name_what_is_missing():
+    g = _install(_Keyless(sign_status=403))
+    try:
+        msg = _with_dashboard_token(lambda: _refuses(
+            lambda: _run(gws.auth_header(_keyless_conn())), TOKEN_CREATOR_ROLE))
+        assert SA in msg and "DASH-TOKEN" not in msg
+        _install(_Keyless(sign_status=500))
+        _with_dashboard_token(lambda: _refuses(
+            lambda: _run(gws.auth_header(_keyless_conn())), "HTTP 500"))
+        before = len(g.calls)
+        msg = _with_dashboard_token(lambda: _refuses(
+            lambda: _run(gws.auth_header(_keyless_conn())), "no usable GCP identity"),
+            token=RuntimeError("no ADC at /secret/path"))
+        assert "/secret/path" not in msg and "RuntimeError" in msg
+        for bad in ("", "a@b.com", "x@evil.example/../.iam.gserviceaccount.com"):
+            _with_dashboard_token(lambda: _refuses(lambda: _run(gws.auth_header(
+                _keyless_conn(options={"service_account": bad}))), "service account"))
+        assert len(g.calls) == before          # refused before any call
+    finally:
+        _uninstall()
+
+
+def test_keyless_uses_the_dashboards_gcp_token_and_needs_a_signed_jwt():
+    from web_dashboard.services import gcp_service
+    orig = gcp_service.gke_get_token
+    gcp_service.gke_get_token = lambda: "FROM-GCP-SERVICE"
+    try:
+        assert gws._dashboard_token() == "FROM-GCP-SERVICE"
+    finally:
+        gcp_service.gke_get_token = orig
+
+    class _NoJwt(_Keyless):
+        def __call__(self, req):
+            if req.url.host == "iamcredentials.googleapis.com":
+                return httpx.Response(200, json={"keyId": "k"})
+            return super().__call__(req)
+    _install(_NoJwt())
+    try:
+        _with_dashboard_token(lambda: _refuses(
+            lambda: _run(gws.auth_header(_keyless_conn())), "no signed token"))
+    finally:
+        _uninstall()
+
+
+def test_keyless_registration_stores_no_credential():
+    _clear()
+    _install(_Keyless())
+    db = SessionLocal()
+    try:
+        row, result = _with_dashboard_token(lambda: _run(ds.register_idp(
+            db, provider="google_workspace", endpoint="example.com", client_id=ADMIN,
+            auth_mode="dashboard_gcp", options={"service_account": SA},
+            credentials_ref="bt_safe://ignored", created_by="alice")))
+        assert result["ok"] and row.credentials_ref is None
+        assert row.auth_mode == "dashboard_gcp"
+        assert json.loads(row.options) == {"service_account": SA}
+        assert ds.to_dict(row)["credential_kind"] == "dashboard_gcp"
+    finally:
+        _uninstall()
+        db.close()
+        _clear()
+
+
 # ── registration (directory_service) ──────────────────────────────────────────
 
 def _clear():
@@ -316,12 +445,18 @@ def test_registration_rules_and_the_stored_row():
         assert "email address" in p(endpoint="example.com", client_id="reader",
                                     credentials_ref=REF)
         assert "signs in with" in p(endpoint="example.com", client_id=ADMIN,
-                                    auth_mode="dashboard_gcp", credentials_ref=REF)
+                                    auth_mode="client_secret", credentials_ref=REF)
         assert "not the secret itself" in p(endpoint="example.com", client_id=ADMIN,
                                             credentials_ref=_key_json())
         assert "unknown Google Workspace option" in p(endpoint="example.com", client_id=ADMIN,
                                                       credentials_ref=REF,
                                                       options={"customer": "C01"})
+        # Keyless: no credential, but the service account to sign as is required.
+        k = lambda **o: p(endpoint="example.com", client_id=ADMIN,  # noqa: E731
+                          auth_mode="dashboard_gcp", **o)
+        assert "delegated service account" in k()
+        assert "delegated service account" in k(options={"service_account": "a@b.com"})
+        assert k(options={"service_account": SA}) == ""
         assert p(endpoint="https://Example.com", client_id="Reader@Example.com",
                  credentials_ref=REF) == ""
         _refuses(lambda: _run(ds.register_idp(
@@ -363,7 +498,8 @@ def test_options_endpoint_and_catalog_know_the_provider():
     out = api.idp_options(user=None)
     gw = [x for x in out["providers"] if x["id"] == "google_workspace"]
     assert gw == [{"id": "google_workspace", "label": "Google Workspace",
-                   "auth_modes": ["service_account_delegated"], "options": []}]
+                   "auth_modes": ["service_account_delegated", "dashboard_gcp"],
+                   "options": ["service_account"]}]
     assert out["google_workspace_scopes"] == list(gws.READ_SCOPES)
     assert out["read_only_providers"] == ["google_workspace"]
     assert "google_workspace" in ps_directory_catalog.IDP_PROVIDERS

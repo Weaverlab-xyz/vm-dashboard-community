@@ -188,11 +188,11 @@ class ManagedDirectory(Base):
     # Reached over the provider's REST API from the dashboard itself, no agent. The
     # credential is still never on the row: ``credentials_ref`` holds a vault ref
     # (bt_safe:// aws_sm:// azure_kv:// gcp_sm://) or the psmanaged: pointer, or nothing
-    # for auth_mode="dashboard_azure" (the dashboard's own Azure identity).
+    # for auth_mode="dashboard_azure" / "dashboard_gcp" (the dashboard's own cloud identity).
     endpoint = Column(String(255), nullable=True)              # Okta org URL | PingOne TLD | Google domain
     tenant_id = Column(String(64), nullable=True)              # Entra tenant | PingOne env
     client_id = Column(String(255), nullable=True)             # Google: the delegated admin's email
-    auth_mode = Column(String(32), nullable=True)              # client_secret | private_key_jwt | ssws | dashboard_azure | service_account_delegated
+    auth_mode = Column(String(32), nullable=True)              # client_secret | private_key_jwt | ssws | dashboard_azure | service_account_delegated | dashboard_gcp
     # Group-membership writes are opt-in per directory: registering one grants nothing.
     writes_enabled = Column(Boolean, nullable=True, default=False)
     options = Column(Text, nullable=True)                      # JSON, closed key set per provider

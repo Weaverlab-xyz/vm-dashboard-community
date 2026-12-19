@@ -1520,6 +1520,11 @@ def idp_problem(db: Session, *, provider: str, endpoint: str = "", tenant_id: st
         if not google_workspace.valid_admin(client_id):
             return ("the admin to act as must be an email address — a dedicated read-only "
                     "admin, since the service account acts as them")
+        if auth_mode == "dashboard_gcp" and not google_workspace.valid_service_account(
+                (options or {}).get("service_account") or ""):
+            return ("the keyless mode needs the delegated service account's email "
+                    "(<name>@<project>.iam.gserviceaccount.com), which the dashboard's GCP "
+                    "identity signs as")
     bad_opts = sorted(set(options or {}) - set(OPTION_KEYS[provider]))
     if bad_opts:
         return f"unknown {label} option(s): {', '.join(bad_opts)}"

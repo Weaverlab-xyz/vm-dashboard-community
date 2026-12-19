@@ -667,8 +667,20 @@
           admin above for every scope you delegate to it. Delegate only the two read scopes,
           <code>admin.directory.user.readonly</code> and <code>admin.directory.group.readonly</code>,
           and make the admin a dedicated one with a read-only role. The credential is the service
-          account's JSON key. Read-only for now: membership changes are not available yet.
-          Tested against a mocked API only.
+          account's JSON key, or nothing in the keyless mode. Read-only for now: membership changes
+          are not available yet. Tested against a mocked API only.
+        </div>
+        <div x-show="idp.auth_mode === 'dashboard_gcp'" class="space-y-2">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Delegated service account</label>
+            <input x-model="idp.service_account" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="dir-reader@my-project.iam.gserviceaccount.com">
+          </div>
+          <div class="text-xs text-gray-500 p-3 bg-gray-50 rounded-lg">
+            No key is stored. The dashboard's own GCP identity asks Google to sign as this service
+            account, so it needs <em>Service Account Token Creator</em>
+            (<code>roles/iam.serviceAccountTokenCreator</code>) on it, and the IAM Credentials API
+            must be enabled. Domain-wide delegation is still set up for this service account's client id.
+          </div>
         </div>
       </div>
       <div x-show="idp.provider !== 'okta' && idp.provider !== 'google_workspace' && idp.auth_mode !== 'dashboard_azure'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -696,7 +708,7 @@
         Graph <em>application</em> permissions User.Read.All and Group.Read.All (plus
         GroupMember.ReadWrite.All for writes), admin-consented.
       </div>
-      <div x-show="idp.auth_mode !== 'dashboard_azure'" class="space-y-2">
+      <div x-show="!noSecret(idp.auth_mode)" class="space-y-2">
         <label class="block text-sm font-medium text-gray-700" x-text="secretLabel()"></label>
         <div class="flex gap-4 text-sm text-gray-700">
           <label class="flex items-center gap-1"><input type="radio" value="vault" x-model="idp.cred"> Vault reference</label>
@@ -1332,7 +1344,7 @@ function directoriesPage() {
         try { this.idpOpts = await API.get('/api/directories/idp/options'); } catch (e) { this.idpOpts = {}; }
       }
       this.idp = { open: true, provider: 'entra_id', auth_mode: 'client_secret', name: '',
-                   endpoint: '', tenant_id: '', client_id: '', key_id: '', cred: 'vault',
+                   endpoint: '', tenant_id: '', client_id: '', key_id: '', service_account: '', cred: 'vault',
                    credentials_ref: '', ps_host: '', accountKey: '', systems: [],
                    accountsLoading: false, accountsError: '', writes_enabled: false,
                    saving: false, error: '' };
@@ -1342,7 +1354,10 @@ function directoriesPage() {
       return p ? p.auth_modes : ({ entra_id: ['client_secret', 'dashboard_azure'],
                                    okta: ['ssws', 'private_key_jwt'],
                                    pingone: ['client_secret'],
-                                   google_workspace: ['service_account_delegated'] })[this.idp.provider] || [];
+                                   google_workspace: ['service_account_delegated', 'dashboard_gcp'] })[this.idp.provider] || [];
+    },
+    noSecret(mode) {
+      return ['dashboard_azure', 'dashboard_gcp'].includes(mode);
     },
     idpProviderChanged() {
       const i = this.idp;
@@ -1353,7 +1368,8 @@ function directoriesPage() {
     authModeLabel(m) {
       return ({ client_secret: 'Client secret', dashboard_azure: "Dashboard's Azure identity",
                 ssws: 'API token', private_key_jwt: 'API Services app (private key)',
-                service_account_delegated: 'Service account, domain-wide delegation' })[m] || m;
+                service_account_delegated: 'Service account key, domain-wide delegation',
+                dashboard_gcp: "Dashboard's GCP identity (keyless)" })[m] || m;
     },
     secretLabel() {
       return ({ ssws: 'API token', private_key_jwt: 'Private key (PEM)',
@@ -1361,6 +1377,7 @@ function directoriesPage() {
     },
     credentialText(d) {
       if (d.credential_kind === 'dashboard_azure') return "dashboard's Azure identity";
+      if (d.credential_kind === 'dashboard_gcp') return "dashboard's GCP identity";
       if (d.credential_kind === 'psmanaged') return 'Password Safe: ' + (d.bind_account || 'managed account');
       if (d.credential_kind === 'vault') return 'vault reference';
       return 'no credential';
@@ -1386,7 +1403,8 @@ function directoriesPage() {
                      auth_mode: i.auth_mode, options: {},
                      writes_enabled: i.provider !== 'google_workspace' && !!i.writes_enabled };
       if (i.provider === 'okta' && i.key_id.trim()) body.options.key_id = i.key_id.trim();
-      if (i.auth_mode !== 'dashboard_azure') {
+      if (i.auth_mode === 'dashboard_gcp') body.options.service_account = (i.service_account || '').trim();
+      if (!this.noSecret(i.auth_mode)) {
         if (i.cred === 'ps') {
           const [systemId, accountId, ...nameParts] = (i.accountKey || '').split(':');
           if (systemId && accountId) {
