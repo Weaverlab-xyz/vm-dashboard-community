@@ -557,7 +557,7 @@ def test_options_endpoint_and_catalog_know_the_provider():
                    "options": ["service_account"]}]
     assert out["google_workspace_scopes"] == list(gws.READ_SCOPES)
     assert out["google_workspace_write_scope"] == gws.WRITE_SCOPE
-    assert "read_only_providers" not in out
+    assert "google_workspace" not in out["read_only_providers"]
     assert "google_workspace" in ps_directory_catalog.IDP_PROVIDERS
     assert ps_directory_catalog.IDP_PROVIDERS == ds.IDP_PROVIDERS
     assert "google workspace" in entitle_directory_link.APPLICATION_HINTS["google_workspace"]

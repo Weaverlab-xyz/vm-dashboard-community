@@ -24,12 +24,13 @@ _PROVIDER_RULES = (
     ("okta", "", ("okta",)),
     ("pingone", "", ("pingone", "ping one")),
     ("google_workspace", "", ("google workspace", "g suite", "gsuite")),
+    ("keycloak", "", ("keycloak", "red hat build of keycloak", "red hat sso")),
     ("ldap", "pingdirectory", ("pingdirectory", "ping directory")),
     ("ldap", "", ("openldap", "ldap", "389", "directory server", "freeipa", "red hat idm")),
 )
 # Cloud identity providers: Password Safe can hold their API credential, but it has no
 # tenant id or app registration for them, so they are completed in the IdP dialog.
-IDP_PROVIDERS = ("entra_id", "okta", "pingone", "google_workspace")
+IDP_PROVIDERS = ("entra_id", "okta", "pingone", "google_workspace", "keycloak")
 
 REASON_NO_PROVIDER = ("Platform {platform!r} is not a directory kind the dashboard knows "
                       "(Active Directory or LDAP).")

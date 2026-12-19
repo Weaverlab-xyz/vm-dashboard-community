@@ -26,6 +26,7 @@ APPLICATION_HINTS = {
     "okta": ("okta",),
     "pingone": ("pingone", "ping identity", "ping one"),
     "google_workspace": ("google workspace", "g suite", "gsuite"),
+    "keycloak": ("keycloak",),
     "onprem_ad": ("active directory",),
     "aws_managed_ad": ("active directory",),
     "aws_ad_connector": ("active directory",),

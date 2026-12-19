@@ -72,7 +72,7 @@ those, and [docs/README.md](docs/README.md) is the index of them.
 | [Hypervisors](docs/hypervisors.md) | menu → Hypervisors | your VMs run on VMware, Proxmox, Hyper-V, Nutanix or XCP-ng |
 | [Clouds](docs/clouds.md) | menu → Clouds | you're putting workloads on AWS, Azure, GCP or OCI: how a deploy works, a sandbox, VMs and Windows servers |
 | [Cloud services](docs/cloud-services.md) | menu → Cloud services | you're running containers (with or without Portainer), databases, Kubernetes (with or without Rancher) or functions |
-| [Preview](docs/preview.md) | menu → Preview | you're trying virtual desktops, directories (Active Directory, LDAP, Entra ID, Okta, PingOne, Google Workspace) or the Workload Lab |
+| [Preview](docs/preview.md) | menu → Preview | you're trying virtual desktops, directories (Active Directory, LDAP, Entra ID, Okta, PingOne, Google Workspace, Keycloak) or the Workload Lab |
 | [Operations](docs/operations.md) | menu → Operations | you're running it day to day: Config Management, scheduling and change windows, images, storage, inventory, the job worker, costs and the auto-delete timer |
 | [Admin](docs/admin.md) | menu → Admin | you're deciding who and what may use the dashboard, where its secrets live and how you'd prove what happened, or running its health checks and notifications |
 | [BeyondTrust](docs/beyondtrust.md) | Settings → BeyondTrust | you're wiring it into Privileged Remote Access, Password Safe, EPM for Linux or Entitle |
@@ -223,8 +223,8 @@ The wizard turns a flag on; the per-integration fields live in Settings:
   themselves for a limited time. See [BeyondTrust](docs/beyondtrust.md).
 - **Directories** (`directories_enabled`, preview) — build or register Active Directory in
   AWS, Azure and GCP and join Windows servers to it, manage on-prem AD and LDAP through a
-  remote agent, and browse and change group membership in Entra ID, Okta, PingOne and
-  Google Workspace. See [Preview](docs/preview.md).
+  remote agent, browse and change group membership in Entra ID, Okta, PingOne and
+  Google Workspace, and browse Keycloak. See [Preview](docs/preview.md).
 - **Virtual Desktops** (`vdesktops_enabled`, preview) — pools of private desktop VMs that
   people reach through the PRA Gateway. See [Preview](docs/preview.md).
 - **Cloud Functions** (`cloud_functions_enabled`) — one Python handler deployed as an AWS
