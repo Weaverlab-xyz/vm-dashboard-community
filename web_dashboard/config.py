@@ -502,6 +502,7 @@ class Settings(BaseSettings):
     packer_azure_assertion_ttl_minutes: int = 120
     dashboard_spiffe_aud_gcp: str = ""    # the workload identity provider's full resource name
     dashboard_spiffe_aud_wlc: bool = False
+    dashboard_spiffe_aud_vault: bool = False  # vault.jwt, for HashiCorp Vault's JWT sign-in
     # Federation targets for those tokens (services/cloud_federation). Azure reuses
     # azure_client_id / azure_tenant_id with the client secret cleared.
     aws_federation_role_arn: str = ""          # the role the dashboard's identity assumes
@@ -1156,11 +1157,14 @@ class Settings(BaseSettings):
     vault_addr: str = ""             # https://vault.example.com:8200
     vault_namespace: str = ""        # Vault Enterprise / HCP only; blank = the root namespace
     vault_ca_cert: str = ""          # PEM, added to the trusted bundle; blank = system CAs
-    vault_auth_mode: str = "token"   # token | approle
+    vault_auth_mode: str = "token"   # token | approle | jwt (the dashboard's SPIFFE identity)
     vault_token: str = ""            # encrypted at rest when set via the UI
     vault_approle_mount: str = "approle"
     vault_approle_role_id: str = ""
     vault_approle_secret_id: str = ""  # encrypted at rest when set via the UI
+    vault_jwt_mount: str = "jwt"     # the JWT auth method's mount
+    vault_jwt_role: str = ""         # the role on it that trusts the dashboard's SPIFFE ID
+    vault_jwt_audience: str = ""     # the aud of vault.jwt; blank = the Vault address
     # Where the Secrets page and migration write new secrets: KV mount + folder.
     secrets_vault_path: str = "secret/dashboard"
     # Agent install and policy write on this install's own instance: the same values a POV

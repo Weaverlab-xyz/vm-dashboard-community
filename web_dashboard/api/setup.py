@@ -1003,6 +1003,7 @@ class SpiffeFeatureConfig(BaseModel):
     packer_azure_assertion_ttl_minutes: int = 120
     dashboard_spiffe_aud_gcp: str = ""
     dashboard_spiffe_aud_wlc: bool = False
+    dashboard_spiffe_aud_vault: bool = False
     # Where those tokens are federated to (services/cloud_federation). Azure reuses its
     # own client and tenant id, with the client secret cleared.
     aws_federation_role_arn: str = ""
@@ -1403,6 +1404,9 @@ class VaultFeatureConfig(BaseModel):
     vault_approle_mount: str = "approle"
     vault_approle_role_id: str = ""
     vault_approle_secret_id: str = ""
+    vault_jwt_mount: str = "jwt"
+    vault_jwt_role: str = ""
+    vault_jwt_audience: str = ""
 
 
 class PovUiRobotFeatureConfig(BaseModel):
@@ -2807,7 +2811,7 @@ def _guard_vault(filtered: dict) -> None:
     if "vault_auth_mode" in filtered:
         if mode not in vault_service.AUTH_MODES:
             raise HTTPException(status_code=400,
-                                detail="vault_auth_mode must be token or approle.")
+                                detail="vault_auth_mode must be token, approle or jwt.")
         filtered["vault_auth_mode"] = mode
     ns = (filtered.get("vault_namespace") or "").strip().strip("/")
     if "vault_namespace" in filtered:
@@ -2815,6 +2819,19 @@ def _guard_vault(filtered: dict) -> None:
             raise HTTPException(status_code=400, detail="The Vault namespace may hold only "
                                 "letters, digits, dots, dashes, underscores and slashes.")
         filtered["vault_namespace"] = ns
+    for key, label in (("vault_approle_mount", "AppRole"), ("vault_jwt_mount", "JWT")):
+        if key in filtered:
+            mount = str(filtered[key] or "").strip().strip("/")
+            if mount and not vault_service.valid_mount(mount):
+                raise HTTPException(status_code=400, detail=f"The {label} mount may hold only "
+                                    "letters, digits, dots, dashes, underscores and slashes.")
+            filtered[key] = mount
+    if "vault_jwt_audience" in filtered:
+        aud = str(filtered["vault_jwt_audience"] or "").strip()
+        if any(c.isspace() for c in aud) or len(aud) > 512:
+            raise HTTPException(status_code=400, detail="The JWT audience is one string, "
+                                "with no spaces, such as https://vault.example.com:8200.")
+        filtered["vault_jwt_audience"] = aud
     for key in vault_service.SECRET_FIELDS:
         if str(filtered.get(key) or "").strip().startswith(vault_service.PREFIX):
             raise HTTPException(
@@ -2895,7 +2912,7 @@ _DEFAULT_WHEN_BLANK = (
     "ps_auth_mode", "ps_workload_api_url",
     "epml_auth_mode",
     "insights_auth_mode",
-    "vault_auth_mode", "vault_approle_mount",
+    "vault_auth_mode", "vault_approle_mount", "vault_jwt_mount",
     "entitle_auth_mode", "entitle_workload_api_url",
 )
 
@@ -3300,7 +3317,8 @@ _PREVIEW_FLAGS = {
         "HashiCorp Vault",
         "Preview. Resolve vault:// references to secrets in HashiCorp Vault KV mounts, and "
         "use Vault as a secrets backend the Secrets page can write to and migrate into, "
-        "signing in with a token or AppRole. Only KV mounts are used: a path on a "
+        "signing in with a token, AppRole or the dashboard's own SPIFFE identity. Only KV "
+        "mounts are used: a path on a "
         "credential engine is refused."),
     "netcell_enabled": (
         "Network Demo Cell",

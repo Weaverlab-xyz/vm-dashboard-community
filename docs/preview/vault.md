@@ -1,6 +1,6 @@
 # HashiCorp Vault (preview)
 
-> **Audience:** operator · **Profile:** `both` · **Read this when:** you keep secrets in HashiCorp Vault (or OpenBao) and want the dashboard to read them through `vault://` references, or to keep its own secrets there instead of in its database.
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you keep secrets in HashiCorp Vault (or OpenBao) and want the dashboard to read them through `vault://` references, or to keep its own secrets there instead of in its database, signing in with a token, AppRole or its own SPIFFE identity.
 
 **Preview.** Off by default (`vault_enabled`). Turn it on under Settings → Preview features →
 *HashiCorp Vault*, then **Configure** it.
@@ -76,6 +76,8 @@ uses the dashboard's shared lease store instead.
    - **AppRole:** create a role with the policy and **no secret-ID use limit**
      (`secret_id_num_uses=0`), since the dashboard signs in again each time its token's lease
      ends. Note the role ID and generate a secret ID.
+   - **The dashboard's SPIFFE identity**, which stores nothing: see
+     [Keyless sign-in](#keyless-sign-in-the-dashboards-spiffe-identity).
 3. In Settings → Preview features → *HashiCorp Vault* → **Configure**, enter:
    - **Vault address**, such as `https://vault.example.com:8200`. HTTPS only; it may not be
      this machine, a link-local address or an unroutable one. A private address is fine.
@@ -92,6 +94,56 @@ uses the dashboard's shared lease store instead.
 The token and the AppRole secret ID may themselves be references into another backend
 (`aws_sm://…`, `bt_safe://…`), but not `vault://` ones: that would ask Vault for the key to
 Vault, and the save and every read refuse it.
+
+## Keyless sign-in: the dashboard's SPIFFE identity
+
+With **Sign in with** set to *The dashboard's SPIFFE identity*, nothing is stored. The
+dashboard keeps a short-lived JWT-SVID for Vault, `vault.jwt`, beside the ones it keeps for
+the clouds ([the dashboard's own identity](../platform/oidc/dashboard-identity.md)), and
+logs in with it to Vault's **JWT auth method**. Vault checks the token against the keys
+the dashboard publishes at its issuer.
+
+1. **Turn on the identity** under Settings → Integrations → Platform → *SPIFFE and SPIRE* →
+   **Give the dashboard its own SPIFFE identity**, and tick **HashiCorp Vault**. Note the
+   **issuer** and the dashboard's **SPIFFE ID** (`spiffe://<trust domain>/dashboard`)
+   from that panel.
+2. **Enable and configure the JWT auth method in Vault**, pointed at the issuer. Vault fetches
+   `<issuer>/.well-known/openid-configuration` and the keys it names, so it must be able to
+   reach the issuer; add `oidc_discovery_ca_pem=@ca.pem` when the issuer's certificate is
+   from a private CA:
+
+   ```bash
+   vault auth enable jwt
+   vault write auth/jwt/config \
+       oidc_discovery_url="https://agents.example.com/spiffe" \
+       bound_issuer="https://agents.example.com/spiffe"
+   ```
+3. **Create a role** that accepts only the dashboard's own subject and this audience, with
+   the policy from above. The audience is the **JWT audience** on the Vault panel; left blank
+   it is the Vault address, exactly as entered there:
+
+   ```bash
+   vault write auth/jwt/role/dashboard \
+       role_type=jwt user_claim=sub \
+       bound_subject="spiffe://example.org/dashboard" \
+       bound_audiences="https://vault.example.com:8200" \
+       token_policies=dashboard-write token_ttl=1h
+   ```
+
+   Bind the exact subject, never a pattern over the trust domain: remote agents and
+   service-account workloads share it (see
+   [pin the subject](../platform/oidc/dashboard-identity.md#pin-the-subject-never-the-trust-domain)).
+4. In Settings → Preview features → *HashiCorp Vault* → **Configure**, set **Sign in with**
+   to *The dashboard's SPIFFE identity*, the **JWT mount** (`jwt`) and **role**
+   (`dashboard`), and the **JWT audience** if you chose one. **Save**, then **Test
+   connection**.
+
+The dashboard reads `vault.jwt` afresh at each sign-in and keeps the Vault token it gets
+until shortly before its lease ends; a 403 signs in once more. The worker reads the same file,
+so jobs that resolve a `vault://` reference sign in the same way.
+
+Nothing is stored, so in this mode the Vault token and the AppRole secret ID are no
+longer kept out of a migration into Vault (see below).
 
 ## Vault as the secrets backend
 
@@ -121,9 +173,10 @@ mount and contain only letters, digits and `_ . -` between the slashes.
   secret holds other fields, since that would delete those too; delete the fields in Vault,
   or the whole secret. A secret that is already gone counts as deleted.
 
-The **Vault token** and the **AppRole secret ID** cannot be migrated into Vault: the
-dashboard needs them to reach Vault, so stored there it could never read them. Keep them in
-the database or another backend.
+The **Vault token** and the **AppRole secret ID** cannot be migrated into Vault while
+the dashboard signs in with them: stored there, it could never read them. Keep them in the
+database or another backend. With the SPIFFE identity, nothing reads them, so they migrate
+like any other secret.
 
 ## When it does not work
 
@@ -140,6 +193,8 @@ the database or another backend.
 | *Deleting … was refused (HTTP 403)* | The policy needs `delete` on the path's `metadata/` form for KV version 2, or on the path for version 1. |
 | *already exists in Vault with other fields* | A secret not written by the dashboard is at that path. Move it, or change **Path for new secrets**. |
 | *changed in Vault after the dashboard read it* | Someone else wrote the secret in the meantime. Reload and try again. |
+| *there is no SPIFFE token at …/vault.jwt yet* | The identity is off, the Vault audience is not ticked, or minting failed: the SPIFFE and SPIRE panel shows which. |
+| *the JWT sign-in was refused* | The role's `bound_subject` or `bound_audiences` does not match the token, or Vault cannot fetch the issuer's keys (its error says which). |
 | *is a preview feature and is turned off* | Turn the preview on under Settings → Preview features. |
 
 A reference that fails to resolve gives an empty value, as with every backend, and the
@@ -158,7 +213,14 @@ These ran against a real **Vault 2.2.2** server (a dev-mode server with a TLS li
 - a second registered Vault;
 - writing, replacing, listing, editing and deleting secrets with a token and with AppRole,
   on KV version 1 and version 2, and the refusals: a secret with other fields, a deleted
-  version, a stale check-and-set, a write and a delete outside the policy.
+  version, a stale check-and-set, a write and a delete outside the policy;
+- JWT sign-in with Vault's JWT auth method, which fetched the discovery document and keys
+  over HTTPS (with `oidc_discovery_ca_pem`) from a test issuer serving them in the dashboard's
+  own shape; reads, writes, listing and deleting with the token it gave; signing in again
+  after that token was revoked; and Vault's refusals of a wrong subject, an audience the role
+  does not bind, a key not in the published set, an expired token and a missing role. The
+  token was signed by a test key rather than minted by the dashboard's SPIRE server, which
+  is the path the other audiences already use.
 
 Not checked: **namespaces**. They are a Vault Enterprise feature; the open-source server
 ignores the header, so only that the header is sent has been tested. **OpenBao** uses the
