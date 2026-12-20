@@ -1,4 +1,5 @@
-"""HashiCorp Vault as a read-only secrets backend (services/vault_service), preview.
+"""HashiCorp Vault: reading vault:// references (services/vault_service), preview.
+Writing, listing and deleting are in tests/test_vault_writes.py.
 
 The mock below is shaped on what a real Vault 2.2.2 answered during development (mount
 lookups, KV v1 and v2 reads, metadata, AppRole sign-in, token lookup and error bodies),
@@ -15,7 +16,6 @@ but these run against httpx.MockTransport only. What they pin:
   header is sent when set; the preview flag off means nothing calls Vault;
 - AppRole signs in once, keeps the token, and signs in again once after a 403;
 - the sign-in secrets cannot be vault:// references, at save time or at read time;
-- Vault is not yet a storage backend, migration target or Windows-password store;
 - the backend is registered in the reference prefix, hygiene, dispatch and preview lists.
 
 Run: python tests/test_vault_backend.py   (or under pytest)
@@ -492,30 +492,6 @@ def test_the_settings_panel_checks_what_it_stores():
         _uninstall()
 
 
-def test_vault_is_not_yet_a_place_to_write():
-    from fastapi import HTTPException
-    from web_dashboard.api import secrets as api
-    orig = api._require_admin
-    api._require_admin = lambda request: "tester"
-    try:
-        for call in (
-            lambda: api.update_backend_config(api.BackendConfigPayload(backend="vault"), None),
-            lambda: api.update_backend_config(api.BackendConfigPayload(
-                backend="database", windows_admin_secret_backend="vault"), None),
-            lambda: api.migrate_secrets(api.MigratePayload(target_backend="vault"), None),
-        ):
-            try:
-                asyncio.run(call())
-            except HTTPException as e:
-                assert e.status_code == 400 and "read-only for now" in e.detail
-            else:
-                raise AssertionError("Vault was accepted as a write target")
-        assert "vault" not in api._EXTERNAL_BACKENDS and "vault" in api._VALID_BACKENDS
-        assert all(b["id"] != "vault" for b in asyncio.run(api.list_backends(None)))
-    finally:
-        api._require_admin = orig
-
-
 def test_the_test_route_answers_400_then_502_then_200():
     from fastapi import HTTPException
     from web_dashboard.api import secrets as api
@@ -557,8 +533,6 @@ def test_the_backend_is_wired_into_every_list_it_belongs_in():
     for table, fn in ((sbs._TEST_FN, sbs.test_vault), (sbs._READ_FN, sbs.read_vault),
                       (sbs._DESCRIBE_FN, sbs.describe_vault)):
         assert table["vault"] is fn
-    for table in ("_WRITE_FN", "_LIST_FN", "_DELETE_FN", "_UPDATE_FN"):
-        assert "vault" not in getattr(sbs, table, {}), f"{table} has a vault writer"
     assert "vault" in secret_vault_service.BACKENDS
     assert "vault_enabled" in setup_api._PREVIEW_FLAGS
     assert setup_api._PREVIEW_FLAG_CONFIG["vault_enabled"] == "vault"

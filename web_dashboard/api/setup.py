@@ -3292,15 +3292,16 @@ _PREVIEW_FLAGS = {
         "Privilege Management for Windows instance, over its Management API, with an API "
         "account you create in its console. Can also install the agent on a synced Windows VM "
         "and add an application to one policy, once configured. Administrators only."),
-    # Preview because only the read side is built: vault:// references into KV mounts, with
-    # token or AppRole sign-in. Writes, keyless sign-in and dynamic credentials are later
-    # slices (docs/design/identity-and-platform-gaps.md §3.2). Off means a vault://
-    # reference does not resolve and nothing calls Vault.
+    # Preview because keyless sign-in and dynamic credentials are still to come
+    # (docs/design/identity-and-platform-gaps.md §3.2), and namespaces have not run against
+    # Vault Enterprise. Off means a vault:// reference does not resolve, Vault is not
+    # offered as a secrets backend, and nothing calls Vault.
     "vault_enabled": (
         "HashiCorp Vault",
-        "Preview. Resolve vault:// references to secrets in HashiCorp Vault KV mounts, "
-        "signing in with a token or AppRole. Read-only for now: the dashboard does not "
-        "write to Vault, and a path on a credential engine is refused."),
+        "Preview. Resolve vault:// references to secrets in HashiCorp Vault KV mounts, and "
+        "use Vault as a secrets backend the Secrets page can write to and migrate into, "
+        "signing in with a token or AppRole. Only KV mounts are used: a path on a "
+        "credential engine is refused."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "

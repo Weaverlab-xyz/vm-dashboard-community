@@ -49,14 +49,7 @@ _SECRET_REGISTRY = secret_hygiene.SECRET_REGISTRY
 _BACKEND_PREFIXES = secret_hygiene.BACKEND_PREFIXES
 
 _VALID_BACKENDS = frozenset(_BACKEND_PREFIXES)
-# Backends whose references resolve but which the dashboard cannot write to yet, so they
-# are neither the storage backend, a migration target, nor where Windows administrator
-# passwords go. HashiCorp Vault reads KV secrets only in its first slice
-# (services/vault_service). The read is all the prefix needs; refusing the rest here
-# keeps a direct API call from choosing a store every write to would fail.
-_READ_ONLY_BACKENDS = frozenset({"vault"})
-_WRITABLE_BACKENDS = _VALID_BACKENDS - _READ_ONLY_BACKENDS
-_EXTERNAL_BACKENDS = _WRITABLE_BACKENDS - {"database"}
+_EXTERNAL_BACKENDS = _VALID_BACKENDS - {"database"}
 
 # Credentials each backend reads to authenticate. Migrating one of these to the
 # same backend would brick config resolution on next restart (the dashboard
@@ -71,6 +64,9 @@ _BOOTSTRAP_BLOCKLIST: dict[str, frozenset[str]] = {
     # would make the backend unreadable without itself. Conditional — see
     # _bootstrap_blocked, which drops it on workload-identity auth.
     "wlc":             frozenset({"wlc_pat"}),
+    # The dashboard signs in to Vault with one of these; inside Vault they would be the key
+    # to Vault stored in Vault. vault_service refuses such a reference by name as well.
+    "vault":           frozenset({"vault_token", "vault_approle_secret_id"}),
 }
 
 
@@ -111,6 +107,7 @@ class BackendConfigPayload(BaseModel):
     secrets_bt_folder: str = "Dashboard"
     secrets_bt_owner: str = ""
     secrets_wlc_folder: str = "dashboard"
+    secrets_vault_path: str = "secret/dashboard"
     secret_max_age_days: int = 0   # flag secrets older than this; 0 = disabled
     windows_admin_secret_backend: str = ""   # "" = automatic; never "database"
 
@@ -161,6 +158,15 @@ async def list_backends(request: Request):
             "label":       "BeyondTrust Workload Credentials",
             "description": "Static KV secrets are stored in BeyondTrust Workload Credentials "
                            "using your configured site and personal access token.",
+        })
+    # Listed only while the HashiCorp Vault preview is on (Settings -> Preview features).
+    if cs.get_bool("vault_enabled", False):
+        backends.append({
+            "id":          "vault",
+            "label":       "HashiCorp Vault (preview)",
+            "description": "Secrets are written to a HashiCorp Vault KV mount, one secret "
+                           "per key under the path below, using the sign-in configured "
+                           "under Settings -> Preview features -> HashiCorp Vault.",
         })
     return backends
 
@@ -279,12 +285,6 @@ async def test_vault(request: Request):
         raise HTTPException(status_code=502, detail=str(exc))
 
 
-def _read_only_detail(backend: str) -> str:
-    return (f"{backend!r} is read-only for now: vault:// references resolve, but the "
-            "dashboard does not write to HashiCorp Vault yet, so it cannot be the storage "
-            "backend or a migration target.")
-
-
 @router.get("/config")
 async def get_backend_config(request: Request):
     _require_admin(request)
@@ -300,6 +300,7 @@ async def get_backend_config(request: Request):
         "secrets_bt_folder":   cs.get("secrets_bt_folder", "Dashboard"),
         "secrets_bt_owner":    cs.get("secrets_bt_owner", ""),
         "secrets_wlc_folder":  cs.get("secrets_wlc_folder", "dashboard"),
+        "secrets_vault_path":  cs.get("secrets_vault_path", "secret/dashboard"),
         "secret_max_age_days": int(cs.get("secret_max_age_days") or 0),
         "windows_admin_secret_backend": cs.get("windows_admin_secret_backend", ""),
     }
@@ -308,14 +309,10 @@ async def get_backend_config(request: Request):
 @router.patch("/config")
 async def update_backend_config(payload: BackendConfigPayload, request: Request):
     _require_admin(request)
-    if payload.backend in _READ_ONLY_BACKENDS:
-        raise HTTPException(status_code=400, detail=_read_only_detail(payload.backend))
     if payload.backend not in _VALID_BACKENDS:
         raise HTTPException(status_code=400, detail=f"Unknown backend: {payload.backend!r}")
     from ..services import windows_admin_secret
     win = (payload.windows_admin_secret_backend or "").strip().lower()
-    if win in _READ_ONLY_BACKENDS:
-        raise HTTPException(status_code=400, detail=_read_only_detail(win))
     if win and (win == windows_admin_secret.FORBIDDEN_BACKEND
                 or win not in _VALID_BACKENDS):
         raise HTTPException(
@@ -323,6 +320,11 @@ async def update_backend_config(payload: BackendConfigPayload, request: Request)
             detail=f"windows_admin_secret_backend {win!r} is not allowed — Windows "
                    "administrator passwords go to an external secret manager, never the "
                    "dashboard database. Leave it blank for automatic.")
+    from ..services import vault_service
+    try:
+        vault_path = vault_service.valid_base_path(payload.secrets_vault_path)
+    except vault_service.VaultError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     from ..services import config_service as cs
     cs.set_many({
         "secrets_backend":      payload.backend,
@@ -335,6 +337,7 @@ async def update_backend_config(payload: BackendConfigPayload, request: Request)
         "secrets_bt_folder":    payload.secrets_bt_folder,
         "secrets_bt_owner":     payload.secrets_bt_owner,
         "secrets_wlc_folder":   payload.secrets_wlc_folder,
+        "secrets_vault_path":   vault_path,
         "secret_max_age_days":  str(max(0, payload.secret_max_age_days)),
         "windows_admin_secret_backend": win,
     })
@@ -443,8 +446,6 @@ async def migrate_secrets(payload: MigratePayload, request: Request):
     """
     _require_admin(request)
 
-    if payload.target_backend in _READ_ONLY_BACKENDS:
-        raise HTTPException(status_code=400, detail=_read_only_detail(payload.target_backend))
     if payload.target_backend not in _EXTERNAL_BACKENDS:
         raise HTTPException(
             status_code=400,
@@ -466,6 +467,14 @@ async def migrate_secrets(payload: MigratePayload, request: Request):
             detail="Workload Credentials is currently off. Enable it under "
                    "Settings -> Integrations -> BeyondTrust (and configure the "
                    "site) before migrating secrets into it.",
+        )
+
+    if payload.target_backend == "vault" and not cs.get_bool("vault_enabled", False):
+        raise HTTPException(
+            status_code=400,
+            detail="HashiCorp Vault is a preview feature and is turned off. Turn it on under "
+                   "Settings -> Preview features and configure it before migrating secrets "
+                   "into it.",
         )
 
     target_prefix = _BACKEND_PREFIXES[payload.target_backend]

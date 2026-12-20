@@ -1,14 +1,18 @@
 # HashiCorp Vault (preview)
 
-> **Audience:** operator · **Profile:** `both` · **Read this when:** you keep secrets in HashiCorp Vault (or OpenBao) and want the dashboard to read them through `vault://` references instead of storing them itself.
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you keep secrets in HashiCorp Vault (or OpenBao) and want the dashboard to read them through `vault://` references, or to keep its own secrets there instead of in its database.
 
 **Preview.** Off by default (`vault_enabled`). Turn it on under Settings → Preview features →
 *HashiCorp Vault*, then **Configure** it.
 
-**Read-only for now.** A `vault://` reference resolves wherever the dashboard takes a secret
-reference: a Settings key, a directory credential, a workstream's PRA credential. The
-dashboard does not write to Vault yet. Vault is not offered as the storage backend or a
-migration target on the Secrets page, and the API refuses it as either.
+Vault is used two ways:
+
+- **References.** A `vault://` reference resolves wherever the dashboard takes a secret
+  reference: a Settings key, a directory credential, a workstream's PRA credential.
+- **A secrets backend.** On the Secrets page, Vault can be the place new secrets are
+  written, a migration target for the secrets the dashboard stores, and a store whose
+  secrets are listed, edited and deleted there. See [Vault as the secrets
+  backend](#vault-as-the-secrets-backend).
 
 ## The reference
 
@@ -44,13 +48,25 @@ uses the dashboard's shared lease store instead.
 
 ## Set it up
 
-1. **Write a policy** that reads only what the dashboard needs. For KV version 2, a read on
-   the path's `data/` form, plus `metadata/` for the age check:
+1. **Write a policy** that allows only what the dashboard needs. To read, for KV version 2:
+   read on the path's `data/` form, plus `metadata/` for the age check:
 
    ```hcl
    path "secret/data/dashboard/*"     { capabilities = ["read"] }
    path "secret/metadata/dashboard/*" { capabilities = ["read"] }
    ```
+
+   To use Vault as the secrets backend as well, the policy also writes, lists and deletes
+   under the path for new secrets:
+
+   ```hcl
+   path "secret/data/dashboard/*"     { capabilities = ["create", "read", "update"] }
+   path "secret/metadata/dashboard"   { capabilities = ["list"] }
+   path "secret/metadata/dashboard/*" { capabilities = ["read", "list", "delete"] }
+   ```
+
+   On a KV version 1 mount there is no `data/` or `metadata/`: grant the same capabilities
+   on `kv1/dashboard/*` itself, and `list` on `kv1/dashboard`.
 
    Keep the built-in `default` policy on the token (it is there unless the token was created
    with `-no-default-policy`); the mount lookup and **Test** both rely on it.
@@ -77,6 +93,38 @@ The token and the AppRole secret ID may themselves be references into another ba
 (`aws_sm://…`, `bt_safe://…`), but not `vault://` ones: that would ask Vault for the key to
 Vault, and the save and every read refuse it.
 
+## Vault as the secrets backend
+
+Turn the preview on and configure it as above, then on the Secrets page choose **HashiCorp
+Vault** as the backend and set **Path for new secrets**: a KV mount and a folder,
+`secret/dashboard` by default. The path is checked when you save: it must start with a
+mount and contain only letters, digits and `_ . -` between the slashes.
+
+- **Writing.** Each secret the dashboard stores becomes its own Vault secret,
+  `<path>/<key>`, with the value in one field, `value`, and its reference is
+  `vault://<path>/<key>#value`. A KV version 2 write uses check-and-set, so a secret that
+  changed in Vault after the dashboard read it is not overwritten; the save fails and asks
+  you to try again.
+- **What it will overwrite.** Writing the same key again (an adapter paired a second time,
+  say) replaces the value; on KV version 2 the old value stays as an earlier version. A
+  secret already at that path with any other fields is someone else's, and the write is
+  refused rather than replacing it. So is a secret whose latest version was deleted:
+  undelete it or delete it permanently first.
+- **Migrating.** Choose Vault as the target on the Secrets page's migration form. The secret
+  is written as above and the setting is replaced with its reference. Running a migration
+  again with the same value is harmless.
+- **Listing and editing.** The Secrets page lists the secrets under the path, folders
+  included (up to six levels and 500 secrets). Editing a secret with a `#field` reference
+  changes only that field; editing a whole secret takes a JSON object of fields.
+- **Deleting** removes the secret and, on KV version 2, every version of it (the metadata
+  delete, `vault kv metadata delete`). Deleting a `#field` reference is refused when the
+  secret holds other fields, since that would delete those too; delete the fields in Vault,
+  or the whole secret. A secret that is already gone counts as deleted.
+
+The **Vault token** and the **AppRole secret ID** cannot be migrated into Vault: the
+dashboard needs them to reach Vault, so stored there it could never read them. Keep them in
+the database or another backend.
+
 ## When it does not work
 
 | Message | What to do |
@@ -88,6 +136,10 @@ Vault, and the save and every read refuse it.
 | *Reading … was refused (HTTP 403)* | The policy allows the path's mount but not this secret; for KV version 2 the rule must name `<mount>/data/<path>`. |
 | *… is on a … engine, not a KV store* | The path is not on a KV mount. Only KV secrets are read (see above). |
 | *the latest version of … has been deleted* | Undelete it in Vault (`vault kv undelete`), or point the reference at another secret. |
+| *Writing … was refused (HTTP 403)* | The policy needs `create` and `update` on the path's `data/` form (see the write policy above). |
+| *Deleting … was refused (HTTP 403)* | The policy needs `delete` on the path's `metadata/` form for KV version 2, or on the path for version 1. |
+| *already exists in Vault with other fields* | A secret not written by the dashboard is at that path. Move it, or change **Path for new secrets**. |
+| *changed in Vault after the dashboard read it* | Someone else wrote the secret in the meantime. Reload and try again. |
 | *is a preview feature and is turned off* | Turn the preview on under Settings → Preview features. |
 
 A reference that fails to resolve gives an empty value, as with every backend, and the
@@ -104,7 +156,9 @@ These ran against a real **Vault 2.2.2** server (a dev-mode server with a TLS li
   and a TOTP engine;
 - an untrusted certificate, then the CA certificate setting;
 - a second registered Vault;
-- the API refusing Vault as a storage backend or migration target.
+- writing, replacing, listing, editing and deleting secrets with a token and with AppRole,
+  on KV version 1 and version 2, and the refusals: a secret with other fields, a deleted
+  version, a stale check-and-set, a write and a delete outside the policy.
 
 Not checked: **namespaces**. They are a Vault Enterprise feature; the open-source server
 ignores the header, so only that the header is sent has been tested. **OpenBao** uses the

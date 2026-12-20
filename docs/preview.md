@@ -11,6 +11,6 @@ ones that are on.
 | [Virtual Desktops](preview/virtual-desktops.md) | you need a pool of private desktop VMs that reps reach through the PRA Gateway instead of over the open internet |
 | [Directories](preview/directories.md) | you want servers joined to Active Directory, to manage an on-premises AD or LDAP directory, or to manage groups in Entra ID, Okta or PingOne |
 | [EPM for Windows](preview/epmw.md) | you want to read a BeyondTrust Endpoint Privilege Management for Windows instance's computers, policies and events, install its agent and add an application to a policy |
-| [HashiCorp Vault](preview/vault.md) | you keep secrets in HashiCorp Vault and want the dashboard to read them through `vault://` references |
+| [HashiCorp Vault](preview/vault.md) | you keep secrets in HashiCorp Vault and want the dashboard to read them through `vault://` references, or to store its own secrets there |
 | [Identity Security Insights](preview/insights.md) | you want a read-only view of what BeyondTrust Insights reports about your identities, over its public API |
 | [Workload Lab](preview/workload-lab.md) | something that is not a person needs a credential, and you want to pick the mechanism before reading any one guide |
