@@ -209,6 +209,7 @@ async def get_credential_sources(request: Request):
     for cloud in ("aws", "azure", "gcp"):
         source = leases.source_for(cloud)
         entry = {"cloud": cloud, "source": source, "leases": [], "problem": "",
+                 "issuer": leases.issuer_for(cloud),
                  "federation_shadowed": cloud_federation.shadowed(cloud)}
         if source == "dynamic":
             configured = leases.purposes_for(cloud)
@@ -216,8 +217,11 @@ async def get_credential_sources(request: Request):
                 # On the dynamic tier with nothing to mint from. `credentials()` raises on
                 # this, so every call to the cloud is already failing — name the missing
                 # key rather than showing a blank row and letting it read as healthy.
-                entry["problem"] = ("on the dynamic tier but no dynamic secret is named "
-                                    f"(wlc_{cloud}_secret_name)")
+                entry["problem"] = (
+                    f"on the dynamic tier but no Vault role is named (vault_{cloud}_role)"
+                    if entry["issuer"] == leases.ISSUER_VAULT else
+                    "on the dynamic tier but no dynamic secret is named "
+                    f"(wlc_{cloud}_secret_name)")
             on_demand = set(configured) - set(leases.warm_purposes_for(cloud))
             serving = leases.default_purpose(cloud)
             for purpose in configured:

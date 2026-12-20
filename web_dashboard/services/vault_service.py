@@ -21,6 +21,11 @@ which is what the Secrets page's editor expects.
 "Writing" below. That makes Vault a storage backend, a migration target and a place for
 Windows administrator passwords like the other stores.
 
+**Dynamic cloud credentials** (slice 4) come from Vault's AWS and Azure secrets engines,
+never through a ``vault://`` reference: issuing is billed and audited per call, so it goes
+through ``workload_credential_lease``, which keeps one shared lease per cloud and purpose
+and re-issues only when it is due. See "Dynamic cloud credentials" below.
+
 **Sign-in.** ``token`` uses a stored token. ``approle`` logs in with a role id and a
 stored secret id. ``jwt`` stores nothing: it logs in to Vault's JWT auth method with
 ``vault.jwt``, the JWT-SVID the dashboard keeps for itself (``dashboard_identity``, with the
@@ -45,7 +50,7 @@ import re
 import ssl
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import quote, urlsplit
 
@@ -796,6 +801,154 @@ def list_secrets() -> list:
             if len(out) >= _LIST_MAX:
                 break
     return out
+
+
+# ── Dynamic cloud credentials ────────────────────────────────────────────────
+#
+# Vault's AWS and Azure secrets engines as an issuer for workload_credential_lease, beside
+# BeyondTrust Workload Credentials. The lease store decides when to issue and keeps the
+# result; this section only issues and revokes. Results have the shape
+# workload_credentials_service.generate returns, so the store and every consumer of a
+# lease (boto3, Terraform, Packer, the Azure SDK) are unchanged.
+#
+# AWS: only the STS credential types (assumed_role, federation_token), whose credential
+# carries a session token and expires by itself. An iam_user role creates an IAM user per
+# issue, whose key takes seconds to work and which lives until Vault revokes it; such a
+# credential is revoked at once and refused. Azure: a service principal secret; Vault does
+# not return the tenant, so it is the dashboard's own azure_tenant_id.
+
+DYNAMIC_CLOUDS = ("aws", "azure")
+# Lease ids from Vault are stored with this prefix, so a revoke goes to whichever issuer
+# issued the lease even after the operator switches a cloud from one to the other.
+LEASE_PREFIX = "vault:"
+_DEFAULT_LEASE_S = 3600
+_ROLE_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def dynamic_enabled(cloud: str) -> bool:
+    """Whether ``cloud``'s leases come from Vault: the preview and the cloud's own flag."""
+    return (cloud in DYNAMIC_CLOUDS and enabled()
+            and config_service.get_bool(f"vault_{cloud}_dynamic_enabled"))
+
+
+def dynamic_role(cloud: str, purpose: str) -> str:
+    """The Vault role for ``purpose``; a blank read-only role falls back to the main one,
+    as a blank read-only dynamic secret does on Workload Credentials."""
+    if purpose == "readonly":
+        return _cfg(f"vault_{cloud}_readonly_role") or _cfg(f"vault_{cloud}_role")
+    return _cfg(f"vault_{cloud}_role")
+
+
+def valid_role(role: str) -> bool:
+    return bool(_ROLE_RE.match(role))
+
+
+def has_readonly_role(cloud: str) -> bool:
+    return bool(_cfg(f"vault_{cloud}_readonly_role"))
+
+
+def _engine_mount(cloud: str) -> str:
+    mount = (_cfg(f"vault_{cloud}_mount") or cloud).strip("/")
+    if not valid_mount(mount):
+        raise VaultError(f"The Vault {cloud.upper()} mount may hold only letters, digits, "
+                         "dots, dashes, underscores and slashes.")
+    return mount
+
+
+def _check_engine(addr: str, cloud: str, mount: str, role: str) -> None:
+    """Refuse a path that is not on the cloud's engine before issuing anything from it."""
+    path = f"{mount}/creds/{role}"
+    resp = _authed("GET", addr, f"sys/internal/ui/mounts/{_quote(path)}",
+                   f"Finding the mount for {path}")
+    if resp.status_code == 403:
+        raise VaultError(f"{LABEL}: finding the mount for {path} was refused (HTTP 403). The "
+                         f"token's policy needs read on {path}.")
+    if resp.status_code >= 400:
+        raise _fail(resp, f"Finding the mount for {path}")
+    data = (resp.json() or {}).get("data") or {}
+    kind = data.get("type") or "unknown"
+    if kind != cloud:
+        raise VaultError(f"{LABEL}: {mount}/ is a {kind} engine, not Vault's {cloud.upper()} "
+                         f"secrets engine. Set the {cloud.upper()} mount to where it is "
+                         "enabled.")
+
+
+def issue(cloud: str, role: str) -> dict:
+    """Issue a credential from ``<mount>/creds/<role>``. **Each call is a new credential**,
+    so only workload_credential_lease calls this, and only when a lease is due."""
+    if not enabled():
+        raise VaultError(f"{LABEL} is a preview feature and is turned off.")
+    if cloud not in DYNAMIC_CLOUDS:
+        raise VaultError(f"{LABEL} issues dynamic credentials for AWS and Azure only.")
+    if not role or not valid_role(role):
+        raise VaultError(f"Set the Vault {cloud.upper()} role: the name of a role on its "
+                         "secrets engine, letters, digits and . _ - only.")
+    tenant = ""
+    if cloud == "azure":
+        tenant = (config_service.get("azure_tenant_id") or "").strip()
+        if not tenant:
+            raise VaultError("Vault does not return the Azure tenant with a credential. Set "
+                             "the tenant ID under the Azure settings first.")
+    addr = _addr_for(None)
+    mount = _engine_mount(cloud)
+    _check_engine(addr, cloud, mount, role)
+    path = f"{mount}/creds/{role}"
+    resp = _authed("GET", addr, f"{_quote(mount)}/creds/{_quote(role)}",
+                   f"Issuing a credential from {path}")
+    if resp.status_code == 403:
+        raise VaultError(f"{LABEL}: issuing a credential from {path} was refused (HTTP 403). "
+                         f"The token's policy needs read on {path}.")
+    if resp.status_code >= 400:
+        raise _fail(resp, f"Issuing a credential from {path}")
+    body = resp.json() or {}
+    data = body.get("data") or {}
+    lease_id = str(body.get("lease_id") or "")
+    lease_s = int(body.get("lease_duration") or 0) or _DEFAULT_LEASE_S
+    if cloud == "aws":
+        session = data.get("session_token") or data.get("security_token")
+        if not session:
+            # An iam_user role: Vault has just created an IAM user. Revoke it now rather
+            # than leave a long-lived key no lease will ever refresh.
+            try:
+                revoke_lease(LEASE_PREFIX + lease_id)
+            except VaultError as exc:
+                logger.warning("Vault: could not revoke an iam_user credential: %s", exc)
+            raise VaultError(
+                f"{LABEL}: {path} issued a credential with no session token, so it is an "
+                "iam_user role. Use an assumed_role or federation_token role; the user it "
+                "created has been revoked.")
+        values = {"access_key_id": data.get("access_key"),
+                  "secret_access_key": data.get("secret_key"),
+                  "session_token": session}
+    else:
+        values = {"client_id": data.get("client_id"),
+                  "client_secret": data.get("client_secret"),
+                  "tenant_id": tenant, "key_id": ""}
+    absent = [k for k, v in values.items() if not v and k != "key_id"]
+    if absent:
+        raise VaultError(f"{LABEL}: the credential from {path} is missing "
+                         f"{', '.join(absent)}.")
+    expires = (datetime.now(timezone.utc).replace(tzinfo=None)
+               + timedelta(seconds=lease_s))
+    # The path, never the result: a lease id is a handle on a live credential.
+    logger.info("Vault: issued a %s credential from %s", cloud, path)
+    return {"values": values, "lease_id": LEASE_PREFIX + lease_id if lease_id else "",
+            "expires_at": expires}
+
+
+def revoke_lease(lease_id: str) -> None:
+    """Revoke a lease this module issued (``vault:<id>``); Vault then deletes the Azure
+    secret or IAM user behind it. An STS lease has nothing to delete and revokes cleanly."""
+    if not lease_id.startswith(LEASE_PREFIX) or len(lease_id) == len(LEASE_PREFIX):
+        raise VaultError(f"{LABEL}: not a Vault lease.")
+    addr = _addr_for(None)
+    resp = _authed("PUT", addr, "sys/leases/revoke",
+                   "Revoking a lease", body={"lease_id": lease_id[len(LEASE_PREFIX):]})
+    if resp.status_code == 403:
+        raise VaultError(f"{LABEL}: revoking a lease was refused (HTTP 403). The token's "
+                         "policy needs update on sys/leases/revoke.")
+    if resp.status_code >= 400:
+        raise _fail(resp, "Revoking a lease")
 
 
 # ── Test ──────────────────────────────────────────────────────────────────────
