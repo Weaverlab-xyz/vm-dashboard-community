@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 # Never a valid answer from resolve_backend. Named so the guard and its test agree.
 FORBIDDEN_BACKEND = "database"
 
-_EXTERNAL_BACKENDS = ("bt_secrets_safe", "azure_kv", "aws_sm", "gcp_sm", "wlc")
+_EXTERNAL_BACKENDS = ("bt_secrets_safe", "azure_kv", "aws_sm", "gcp_sm", "wlc", "vault")
 
 # The cloud-native fallback per cloud (step 4).
 _CLOUD_NATIVE = {"azure": "azure_kv", "aws": "aws_sm", "gcp": "gcp_sm"}
@@ -78,7 +78,14 @@ def _gcp_sm_configured() -> bool:
     return bool(_cfg("secrets_gcp_project") or _cfg("gcp_project") or _cfg("gcp_project_id"))
 
 
+def _vault_configured() -> bool:
+    # The preview on and a sign-in set: what a write needs before it can be attempted.
+    from . import vault_service
+    return vault_service.enabled() and vault_service.configured()
+
+
 _CONFIGURED = {
+    "vault":           _vault_configured,
     "bt_secrets_safe": _bt_configured,
     "azure_kv":        _azure_kv_configured,
     "aws_sm":          _aws_sm_configured,

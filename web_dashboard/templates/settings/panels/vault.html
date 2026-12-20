@@ -2,10 +2,10 @@
       <template x-if="panel?.key === 'vault' && !panelLoading">
         <div class="space-y-4">
           <p class="text-sm text-gray-500">
-            <strong>Preview.</strong> Where <code>vault://</code> references are read from: a
-            <strong>HashiCorp Vault</strong> (or OpenBao) server's KV mounts. Read-only for now:
-            the dashboard does not write to Vault. Enable or disable the feature with the Preview
-            toggle.
+            <strong>Preview.</strong> The <strong>HashiCorp Vault</strong> (or OpenBao) server that
+            <code>vault://</code> references are read from, and that the Secrets page writes to
+            when Vault is chosen there. Only KV mounts are used. Enable or disable the feature
+            with the Preview toggle.
             <a href="/docs/preview/vault" target="_blank"
                class="text-blue-600 hover:text-blue-800 underline">Guide</a>.
           </p>

@@ -1025,12 +1025,12 @@ def delete_wlc(ref: str) -> None:
     logger.info("WC: deleted secret %s", ref)
 
 
-# ── HashiCorp Vault (preview, read-only) ──────────────────────────────────────
+# ── HashiCorp Vault (preview) ─────────────────────────────────────────────────
 #
 # vault:// references into KV mounts. The client is services/vault_service; it refuses a
 # path on any engine but KV, because a credential engine behind a reference would issue
-# a credential on every resolution. No write, list, update or delete yet, so Vault is not
-# offered as a storage backend (api/secrets.py refuses it as one).
+# a credential on every resolution. A write creates a one-field secret under
+# secrets_vault_path and never overwrites one the dashboard did not write.
 
 def test_vault() -> dict:
     from . import vault_service
@@ -1045,6 +1045,31 @@ def read_vault(ref: str, vault_id: str | None = None) -> str:
 def describe_vault(ref: str, vault_id: str | None = None):
     from . import vault_service
     return vault_service.describe(ref, vault_id=vault_id)
+
+
+def write_vault(key: str, value: str) -> str:
+    from . import vault_service
+    return vault_service.write(key, value)
+
+
+def list_vault() -> list:
+    from . import vault_service
+    return vault_service.list_secrets()
+
+
+def delete_vault(ref: str) -> None:
+    from . import vault_service
+    vault_service.delete(ref)
+
+
+def update_vault(ref: str, value: str) -> str:
+    from . import vault_service
+    return vault_service.update(ref, value)
+
+
+def _vault_ref(key: str) -> str:
+    from . import vault_service
+    return vault_service.ref_for(key)
 
 
 # ── Dispatch table ────────────────────────────────────────────────────────────
@@ -1064,6 +1089,7 @@ _WRITE_FN = {
     "gcp_sm":          write_gcp_sm,
     "bt_secrets_safe": write_bt_secrets_safe,
     "wlc":             write_wlc,
+    "vault":           write_vault,
 }
 
 _READ_FN = {
@@ -1619,6 +1645,7 @@ _LIST_FN = {
     "gcp_sm":          list_gcp_sm,
     "bt_secrets_safe": list_bt_secrets_safe,
     "wlc":             list_wlc,
+    "vault":           list_vault,
     "database":        list_database,
 }
 
@@ -1628,6 +1655,7 @@ _DELETE_FN = {
     "gcp_sm":          delete_gcp_sm,
     "bt_secrets_safe": delete_bt_secrets_safe,
     "wlc":             delete_wlc,
+    "vault":           delete_vault,
     "database":        delete_database,
 }
 
@@ -1664,13 +1692,14 @@ _REF_FN = {
     "aws_sm":   _aws_secret_name,
     "azure_kv": _kv_name,
     "gcp_sm":   _gcp_secret_id,
+    "vault":    _vault_ref,
 }
 
 
 def ref_for(backend: str, key: str) -> str:
     """The backend-specific ref ``write_sync(backend, key, ...)`` would have returned.
 
-    Only for the three cloud stores, whose ref is derived from the key. The others
+    Only for the three cloud stores and Vault, whose ref is derived from the key. The others
     (`bt_secrets_safe`, `wlc`, `database`) return an id the backend mints, which no
     amount of local computation can reconstruct — they raise here rather than hand
     back a plausible-looking wrong answer.
@@ -1871,6 +1900,7 @@ _UPDATE_FN = {
     "gcp_sm":          update_gcp_sm,
     "bt_secrets_safe": update_bt_secrets_safe,
     "wlc":             update_wlc,
+    "vault":           update_vault,
     "database":        update_database,
 }
 

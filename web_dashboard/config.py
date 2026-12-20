@@ -1161,6 +1161,8 @@ class Settings(BaseSettings):
     vault_approle_mount: str = "approle"
     vault_approle_role_id: str = ""
     vault_approle_secret_id: str = ""  # encrypted at rest when set via the UI
+    # Where the Secrets page and migration write new secrets: KV mount + folder.
+    secrets_vault_path: str = "secret/dashboard"
     # Agent install and policy write on this install's own instance: the same values a POV
     # takes from its tenant (docs/design/epm-windows.md). None is a secret except the key.
     epmw_tenant_id: str = ""

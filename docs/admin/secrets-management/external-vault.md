@@ -19,7 +19,7 @@ by calling the vault API, caches the result for 5 minutes, and discards it.
 | **GCP Secret Manager** | `gcp_sm://` | The dashboard's service account: the stored key or its SPIFFE identity |
 | **BeyondTrust Secrets Safe** | `bt_safe://` | ps-cli credentials already configured in the dashboard |
 | **BeyondTrust Workload Credentials** | `wlc://` | Site ID, plus either a personal access token or the container's own Azure workload identity (see below) |
-| **HashiCorp Vault** (preview, read-only) | `vault://` | A token or AppRole. References resolve; migration into Vault is not built yet. See [HashiCorp Vault](../../preview/vault.md) |
+| **HashiCorp Vault** (preview) | `vault://` | A token or AppRole. See [HashiCorp Vault](../../preview/vault.md) |
 
 Each backend reuses the cloud provider credentials you have already entered —
 no additional IAM setup is needed beyond granting the existing SP / SA / IAM
@@ -127,6 +127,11 @@ roles/secretmanager.secretAccessor
 roles/secretmanager.secretVersionAdder
 ```
 Scoped to the specific secrets, or `roles/secretmanager.admin` on the project.
+
+**HashiCorp Vault:**
+A policy with `create`, `read` and `update` on `secret/data/dashboard/*`, and `read`,
+`list` and `delete` on `secret/metadata/dashboard/*` (or your path for new secrets). The
+full policy is in [HashiCorp Vault](../../preview/vault.md).
 
 **BeyondTrust Secrets Safe:**
 The API Registration needs **Secrets → Read** and **Secrets → Write** permissions

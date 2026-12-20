@@ -16,8 +16,10 @@ on every read and a dynamic engine would mint, and bill, a credential each time.
 ``#field`` picks one key of the secret. Without it the whole secret comes back as JSON,
 which is what the Secrets page's editor expects.
 
-**Read only in this slice.** The dashboard does not write to Vault yet, so Vault is not a
-storage backend or a migration target (``api/secrets.py`` refuses both).
+**Writes** (slice 2) put each dashboard secret in a one-field KV secret under
+``secrets_vault_path`` and never overwrite a secret the dashboard did not write: see
+"Writing" below. That makes Vault a storage backend, a migration target and a place for
+Windows administrator passwords like the other stores.
 
 **Sign-in.** ``token`` uses a stored token. ``approle`` logs in with a role id and a
 stored secret id, and caches the token it gets in this process until shortly before its
@@ -384,8 +386,9 @@ def _quote(path: str) -> str:
     return "/".join(quote(s, safe="") for s in path.split("/"))
 
 
-def _mount(addr: str, path: str) -> tuple:
-    """``(mount, kv_version, rest)`` for a full path; refuses anything but a KV mount."""
+def _mount(addr: str, path: str, *, root_ok: bool = False) -> tuple:
+    """``(mount, kv_version, rest)`` for a full path; refuses anything but a KV mount.
+    ``root_ok`` allows a path that is the mount itself (a listing's base)."""
     key = (addr, _cfg("vault_namespace"), path)
     now = time.monotonic()
     with _lock:
@@ -415,17 +418,21 @@ def _mount(addr: str, path: str) -> tuple:
         with _lock:
             _mounts[key] = (mount, version, now + _MOUNT_CACHE_S)
     rest = path[len(mount) + 1:] if path.startswith(mount + "/") else ""
-    if not mount or not rest:
+    if not mount or (not rest and not (root_ok and path == mount)):
         raise VaultError(f"{LABEL}: {path} names a mount, not a secret in it.")
     return mount, version, rest
 
 
-def _kv_read(addr: str, ref: str) -> tuple:
-    path, field = parse_ref(ref)
+def _data_path(mount: str, version: str, rest: str) -> str:
+    return (f"{_quote(mount)}/data/{_quote(rest)}" if version == "2"
+            else f"{_quote(mount)}/{_quote(rest)}")
+
+
+def _kv_get(addr: str, path: str, *, missing_ok: bool = False) -> tuple:
+    """``(data, current_version)`` of the secret at ``path``; ``(None, 0)`` when absent
+    and ``missing_ok``. ``current_version`` is 0 on KV v1, which has no versions."""
     mount, version, rest = _mount(addr, path)
-    api = (f"{_quote(mount)}/data/{_quote(rest)}" if version == "2"
-           else f"{_quote(mount)}/{_quote(rest)}")
-    resp = _authed("GET", addr, api, f"Reading {path}")
+    resp = _authed("GET", addr, _data_path(mount, version, rest), f"Reading {path}")
     if resp.status_code == 404:
         try:
             body = resp.json() or {}
@@ -434,15 +441,28 @@ def _kv_read(addr: str, ref: str) -> tuple:
         meta = ((body.get("data") or {}) if isinstance(body, dict) else {})
         meta = (meta.get("metadata") or {}) if isinstance(meta, dict) else {}
         if meta.get("deletion_time") or meta.get("destroyed"):
+            if missing_ok:
+                return None, int(meta.get("version") or 0)
             raise VaultError(f"{LABEL}: the latest version of {path} has been deleted.")
+        if missing_ok:
+            return None, 0
         raise VaultError(f"{LABEL}: no secret at {path}.")
     if resp.status_code >= 400:
         raise _fail(resp, f"Reading {path}")
-    data = (resp.json() or {}).get("data") or {}
+    body = (resp.json() or {}).get("data") or {}
+    current = 0
+    data = body
     if version == "2":
-        data = data.get("data") or {}
+        data = body.get("data") or {}
+        current = int((body.get("metadata") or {}).get("version") or 0)
     if not isinstance(data, dict):
         raise VaultError(f"{LABEL}: {path} did not hold a key/value secret.")
+    return data, current
+
+
+def _kv_read(addr: str, ref: str) -> tuple:
+    path, field = parse_ref(ref)
+    data, _ = _kv_get(addr, path)
     return path, field, data
 
 
@@ -491,6 +511,201 @@ def describe(ref: str, vault_id: Optional[str] = None) -> Optional[datetime]:
         return None
     data = (resp.json() or {}).get("data") or {}
     return _parse_time(data.get("updated_time") or data.get("created_time"))
+
+
+# ── Writing (the Secrets page and migration) ──────────────────────────────────
+#
+# The dashboard writes each of its own secrets as a one-field KV secret,
+# ``<secrets_vault_path>/<key>`` with the value under ``value``, and stores the reference
+# ``vault://<path>/<key>#value``. Writes go only to KV mounts (``_mount`` refuses the
+# rest), and never over a secret the dashboard did not write: one that holds any field
+# but ``value`` is refused. A secret in the dashboard's shape is replaced, since a
+# fixed-name secret (an adapter's token) is written again when the adapter is paired
+# again; on KV v2 the old value stays as an earlier version. Every KV v2 write uses
+# check-and-set at the version the dashboard read (0 for a new secret), so a change made
+# in Vault meanwhile is refused rather than lost. KV v1 has no check-and-set: the same
+# rules are applied by reading first, which leaves a short race.
+
+WRITE_FIELD = "value"
+DEFAULT_PATH = "secret/dashboard"
+_CAS_MISMATCH = "check-and-set parameter did not match"
+
+
+def base_path() -> str:
+    """Where new secrets are written, mount included; checked like a reference path."""
+    raw = (_cfg("secrets_vault_path") or DEFAULT_PATH).strip().strip("/")
+    return valid_base_path(raw)
+
+
+def valid_base_path(raw: str) -> str:
+    raw = (raw or "").strip().strip("/")
+    if not raw:
+        raise VaultError("The Vault path for new secrets is blank; set one such as "
+                         "secret/dashboard.")
+    for seg in raw.split("/"):
+        if seg in (".", "..") or not _SEGMENT_RE.match(seg):
+            raise VaultError("The Vault path for new secrets may hold only letters, digits "
+                             "and . _ @ : + = , ~ - between slashes.")
+    return raw
+
+
+def _key_path(key: str) -> str:
+    key = (key or "").strip().strip("/")
+    segs = key.split("/") if key else []
+    if not segs or any(s in (".", "..") or not _SEGMENT_RE.match(s) for s in segs):
+        raise VaultError("A secret name may hold only letters, digits and . _ @ : + = , ~ -.")
+    return f"{base_path()}/{key}"
+
+
+def ref_for(key: str) -> str:
+    """The reference :func:`write` returns for ``key``, without the ``vault://`` prefix."""
+    return f"{_key_path(key)}#{WRITE_FIELD}"
+
+
+def _need_writes() -> str:
+    if not enabled():
+        raise VaultError(f"{LABEL} is a preview feature and is turned off.")
+    return _addr_for(None)
+
+
+def _put(addr: str, path: str, data: dict, cas: Optional[int], what: str) -> None:
+    mount, version, rest = _mount(addr, path)
+    body: dict = {"data": data} if version == "2" else dict(data)
+    if version == "2" and cas is not None:
+        body["options"] = {"cas": cas}
+    resp = _authed("POST", addr, _data_path(mount, version, rest), what, body=body)
+    if resp.status_code < 400:
+        return
+    if resp.status_code == 400 and _CAS_MISMATCH in _errors(resp):
+        raise VaultError(
+            f"{LABEL}: {path} changed in Vault after the dashboard read it, so the write was "
+            "refused. Reload it and try again.")
+    if resp.status_code == 403:
+        raise VaultError(
+            f"{LABEL}: {what.lower()} was refused (HTTP 403). The token's policy needs "
+            f"create and update on {mount}/{'data/' if version == '2' else ''}{rest}.")
+    raise _fail(resp, what)
+
+
+def write(key: str, value: str) -> str:
+    """Create ``<secrets_vault_path>/<key>`` holding ``value``; return its reference."""
+    addr = _need_writes()
+    path = _key_path(key)
+    want = {WRITE_FIELD: value}
+    existing, ver = _kv_get(addr, path, missing_ok=True)
+    if existing is None and ver:
+        raise VaultError(
+            f"{LABEL}: {path} exists in Vault with its latest version deleted. Undelete it, "
+            "or delete it permanently (vault kv metadata delete), before writing here.")
+    if existing is not None:
+        if existing == want:
+            return f"{path}#{WRITE_FIELD}"
+        # A fixed-name secret (an adapter's token, say) is written again with a new value
+        # when the adapter is paired again, as every backend allows. Only a secret in the
+        # dashboard's own shape, the one field `value`, is replaced; on KV version 2 the
+        # old value stays as an earlier version. Anything else belongs to someone else.
+        if set(existing) != {WRITE_FIELD}:
+            raise VaultError(
+                f"{LABEL}: {path} already exists in Vault with other fields "
+                f"({', '.join(sorted(existing))}). The dashboard does not overwrite a secret "
+                "it did not write; remove it in Vault or change the path for new secrets.")
+    try:
+        _put(addr, path, want, ver if existing is not None else 0, f"Writing {path}")
+    except VaultError as exc:
+        if "changed in Vault" not in str(exc):
+            raise
+        # Created or changed between the read and the write: the check-and-set caught it.
+        raise VaultError(f"{LABEL}: {path} changed in Vault while the dashboard was "
+                         "writing it; nothing was overwritten. Try again.") from exc
+    logger.info("Vault: %s secret %s", "replaced" if existing is not None else "wrote", path)
+    return f"{path}#{WRITE_FIELD}"
+
+
+def update(ref: str, value: str) -> str:
+    """Write ``value`` to the secret already at ``ref``. With ``#field`` only that field
+    changes; without one, ``value`` is a JSON object that replaces the secret's fields."""
+    addr = _need_writes()
+    path, field = parse_ref(ref)
+    data, current = _kv_get(addr, path)
+    if field:
+        new = dict(data)
+        new[field] = value
+    else:
+        try:
+            new = json.loads(value)
+        except ValueError:
+            new = None
+        if not isinstance(new, dict) or not all(isinstance(k, str) for k in new):
+            raise VaultError(f"{LABEL}: {path} is a whole secret, so its new value must be a "
+                             'JSON object of fields, such as {"password": "…"}.')
+    _put(addr, path, new, current or None, f"Updating {path}")
+    logger.info("Vault: updated secret %s", path)
+    return ref
+
+
+def delete(ref: str) -> None:
+    """Delete the secret at ``ref``, every version of it on KV v2. A ``#field`` reference
+    deletes the secret only when that is its one field, never a secret holding others."""
+    addr = _need_writes()
+    path, field = parse_ref(ref)
+    data, ver = _kv_get(addr, path, missing_ok=True)
+    if data is None and not ver:
+        return
+    if field and data is not None and set(data) - {field}:
+        raise VaultError(f"{LABEL}: {path} holds other fields besides '{field}', so it was "
+                         "not deleted. Delete it in Vault if that is what you want.")
+    mount, version, rest = _mount(addr, path)
+    api = (f"{_quote(mount)}/metadata/{_quote(rest)}" if version == "2"
+           else f"{_quote(mount)}/{_quote(rest)}")
+    resp = _authed("DELETE", addr, api, f"Deleting {path}")
+    if resp.status_code == 403:
+        raise VaultError(
+            f"{LABEL}: deleting {path} was refused (HTTP 403). The token's policy needs "
+            f"delete on {mount}/{'metadata/' if version == '2' else ''}{rest}.")
+    if resp.status_code >= 400:
+        raise _fail(resp, f"Deleting {path}")
+    logger.info("Vault: deleted secret %s", path)
+
+
+_LIST_MAX = 500
+_LIST_DEPTH = 6
+
+
+def list_secrets() -> list:
+    """The secrets under the path for new secrets, folders followed, at most 500."""
+    addr = _need_writes()
+    base = base_path()
+    mount, version, rest = _mount(addr, base, root_ok=True)
+    out: list = []
+    pending = [(rest, 0)]
+    while pending and len(out) < _LIST_MAX:
+        folder, depth = pending.pop(0)
+        api = (f"{_quote(mount)}/metadata/" if version == "2" else f"{_quote(mount)}/")
+        if folder:
+            api += f"{_quote(folder)}/"
+        resp = _authed("LIST", addr, api, f"Listing {mount}/{folder}")
+        if resp.status_code == 404:
+            continue
+        if resp.status_code == 403:
+            raise VaultError(
+                f"{LABEL}: listing {mount}/{folder} was refused (HTTP 403). The token's "
+                f"policy needs list on {mount}/{'metadata/' if version == '2' else ''}"
+                f"{folder}.")
+        if resp.status_code >= 400:
+            raise _fail(resp, f"Listing {mount}/{folder}")
+        for key in ((resp.json() or {}).get("data") or {}).get("keys") or []:
+            key = str(key)
+            child = f"{folder}/{key}".strip("/") if folder else key.strip("/")
+            if key.endswith("/"):
+                if depth + 1 < _LIST_DEPTH:
+                    pending.append((child, depth + 1))
+                continue
+            full = f"{mount}/{child}"
+            out.append({"name": full[len(base) + 1:] if full.startswith(base + "/") else full,
+                        "description": "", "updated_at": "", "ref": full})
+            if len(out) >= _LIST_MAX:
+                break
+    return out
 
 
 # ── Test ──────────────────────────────────────────────────────────────────────
