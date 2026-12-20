@@ -1165,6 +1165,16 @@ class Settings(BaseSettings):
     vault_jwt_mount: str = "jwt"     # the JWT auth method's mount
     vault_jwt_role: str = ""         # the role on it that trusts the dashboard's SPIFFE ID
     vault_jwt_audience: str = ""     # the aud of vault.jwt; blank = the Vault address
+    # Dynamic AWS / Azure credentials from Vault's secrets engines, as the issuer for
+    # workload_credential_lease instead of Workload Credentials (one issuer per cloud).
+    vault_aws_dynamic_enabled: bool = False
+    vault_aws_mount: str = "aws"
+    vault_aws_role: str = ""            # an assumed_role or federation_token role
+    vault_aws_readonly_role: str = ""   # optional: the everyday lease; blank = vault_aws_role
+    vault_azure_dynamic_enabled: bool = False
+    vault_azure_mount: str = "azure"
+    vault_azure_role: str = ""
+    vault_azure_readonly_role: str = ""
     # Where the Secrets page and migration write new secrets: KV mount + folder.
     secrets_vault_path: str = "secret/dashboard"
     # Agent install and policy write on this install's own instance: the same values a POV

@@ -1407,6 +1407,15 @@ class VaultFeatureConfig(BaseModel):
     vault_jwt_mount: str = "jwt"
     vault_jwt_role: str = ""
     vault_jwt_audience: str = ""
+    # Dynamic cloud credentials for workload_credential_lease (slice 4).
+    vault_aws_dynamic_enabled: bool = False
+    vault_aws_mount: str = "aws"
+    vault_aws_role: str = ""
+    vault_aws_readonly_role: str = ""
+    vault_azure_dynamic_enabled: bool = False
+    vault_azure_mount: str = "azure"
+    vault_azure_role: str = ""
+    vault_azure_readonly_role: str = ""
 
 
 class PovUiRobotFeatureConfig(BaseModel):
@@ -2772,6 +2781,14 @@ def _write_feature(feature: str, payload_dict: dict, touched: set | None = None)
             vault_service.reset()
         except Exception:
             logger.warning("Vault: could not clear its caches after a settings change.")
+        # The dynamic AWS and Azure settings live here too, so a save can reroute a cloud's
+        # leases or fix the role that was failing: as for Workload Credentials above.
+        try:
+            from ..services import workload_credential_lease
+            workload_credential_lease.invalidate()
+            workload_credential_lease.clear_backoff()
+        except Exception:
+            logger.warning("Vault: could not clear the lease backoff after a settings change.")
 
     if feature == "bt_platform_identity":
         # The memo is keyed on platform|audience|client id, but a changed service
@@ -2801,7 +2818,7 @@ def _guard_vault(filtered: dict) -> None:
     stored as a ``vault://`` reference is refused here as well as at read time: it would
     ask Vault for the key to Vault.
     """
-    from ..services import vault_service
+    from ..services import config_service, vault_service
     try:
         if filtered.get("vault_addr"):
             filtered["vault_addr"] = vault_service.normalize_addr(filtered["vault_addr"])
@@ -2819,13 +2836,30 @@ def _guard_vault(filtered: dict) -> None:
             raise HTTPException(status_code=400, detail="The Vault namespace may hold only "
                                 "letters, digits, dots, dashes, underscores and slashes.")
         filtered["vault_namespace"] = ns
-    for key, label in (("vault_approle_mount", "AppRole"), ("vault_jwt_mount", "JWT")):
+    for key, label in (("vault_approle_mount", "AppRole"), ("vault_jwt_mount", "JWT"),
+                       ("vault_aws_mount", "AWS"), ("vault_azure_mount", "Azure")):
         if key in filtered:
             mount = str(filtered[key] or "").strip().strip("/")
             if mount and not vault_service.valid_mount(mount):
                 raise HTTPException(status_code=400, detail=f"The {label} mount may hold only "
                                     "letters, digits, dots, dashes, underscores and slashes.")
             filtered[key] = mount
+    for cloud in vault_service.DYNAMIC_CLOUDS:
+        for key in (f"vault_{cloud}_role", f"vault_{cloud}_readonly_role"):
+            if key in filtered:
+                role = str(filtered[key] or "").strip()
+                if role and not vault_service.valid_role(role):
+                    raise HTTPException(status_code=400, detail=f"The Vault {cloud.upper()} "
+                                        "role is a role name: letters, digits and . _ - only.")
+                filtered[key] = role
+        if filtered.get(f"vault_{cloud}_dynamic_enabled") and (
+                config_service.get_bool("workload_credentials_enabled")
+                and config_service.get_bool(f"wlc_{cloud}_enabled")):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{cloud.upper()} already takes its credentials from BeyondTrust "
+                       "Workload Credentials. Turn that off on the Workload Credentials "
+                       "panel first; a cloud has one issuer.")
     if "vault_jwt_audience" in filtered:
         aud = str(filtered["vault_jwt_audience"] or "").strip()
         if any(c.isspace() for c in aud) or len(aud) > 512:
@@ -3309,16 +3343,18 @@ _PREVIEW_FLAGS = {
         "Privilege Management for Windows instance, over its Management API, with an API "
         "account you create in its console. Can also install the agent on a synced Windows VM "
         "and add an application to one policy, once configured. Administrators only."),
-    # Preview because keyless sign-in and dynamic credentials are still to come
-    # (docs/design/identity-and-platform-gaps.md §3.2), and namespaces have not run against
-    # Vault Enterprise. Off means a vault:// reference does not resolve, Vault is not
-    # offered as a secrets backend, and nothing calls Vault.
+    # Preview because namespaces have not run against Vault Enterprise, and dynamic cloud
+    # credentials have run only against a mock of the AWS and Azure engines
+    # (docs/design/identity-and-platform-gaps.md §3.2). Off means a vault:// reference does
+    # not resolve, Vault is not offered as a secrets backend or a lease issuer, and nothing
+    # calls Vault.
     "vault_enabled": (
         "HashiCorp Vault",
         "Preview. Resolve vault:// references to secrets in HashiCorp Vault KV mounts, and "
         "use Vault as a secrets backend the Secrets page can write to and migrate into, "
-        "signing in with a token, AppRole or the dashboard's own SPIFFE identity. Only KV "
-        "mounts are used: a path on a "
+        "signing in with a token, AppRole or the dashboard's own SPIFFE identity. AWS and "
+        "Azure can take short-lived credentials from Vault's secrets engines. A vault:// "
+        "reference reads only KV mounts: a path on a "
         "credential engine is refused."),
     "netcell_enabled": (
         "Network Demo Cell",

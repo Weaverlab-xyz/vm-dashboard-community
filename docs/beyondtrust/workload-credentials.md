@@ -52,6 +52,7 @@ selects its own:
 | **Static** (default) | encrypted `app_config`, or an external vault reference | nothing — no BeyondTrust licence |
 | **Static + Entitle machine gate** | the same key, privilege elevated per operation | an Entitle tenant + agent |
 | **Dynamic (WC)** | nothing standing — minted per lease | a Pathfinder site with WC enabled |
+| **Dynamic (Vault)**, preview | the same lease store, issued by Vault's AWS or Azure engine | a HashiCorp Vault; see [HashiCorp Vault](../preview/vault.md#dynamic-aws-and-azure-credentials) |
 
 Turning WC on is what *unlocks* retiring **your** static credentials. It never
 retires them for anyone else, and never as a side effect of an upgrade. See

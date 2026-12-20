@@ -117,6 +117,69 @@
             Either secret may be a reference into another backend (<code>aws_sm://…</code>), but
             not a <code>vault://</code> one: that would ask Vault for the key to Vault.
           </p>
+          <div class="border-t border-gray-200 pt-4 space-y-3">
+            <div>
+              <p class="text-sm font-medium text-gray-700">Dynamic cloud credentials</p>
+              <p class="text-[11px] text-gray-400 mt-1">
+                Short-lived AWS and Azure credentials from Vault's AWS and Azure secrets
+                engines, instead of a stored key. The dashboard keeps one lease per cloud,
+                shared by every process, and issues a new one only when it is due. A cloud
+                has one issuer: turn Workload Credentials off for it first.
+              </p>
+            </div>
+            <div class="space-y-2">
+              <label class="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" x-model="panelCfg.vault_aws_dynamic_enabled" class="rounded border-gray-300 text-blue-600">
+                AWS credentials from Vault
+              </label>
+              <div x-show="panelCfg.vault_aws_dynamic_enabled" x-cloak class="pl-6 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[11px] text-gray-600 mb-0.5">Mount</label>
+                  <input type="text" x-model="panelCfg.vault_aws_mount" placeholder="aws"
+                         class="w-full border border-gray-300 rounded-lg px-2 py-1 text-sm font-mono">
+                </div>
+                <div>
+                  <label class="block text-[11px] text-gray-600 mb-0.5">Role (jobs)</label>
+                  <input type="text" x-model="panelCfg.vault_aws_role" placeholder="dashboard-sts"
+                         class="w-full border border-gray-300 rounded-lg px-2 py-1 text-sm font-mono">
+                </div>
+                <div>
+                  <label class="block text-[11px] text-gray-600 mb-0.5">Read-only role <span class="text-gray-400">(optional)</span></label>
+                  <input type="text" x-model="panelCfg.vault_aws_readonly_role"
+                         class="w-full border border-gray-300 rounded-lg px-2 py-1 text-sm font-mono">
+                </div>
+              </div>
+            </div>
+            <div class="space-y-2">
+              <label class="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" x-model="panelCfg.vault_azure_dynamic_enabled" class="rounded border-gray-300 text-blue-600">
+                Azure credentials from Vault
+              </label>
+              <div x-show="panelCfg.vault_azure_dynamic_enabled" x-cloak class="pl-6 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[11px] text-gray-600 mb-0.5">Mount</label>
+                  <input type="text" x-model="panelCfg.vault_azure_mount" placeholder="azure"
+                         class="w-full border border-gray-300 rounded-lg px-2 py-1 text-sm font-mono">
+                </div>
+                <div>
+                  <label class="block text-[11px] text-gray-600 mb-0.5">Role (jobs)</label>
+                  <input type="text" x-model="panelCfg.vault_azure_role" placeholder="dashboard-sp"
+                         class="w-full border border-gray-300 rounded-lg px-2 py-1 text-sm font-mono">
+                </div>
+                <div>
+                  <label class="block text-[11px] text-gray-600 mb-0.5">Read-only role <span class="text-gray-400">(optional)</span></label>
+                  <input type="text" x-model="panelCfg.vault_azure_readonly_role"
+                         class="w-full border border-gray-300 rounded-lg px-2 py-1 text-sm font-mono">
+                </div>
+              </div>
+            </div>
+            <p class="text-[11px] text-gray-400">
+              AWS: an <code>assumed_role</code> or <code>federation_token</code> role; an
+              <code>iam_user</code> role is refused. Azure: the tenant is the one in the Azure
+              settings. The policy needs <code>read</code> on <code>&lt;mount&gt;/creds/&lt;role&gt;</code>
+              and <code>update</code> on <code>sys/leases/revoke</code>.
+            </p>
+          </div>
           <div>
             <div class="flex items-center gap-2">
               <button type="button" @click="testVaultConnection()" :disabled="vaultTest.running"
