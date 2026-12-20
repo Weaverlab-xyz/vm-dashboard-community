@@ -13,8 +13,9 @@ holds accepts the token. Which jobs get in is decided by the trust's condition o
 spot: `repo:my-org/*` lets in every repository in the organisation, and a role with no `sub`
 condition lets in any repository on github.com.
 
-This page lists those trusts and how wide each one is. It is read-only: nothing on the page,
-or behind it, changes a trust policy.
+This page lists those trusts and how wide each one is. Discovery is read-only: nothing on the
+page, or behind it, changes a trust policy that already exists. A second, separate opt-in lets
+administrators [create a narrow AWS role](#creating-a-narrow-aws-role) for one pipeline.
 
 ## What it lists
 
@@ -103,11 +104,86 @@ Results are cached for 60 seconds per card. At most 2,000 AWS roles, 500 app reg
 listing was capped. The app registration and managed identity cards cost one call per
 identity.
 
+## Creating a narrow AWS role
+
+**Off by default** (`pipeline_trust_writes_enabled`), separately from the page itself. Turn it
+on under Settings → *CI/CD workload identity*. The section *AWS: narrow roles built here* then
+shows a **New role** form.
+
+A role built here trusts **one repository and one branch**, or one repository and one GitHub
+environment, and nothing wider. It holds the one managed policy you name. The form asks for:
+
+| Field | Accepts |
+|---|---|
+| Platform | GitHub Actions or GitLab (gitlab.com) |
+| Repository | `owner/name` on GitHub; `group/project` or `group/subgroup/project` on GitLab |
+| Branch or environment | A branch name, such as `main` or `release/2.1`; or, on GitHub only, an environment name, such as `prod` |
+| Policy ARN | A managed policy ARN, such as `arn:aws:iam::aws:policy/ReadOnlyAccess` or one of your own |
+
+The trust policy matches the subject with `StringEquals`, so no character in it is a wildcard:
+
+```json
+{"Version": "2012-10-17", "Statement": [{
+  "Effect": "Allow",
+  "Principal": {"Federated": "arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"},
+  "Action": "sts:AssumeRoleWithWebIdentity",
+  "Condition": {"StringEquals": {
+    "token.actions.githubusercontent.com:sub": "repo:my-org/app:ref:refs/heads/main",
+    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"}}}]}
+```
+
+A GitLab role's subject is `project_path:group/project:ref_type:branch:ref:main` and its
+audience is `https://gitlab.com`. The role's maximum session is one hour. The workflow then
+assumes the role ARN the table shows, for example with `aws-actions/configure-aws-credentials`
+and `role-to-assume`.
+
+What it refuses, before anything is sent to AWS:
+- A wildcard (`*`, `?`), `..` or a trailing `/` anywhere in the repository or branch, or a
+  repository that is not exactly `owner/name` (on GitLab, at least `group/project`).
+- `AdministratorAccess` and `IAMFullAccess`: a pipeline that can rewrite IAM can grant itself
+  anything, which defeats a narrow trust.
+- Creating anything when this instance would stamp no auto-delete timer. The role is an
+  inventory resource (kind *CI/CD Pipeline Role*) and the
+  [auto-delete reaper](../profiles/pov/lifecycle.md#the-auto-delete-timer) deletes it when it
+  expires, so `resource_expiry_enabled` must be on with a non-zero
+  `resource_expiry_default_hours`.
+
+And in AWS:
+- **It never creates or changes the OIDC provider.** Every role in the account shares it, so
+  the role is refused if the account has no provider for the issuer, or the provider does not
+  list the audience (`sts.amazonaws.com` for GitHub, `https://gitlab.com` for GitLab). Create
+  or fix it once in IAM (Identity providers).
+- **It never adopts.** The role is named `ci-<repository>-<id>`. If a role of that name
+  already exists, the job fails and leaves it alone.
+- **It checks its own work.** The finished trust policy must read *One branch or environment*
+  to the same test the discovery card uses, or nothing is created.
+- If attaching the policy fails, the half-built role is deleted.
+
+Every role carries the dashboard's `managed-by` tag and a `dashboard-pipeline-role` tag naming
+its row. **Delete** (and the reaper) removes only a role carrying that row's tag: a role of
+the same name without it is left alone. Deleting detaches its policies, deletes inline
+policies and removes it from instance profiles first. Delete stays available with creation
+turned off, so turning it off strands nothing.
+
+Create and delete run as background jobs (type `pipeline_role`) and show on the Jobs page.
+A failed create leaves the row as *failed* with the reason, and Delete still works on it.
+
+The dashboard's AWS identity needs, besides the read permissions above:
+
+| For | Permissions |
+|---|---|
+| Create | `iam:CreateRole`, `iam:TagRole`, `iam:AttachRolePolicy`, `iam:DeleteRole` (to undo a failed attach) |
+| Delete | `iam:ListRoleTags`, `iam:ListAttachedRolePolicies`, `iam:DetachRolePolicy`, `iam:ListRolePolicies`, `iam:DeleteRolePolicy`, `iam:ListInstanceProfilesForRole`, `iam:RemoveRoleFromInstanceProfile`, `iam:DeleteRole` |
+
+To keep the dashboard from building roles that can do more than you intend, scope its
+`iam:AttachRolePolicy` with an `iam:PolicyARN` condition and its `iam:CreateRole` to
+`arn:aws:iam::<account>:role/ci-*`.
+
 ## What it does not do
 
-- It does not change, narrow or delete a trust. Creating a narrow trust is a later slice,
-  behind its own opt-in.
+- It does not change, narrow or delete a trust it did not build.
+- It does not create Azure federated credentials or GCP pool providers yet.
 - It does not read what a role can do once assumed, only who can assume it.
 - **Unverified:** the AWS, Microsoft Graph, ARM and GCP IAM calls and response shapes follow
-  the providers' documentation and are tested on sample data only. Nothing has run against a
-  real account.
+  the providers' documentation and are tested on sample data and a fake IAM client only.
+  Nothing has run against a real account, including role creation and deletion.

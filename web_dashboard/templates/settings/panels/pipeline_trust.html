@@ -1,0 +1,34 @@
+{# Settings slide-over panel "pipeline_trust". Included by settings.html inside settingsPage(); the state it binds (panelCfg, panelOpen, …) lives in that page's script. #}
+      <template x-if="panel?.key === 'pipeline_trust' && !panelLoading">
+        <div class="space-y-4">
+          <p class="text-sm text-gray-500">
+            <strong>Preview.</strong> The CI/CD trust page lists which pipelines your clouds
+            trust, read-only. Enable or disable the page with the Preview toggle.
+          </p>
+          <div class="space-y-2">
+            <label class="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" x-model="panelCfg.pipeline_trust_writes_enabled" class="rounded border-gray-300 text-blue-600">
+              Let administrators create narrow AWS roles for one pipeline
+            </label>
+            <p class="text-[11px] text-gray-400">
+              A role trusts one repository and one branch (or GitHub environment) and holds one
+              managed policy. It is created in the account the dashboard's AWS identity reaches,
+              uses that account's existing GitHub or GitLab OIDC provider, and carries an
+              auto-delete timer, so <strong>resource_expiry_enabled</strong> must be on. Besides the
+              read permissions the page already needs, the dashboard's identity needs
+              <code class="bg-gray-100 px-1 rounded">iam:CreateRole</code>,
+              <code class="bg-gray-100 px-1 rounded">iam:TagRole</code>,
+              <code class="bg-gray-100 px-1 rounded">iam:AttachRolePolicy</code> and
+              <code class="bg-gray-100 px-1 rounded">iam:DeleteRole</code>; to delete, also
+              <code class="bg-gray-100 px-1 rounded">iam:ListRoleTags</code>,
+              <code class="bg-gray-100 px-1 rounded">iam:ListAttachedRolePolicies</code>,
+              <code class="bg-gray-100 px-1 rounded">iam:DetachRolePolicy</code>,
+              <code class="bg-gray-100 px-1 rounded">iam:ListRolePolicies</code>,
+              <code class="bg-gray-100 px-1 rounded">iam:DeleteRolePolicy</code>,
+              <code class="bg-gray-100 px-1 rounded">iam:ListInstanceProfilesForRole</code> and
+              <code class="bg-gray-100 px-1 rounded">iam:RemoveRoleFromInstanceProfile</code>.
+              See <a href="/docs/preview/pipeline-trust" class="text-blue-600 hover:underline">the guide</a>.
+            </p>
+          </div>
+        </div>
+      </template>

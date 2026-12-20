@@ -41,7 +41,7 @@ from .models.identity import (  # noqa: E402,F401  (re-exported: callers import 
     User, Fido2Credential, PersonalAccessToken,
     OAuthClient, ExternalWorkloadIdentity, RunnerCredentialGrant,
     SpiffeTrustDomain, SpireAdminCall, SpireAdminRelay,
-    LoginAttempt,
+    LoginAttempt, PipelineRole,
 )
 
 from .models.operations import (  # noqa: E402,F401  (re-exported: callers import these from web_dashboard.database)

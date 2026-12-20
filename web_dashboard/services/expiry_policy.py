@@ -100,8 +100,14 @@ _DESTROY_FOR = {
 # but an operator may set one, and a timer that exists must be honoured. Its teardown is
 # the same `directory_decommission` the Destroy button runs, which refuses while any
 # dashboard VM is still joined; a registered directory is never reaped (source rule).
+#
+# "pipelinerole" is an IAM role built for one CI/CD pipeline (pipeline_role_service). It bills
+# nothing; what a forgotten one leaves behind is a standing trust that lets a repository's
+# pipeline into the account for as long as the role exists, which is the thing the feature
+# was built to avoid. It is never created without a timer, and its teardown deletes the
+# role, which ends the trust.
 REAPABLE_KINDS = ("vm", "database", "k8s", "pov", "certlab", "spirelab", "workloadk8s",
-                  "workloadcloud", "directory")
+                  "workloadcloud", "directory", "pipelinerole")
 
 # Clouds whose VM teardown is a claimable job (the keys of _DESTROY_FOR, as inventory
 # `cloud` values).
@@ -151,6 +157,10 @@ _REAPABLE_STATES = {
     # may still have produced a lease the response never reached us with, and the teardown
     # can only revoke a lease it knows the id of.
     "workloadcloud": frozenset({"registered", "issued"}),
+    # pipeline_role_service marks a created role "active". "failed" is excluded for the
+    # siblings' reason: a failed create was rolled back or never started, and a failed
+    # delete needs a human to see why the role was left (often: it was not ours).
+    "pipelinerole": frozenset({"active"}),
     # k8s_service lands a finished provision on "registered", and the management-plane
     # path also produces "managed" / "awaiting_agent".
     # "stopped" for the database's reason above.
