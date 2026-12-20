@@ -66,6 +66,7 @@ _BOOTSTRAP_BLOCKLIST: dict[str, frozenset[str]] = {
     "wlc":             frozenset({"wlc_pat"}),
     # The dashboard signs in to Vault with one of these; inside Vault they would be the key
     # to Vault stored in Vault. vault_service refuses such a reference by name as well.
+    # Conditional like wlc_pat: on jwt sign-in nothing reads them.
     "vault":           frozenset({"vault_token", "vault_approle_secret_id"}),
 }
 
@@ -73,7 +74,8 @@ _BOOTSTRAP_BLOCKLIST: dict[str, frozenset[str]] = {
 def _bootstrap_blocked(target_backend: str) -> frozenset[str]:
     """The entries of ``_BOOTSTRAP_BLOCKLIST`` that actually apply right now.
 
-    Static for every backend but one. Workload Credentials has two auth modes and
+    Static for every backend but two. HashiCorp Vault on ``jwt`` sign-in reads neither
+    stored secret, so both migrate. Workload Credentials has two auth modes and
     only the first one stores anything: on ``pat`` the dashboard authenticates with
     a stored token, so that token is a genuine bootstrap credential; on ``entra`` it
     mints a short-lived Entra token from the container's own managed identity and
@@ -87,6 +89,10 @@ def _bootstrap_blocked(target_backend: str) -> frozenset[str]:
     when the worker booted.
     """
     blocked = _BOOTSTRAP_BLOCKLIST.get(target_backend, frozenset())
+    if target_backend == "vault":
+        from ..services import vault_service
+        if vault_service.auth_mode() == vault_service.AUTH_JWT:
+            return frozenset()
     if target_backend == "wlc" and "wlc_pat" in blocked:
         from ..services import workload_credentials_service as wlc
         if wlc.auth_mode() == wlc.AUTH_MODE_WORKLOAD:

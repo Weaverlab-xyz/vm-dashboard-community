@@ -153,6 +153,10 @@
                 <input type="checkbox" x-model="panelCfg.dashboard_spiffe_aud_wlc" class="rounded border-gray-300 text-blue-600">
                 Workload Credentials <span class="text-[11px] text-gray-500">its identity audience → <span class="font-mono">wlc.jwt</span></span>
               </label>
+              <label class="flex items-center gap-2 text-sm text-gray-700">
+                <input type="checkbox" x-model="panelCfg.dashboard_spiffe_aud_vault" class="rounded border-gray-300 text-blue-600">
+                HashiCorp Vault <span class="text-[11px] text-gray-500">its JWT audience, else its address → <span class="font-mono">vault.jwt</span></span>
+              </label>
               <div>
                 <label class="block text-xs text-gray-700 mb-1">GCP workload identity provider <span class="text-gray-400">→ gcp.jwt</span></label>
                 <input type="text" x-model="panelCfg.dashboard_spiffe_aud_gcp"

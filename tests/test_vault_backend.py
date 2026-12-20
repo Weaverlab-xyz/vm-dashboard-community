@@ -478,7 +478,7 @@ def test_the_settings_panel_checks_what_it_stores():
         assert config_service.get("vault_auth_mode") == "approle"
         assert config_service.get("vault_namespace") == "admin"
         for kw, text in (({"vault_addr": "http://vault"}, "https://"),
-                         ({"vault_auth_mode": "userpass"}, "token or approle"),
+                         ({"vault_auth_mode": "userpass"}, "token, approle or jwt"),
                          ({"vault_namespace": "a b"}, "namespace"),
                          ({"vault_token": "vault://secret/x#y",
                            "_secrets_touched": ["vault_token"]}, "vault:// reference")):

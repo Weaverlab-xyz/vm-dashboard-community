@@ -22,10 +22,13 @@ which is what the Secrets page's editor expects.
 Windows administrator passwords like the other stores.
 
 **Sign-in.** ``token`` uses a stored token. ``approle`` logs in with a role id and a
-stored secret id, and caches the token it gets in this process until shortly before its
-lease ends; a 403 drops the cached token and logs in once more. Both stored values are
-read through config_service, so they may live in another backend, but never in Vault
-itself (that would ask Vault for the key to Vault): such a reference is refused by name.
+stored secret id. ``jwt`` stores nothing: it logs in to Vault's JWT auth method with
+``vault.jwt``, the JWT-SVID the dashboard keeps for itself (``dashboard_identity``, with the
+Vault audience ticked), which Vault checks against the dashboard's published JWKS. AppRole
+and JWT cache the token they get in this process until shortly before its lease ends; a
+403 drops it and logs in once more. The stored values are read through config_service,
+so they may live in another backend, but never in Vault itself (that would ask Vault for
+the key to Vault): such a reference is refused by name.
 
 **The address** is set by an administrator. It must be HTTPS and not this machine, a
 link-local address (cloud metadata) or an unroutable one. Private addresses are allowed,
@@ -37,6 +40,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import os
 import re
 import ssl
 import threading
@@ -56,7 +60,12 @@ PREFIX = "vault://"
 ENABLED = "vault_enabled"
 AUTH_TOKEN = "token"
 AUTH_APPROLE = "approle"
-AUTH_MODES = (AUTH_TOKEN, AUTH_APPROLE)
+AUTH_JWT = "jwt"
+AUTH_MODES = (AUTH_TOKEN, AUTH_APPROLE, AUTH_JWT)
+# Modes that log in and cache the token they get, rather than using a stored one.
+_LOGIN_MODES = (AUTH_APPROLE, AUTH_JWT)
+# The file dashboard_identity keeps for the Vault audience, in its token directory.
+JWT_TOKEN_NAME = "vault.jwt"
 SECRET_FIELDS = ("vault_token", "vault_approle_secret_id")
 
 # Engines a reference must never reach: they issue a credential per read.
@@ -102,6 +111,27 @@ def _cfg(key: str, default: str = "") -> str:
 
 def auth_mode() -> str:
     return (_cfg("vault_auth_mode") or AUTH_TOKEN).lower()
+
+
+def valid_mount(mount: str) -> bool:
+    return bool(_MOUNT_RE.match(mount)) and ".." not in mount.split("/")
+
+
+def jwt_audience() -> str:
+    """The ``aud`` of ``vault.jwt``: the setting, else the Vault address, so a token minted
+    for this Vault names it and no other Vault's role can be bound to accept it by default."""
+    return _cfg("vault_jwt_audience") or _cfg("vault_addr")
+
+
+def _identity_ready() -> bool:
+    from . import dashboard_identity
+    return dashboard_identity.enabled() and config_service.get_bool(
+        dashboard_identity.AUD_VAULT)
+
+
+def jwt_token_path() -> str:
+    from . import dashboard_identity
+    return os.path.join(dashboard_identity.token_dir(), JWT_TOKEN_NAME)
 
 
 def _host_refusal(host: str) -> str:
@@ -164,6 +194,12 @@ def missing_settings() -> list:
             out.append("the AppRole role ID")
         if not config_service.get_raw("vault_approle_secret_id"):
             out.append("the AppRole secret ID")
+    elif auth_mode() == AUTH_JWT:
+        if not _cfg("vault_jwt_role"):
+            out.append("the JWT role")
+        if not _identity_ready():
+            out.append("the dashboard's SPIFFE identity with the Vault audience ticked "
+                       "(Settings → SPIFFE and SPIRE)")
     elif not config_service.get_raw("vault_token"):
         out.append("the Vault token")
     return out
@@ -298,13 +334,25 @@ def _fail(resp: httpx.Response, what: str) -> VaultError:
 # ── sign-in ───────────────────────────────────────────────────────────────────
 
 def _signin_key(addr: str) -> tuple:
+    if auth_mode() == AUTH_JWT:
+        return (addr, _cfg("vault_namespace"), AUTH_JWT, _cfg("vault_jwt_mount"),
+                _cfg("vault_jwt_role"))
     return (addr, _cfg("vault_namespace"), auth_mode(), _cfg("vault_approle_mount"),
             _cfg("vault_approle_role_id"))
 
 
+def _lease(auth: dict, how: str) -> tuple:
+    token = auth.get("client_token") or ""
+    if not token:
+        raise VaultError(f"{LABEL}: the {how} sign-in returned no token.")
+    lease = auth.get("lease_duration") or 0
+    life = float(lease) if lease else 3600.0
+    return token, time.monotonic() + max(5.0, life - _TOKEN_MARGIN_S)
+
+
 def _approle_login(addr: str) -> tuple:
     mount = (_cfg("vault_approle_mount") or "approle").strip("/")
-    if not _MOUNT_RE.match(mount):
+    if not valid_mount(mount):
         raise VaultError("The AppRole mount may hold only letters, digits, dots, dashes, "
                          "underscores and slashes.")
     role_id = _cfg("vault_approle_role_id")
@@ -322,20 +370,61 @@ def _approle_login(addr: str) -> tuple:
                 "role ID or secret ID is wrong, the secret ID has expired or been used up, "
                 f"or a CIDR binding excludes this host" + (f" — {detail}" if detail else ""))
         raise _fail(resp, "The AppRole sign-in")
-    auth = (resp.json() or {}).get("auth") or {}
-    token = auth.get("client_token") or ""
-    if not token:
-        raise VaultError(f"{LABEL}: the AppRole sign-in returned no token.")
-    lease = auth.get("lease_duration") or 0
-    life = float(lease) if lease else 3600.0
-    return token, time.monotonic() + max(5.0, life - _TOKEN_MARGIN_S)
+    return _lease((resp.json() or {}).get("auth") or {}, "AppRole")
+
+
+def _jwt_login(addr: str) -> tuple:
+    """Log in with ``vault.jwt``. The file is re-read on every login: dashboard_identity
+    re-mints it every few minutes, and a copy held here would be the stale one."""
+    from . import dashboard_identity
+    mount = (_cfg("vault_jwt_mount") or "jwt").strip("/")
+    if not valid_mount(mount):
+        raise VaultError("The JWT mount may hold only letters, digits, dots, dashes, "
+                         "underscores and slashes.")
+    role = _cfg("vault_jwt_role")
+    if not role:
+        raise VaultError("JWT sign-in needs the name of the Vault role that trusts this "
+                         "dashboard.")
+    if not _identity_ready():
+        raise VaultError(
+            "JWT sign-in uses the dashboard's own SPIFFE identity. Turn it on and tick the "
+            "Vault audience under Settings → SPIFFE and SPIRE.")
+    path = jwt_token_path()
+    try:
+        with open(path, encoding="ascii") as fh:
+            jwt = fh.read().strip()
+    except (OSError, ValueError):
+        jwt = ""
+    claims = dashboard_identity.claims(jwt) if jwt else {}
+    if not claims:
+        raise VaultError(
+            f"{LABEL}: there is no SPIFFE token at {path} yet. The dashboard writes it within "
+            "a minute of the Vault audience being ticked; the SPIFFE and SPIRE panel shows "
+            "why it has not, if it has not.")
+    aud = claims.get("aud")
+    if jwt_audience() not in (aud if isinstance(aud, list) else [aud]):
+        raise VaultError(
+            f"{LABEL}: {path} was minted for {aud!r}, not {jwt_audience()!r}. The audience "
+            "changed; the token is re-minted within a minute.")
+    resp = _call("POST", addr, f"auth/{_quote(mount)}/login", body={"role": role, "jwt": jwt},
+                 what="The JWT sign-in")
+    if resp.status_code >= 400:
+        if resp.status_code in (400, 403):
+            detail = _errors(resp)
+            raise VaultError(
+                f"{LABEL}: the JWT sign-in was refused (HTTP {resp.status_code}). Check that "
+                f"the role exists on auth/{mount}, that its bound_audiences holds "
+                f"{jwt_audience()!r} and its bound_subject is {claims.get('sub')!r}, and that "
+                "Vault can fetch this dashboard's JWKS" + (f" — {detail}" if detail else ""))
+        raise _fail(resp, "The JWT sign-in")
+    return _lease((resp.json() or {}).get("auth") or {}, "JWT")
 
 
 def _token(addr: str, *, fresh: bool = False) -> str:
-    if auth_mode() != AUTH_APPROLE:
+    if auth_mode() not in _LOGIN_MODES:
         if auth_mode() != AUTH_TOKEN:
-            raise VaultError(f"Unknown Vault sign-in method {auth_mode()!r}; use token "
-                             "or approle.")
+            raise VaultError(f"Unknown Vault sign-in method {auth_mode()!r}; use token, "
+                             "approle or jwt.")
         token = _stored_secret("vault_token")
         if not token:
             raise VaultError("Set the Vault token under Settings → Preview → HashiCorp Vault.")
@@ -346,16 +435,17 @@ def _token(addr: str, *, fresh: bool = False) -> str:
         cached = _tokens.get(key)
     if cached and cached[1] > now and not fresh:
         return cached[0]
-    token, expires = _approle_login(addr)
+    token, expires = (_jwt_login(addr) if auth_mode() == AUTH_JWT
+                      else _approle_login(addr))
     with _lock:
         _tokens[key] = (token, expires)
     return token
 
 
 def _authed(method: str, addr: str, path: str, what: str, body=None) -> httpx.Response:
-    """One call with the dashboard's token; on AppRole a 403 signs in once more."""
+    """One call with the dashboard's token; on AppRole or JWT a 403 signs in once more."""
     resp = _call(method, addr, path, _token(addr), body=body, what=what)
-    if resp.status_code == 403 and auth_mode() == AUTH_APPROLE:
+    if resp.status_code == 403 and auth_mode() in _LOGIN_MODES:
         resp = _call(method, addr, path, _token(addr, fresh=True), body=body, what=what)
     return resp
 
@@ -725,7 +815,8 @@ def test_connection() -> dict:
     data = (resp.json() or {}).get("data") or {}
     policies = [p for p in (data.get("policies") or []) if isinstance(p, str)]
     ttl = data.get("ttl")
-    how = "AppRole" if auth_mode() == AUTH_APPROLE else "the stored token"
+    how = {AUTH_APPROLE: "AppRole", AUTH_JWT: "the dashboard's SPIFFE identity"}.get(
+        auth_mode(), "the stored token")
     msg = f"Signed in to {LABEL} with {how}"
     if policies:
         msg += f"; policies: {', '.join(policies)}"
