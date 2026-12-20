@@ -1,6 +1,6 @@
 # Preview
 
-> **Audience:** operator · **Profile:** `both` · **Read this when:** you are trying a feature the app lists under Preview: virtual desktops, directories, EPM for Windows, HashiCorp Vault, Identity Security Insights or the Workload Lab.
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you are trying a feature the app lists under Preview: virtual desktops, directories, EPM for Windows, HashiCorp Vault, Identity Security Insights, CI/CD workload identity or the Workload Lab.
 
 Features the app marks as preview: they work, and their shape may still change. Each is
 behind a flag in Settings → Preview features, and the app's **Preview** menu shows the
@@ -13,4 +13,5 @@ ones that are on.
 | [EPM for Windows](preview/epmw.md) | you want to read a BeyondTrust Endpoint Privilege Management for Windows instance's computers, policies and events, install its agent and add an application to a policy |
 | [HashiCorp Vault](preview/vault.md) | you keep secrets in HashiCorp Vault and want the dashboard to read them through `vault://` references, or to store its own secrets there |
 | [Identity Security Insights](preview/insights.md) | you want a read-only view of what BeyondTrust Insights reports about your identities, over its public API |
+| [CI/CD workload identity](preview/pipeline-trust.md) | you want to see which GitHub Actions and GitLab pipelines can sign in to your AWS account with no stored key, and how broadly |
 | [Workload Lab](preview/workload-lab.md) | something that is not a person needs a credential, and you want to pick the mechanism before reading any one guide |

@@ -1151,6 +1151,11 @@ class Settings(BaseSettings):
     epmw_client_id: str = ""
     epmw_client_secret: str = ""     # encrypted at rest when set via the UI
 
+    # CI/CD workload identity (preview) -- which GitHub Actions and GitLab pipelines each
+    # cloud trusts, read-only (services/pipeline_trust, docs/design/identity-and-platform-
+    # gaps.md §3.4). Off by default.
+    pipeline_trust_enabled: bool = False
+
     # HashiCorp Vault (preview) -- vault:// references into KV mounts (services/vault_service,
     # docs/design/identity-and-platform-gaps.md §3.2). Read-only for now. Off by default.
     vault_enabled: bool = False

@@ -271,6 +271,8 @@ def flags() -> dict:
         "insights_enabled":     enabled("insights_enabled",      settings.insights_enabled),
         "epmw_enabled":         enabled("epmw_enabled",          settings.epmw_enabled),
         "vault_enabled":        enabled("vault_enabled",         settings.vault_enabled),
+        "pipeline_trust_enabled": enabled("pipeline_trust_enabled",
+                                          settings.pipeline_trust_enabled),
         # Derived from the three above -- see _DERIVED. Gates the nav link and
         # /workload-lab.
         "workload_lab_enabled": enabled("workload_lab_enabled"),
@@ -451,6 +453,7 @@ def feature_map() -> dict:
         "insights":       raw["insights_enabled"],
         "epmw":           raw["epmw_enabled"],
         "vault":          raw["vault_enabled"],
+        "pipeline_trust": raw["pipeline_trust_enabled"],
         "resource_expiry": raw["resource_expiry_enabled"],
         "remote_agents": raw["remote_agents_enabled"],
         "cloud_unmanaged_discovery": raw["cloud_unmanaged_discovery_enabled"],

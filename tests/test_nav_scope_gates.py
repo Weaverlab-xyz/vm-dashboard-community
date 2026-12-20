@@ -55,7 +55,8 @@ def _nav_links():
 
 
 # Sections whose routes are require_admin, so isAdmin is the honest gate.
-_ADMIN_ONLY = {"desktops", "health", "secrets", "rbac", "insights", "epmw", "identities"}
+_ADMIN_ONLY = {"desktops", "health", "secrets", "rbac", "insights", "epmw", "identities",
+               "pipeline_trust"}
 
 
 def test_scoped_links_show_on_their_own_scope():

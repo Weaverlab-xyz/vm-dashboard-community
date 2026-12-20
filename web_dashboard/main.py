@@ -1511,6 +1511,15 @@ except ImportError as exc:
     logger.warning("API router 'epmw' not loaded: %s", exc)
 
 try:
+    # CI/CD workload identity (preview): which pipelines each cloud trusts. Read-only,
+    # administrators only. Its own flag -- off means no route exists.
+    from .api import pipeline_trust as pipeline_trust_api  # noqa: E402
+    app.include_router(pipeline_trust_api.router,
+                       dependencies=[_feature_gate("pipeline_trust_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'pipeline_trust' not loaded: %s", exc)
+
+try:
     # The Demo hub's API. The estate profile's page group, as /demo is -- on a POV
     # instance it 404s naming the profile. Every route on it is `demo:read`.
     from .api import demo as demo_api  # noqa: E402
@@ -1975,6 +1984,14 @@ async def insights_page(request: Request):
     paths to privilege, read-only. Administrator-only, enforced by the API the page reads --
     the same shape as /health. Four tabs and an AI explanation; see the template."""
     return templates.TemplateResponse(request, "insights/index.html", {"request": request})
+
+
+@app.get("/pipeline-trust", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("pipeline_trust_enabled")])
+async def pipeline_trust_page(request: Request):
+    """CI/CD workload identity (preview): the pipeline trusts each cloud holds and how broad
+    each is, read-only. Administrator-only, enforced by the API the page reads."""
+    return templates.TemplateResponse(request, "pipeline_trust/index.html", {"request": request})
 
 
 @app.get("/identities", response_class=HTMLResponse, include_in_schema=False,
