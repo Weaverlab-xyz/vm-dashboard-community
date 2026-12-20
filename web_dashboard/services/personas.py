@@ -121,6 +121,7 @@ _FLAG_LABELS = {
     "agentcell_enabled": "Agent Demo Cell",
     "insights_enabled": "Identity Security Insights",
     "epmw_enabled": "EPM for Windows",
+    "pipeline_trust_enabled": "CI/CD workload identity",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",

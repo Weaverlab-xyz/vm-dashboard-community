@@ -626,6 +626,17 @@ async def list_iam_access_keys() -> dict:
         raise AWSError(f"AWS error: {e}") from e
 
 
+async def list_pipeline_trusts() -> dict:
+    """Every IAM role a GitHub Actions or GitLab OIDC provider can assume, as
+    ``pipeline_trust.listing`` output. Read-only; IAM is global, so no region."""
+    from . import pipeline_trust
+
+    try:
+        return await _to_thread(lambda: pipeline_trust.list_aws_sync(aws_client("iam")))
+    except (BotoCoreError, NoCredentialsError) as e:
+        raise AWSError(f"AWS error: {e}") from e
+
+
 async def describe_instances(region: str, instance_ids: list) -> list:
     """Return live state for a list of instance IDs."""
     try:

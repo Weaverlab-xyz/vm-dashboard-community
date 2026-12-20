@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}CI/CD trust{% endblock %}
+
+{# CI/CD workload identity (preview). Read-only: backed by /api/pipeline-trust/<cloud>, which is
+   administrator-only and gated on pipeline_trust_enabled. Lists the cloud principals a GitHub
+   Actions or GitLab pipeline can sign in as with no stored key, and how broad each trust's
+   subject condition is. There is no action on this page and none in the API: nothing here
+   edits a trust policy. Design: docs/design/identity-and-platform-gaps.md §3.4.
+   Every call goes through window.API: this dashboard sets no auth cookie, so a bare request
+   is anonymous. #}
+
+{% block content %}
+<div class="max-w-6xl mx-auto py-8 px-4" x-data="pipelineTrustPage()">
+
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3 sm:mb-1">
+    <h1 class="text-2xl font-bold text-gray-800">CI/CD trust</h1>
+    <button @click="loadAll()" :disabled="busy"
+            class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+      <span x-text="busy ? 'Loading…' : 'Reload'"></span>
+    </button>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    The cloud roles GitHub Actions and GitLab pipelines can sign in as with no stored key,
+    widest first. A trust's subject decides which pipelines get in. Read-only: this page never
+    changes a trust policy.
+  </p>
+
+  <template x-for="c in clouds" :key="c.key">
+    <section class="bg-white border border-gray-200 rounded-lg mb-6">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+        <h2 class="text-sm font-semibold text-gray-800" x-text="c.label"></h2>
+        <span class="text-xs text-gray-500" x-show="c.loaded && c.state === 'ok'"
+              x-text="c.count + (c.count === 1 ? ' trust' : ' trusts')"></span>
+      </div>
+
+      <p x-show="c.loading" x-cloak class="px-4 py-4 text-sm text-gray-500">Loading…</p>
+
+      <div x-show="c.loaded && c.state === 'no_permission'" x-cloak
+           class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+        <span class="font-medium">Not permitted.</span>
+        <span x-text="c.detail"></span>
+        <span class="block mt-1 text-xs">This is not "no trusts found": the cloud refused the listing.</span>
+      </div>
+
+      <div x-show="c.loaded && c.state === 'error'" x-cloak
+           class="m-4 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+        <span class="font-medium">Listing failed.</span>
+        <span x-text="c.detail"></span>
+      </div>
+
+      <div x-show="c.loaded && c.state === 'ok' && c.truncated" x-cloak
+           class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+        The listing was capped, so this is not every trust in the account.
+      </div>
+
+      <p x-show="c.loaded && c.state === 'ok' && c.count === 0" x-cloak
+         class="px-4 py-4 text-sm text-gray-500">No GitHub Actions or GitLab trusts found.</p>
+
+      <div x-show="c.loaded && c.state === 'ok' && c.count > 0" x-cloak class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+            <tr>
+              <th class="text-left px-4 py-2">Role</th>
+              <th class="text-left px-4 py-2">Platform</th>
+              <th class="text-left px-4 py-2">Who can sign in</th>
+              <th class="text-left px-4 py-2">Subject</th>
+              <th class="text-left px-4 py-2">Managed</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="r in c.rows" :key="r.principal + r.provider">
+              <tr class="border-t border-gray-100 align-top">
+                <td class="px-4 py-2 font-mono text-xs text-gray-800 break-all" x-text="r.principal"></td>
+                <td class="px-4 py-2 text-gray-700">
+                  <span x-text="platformLabel(r.platform)"></span>
+                  <span class="block text-[11px] text-gray-400 break-all" x-text="r.issuer"></span>
+                </td>
+                <td class="px-4 py-2">
+                  <span class="text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
+                        :class="{
+                          'bg-red-100 text-red-800': r.breadth === 'any' || r.breadth === 'owner',
+                          'bg-amber-100 text-amber-800': r.breadth === 'repo',
+                          'bg-gray-100 text-gray-600': r.breadth === 'custom',
+                          'bg-green-100 text-green-800': r.breadth === 'narrow'
+                        }" x-text="breadthLabel(r.breadth)"></span>
+                </td>
+                <td class="px-4 py-2 font-mono text-xs text-gray-600 break-all">
+                  <template x-for="s in r.subjects" :key="s"><span class="block" x-text="s"></span></template>
+                  <span x-show="!r.subjects.length" class="text-gray-400">No condition</span>
+                  <span x-show="r.other_claims.length" class="block text-[11px] text-gray-400"
+                        x-text="'Also checks: ' + r.other_claims.join(', ')"></span>
+                </td>
+                <td class="px-4 py-2 text-gray-700" x-text="r.managed ? 'This dashboard' : 'No'"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <p x-show="c.loaded && c.state === 'ok' && c.skipped.length" x-cloak
+         class="px-4 pb-3 pt-2 text-xs text-gray-400"
+         x-text="'Other OIDC providers, not judged: ' + c.skipped.join(', ')"></p>
+    </section>
+  </template>
+</div>
+
+<script>
+function pipelineTrustPage() {
+  const blank = (key, label) => ({
+    key, label, rows: [], count: 0, state: '', detail: '', truncated: false, skipped: [],
+    loading: false, loaded: false,
+  });
+  return {
+    busy: false,
+    clouds: [blank('aws', 'AWS: IAM roles')],
+
+    init() { this.loadAll(); },
+
+    async loadAll() {
+      this.busy = true;
+      await Promise.all(this.clouds.map(c => this.load(c)));
+      this.busy = false;
+    },
+
+    async load(c) {
+      c.loading = true;
+      try {
+        const r = (await API.get('/api/pipeline-trust/' + c.key)) || {};
+        c.rows = r.trusts || [];
+        c.count = r.count || 0;
+        c.state = r.state || 'error';
+        c.detail = r.detail || '';
+        c.truncated = !!r.truncated;
+        c.skipped = r.skipped_providers || [];
+      } catch (e) {
+        // A transport failure is its own answer, never an empty list.
+        c.rows = []; c.count = 0; c.state = 'error'; c.detail = e.message || 'The request failed.';
+        c.truncated = false; c.skipped = [];
+      }
+      c.loading = false;
+      c.loaded = true;
+    },
+
+    platformLabel(p) { return { github: 'GitHub Actions', gitlab: 'GitLab' }[p] || p; },
+    breadthLabel(b) {
+      return { any: 'Any repository', owner: 'Whole organisation', repo: 'Any branch',
+               custom: 'Judge by hand', narrow: 'One branch or environment' }[b] || b;
+    },
+  };
+}
+</script>
+{% endblock %}
