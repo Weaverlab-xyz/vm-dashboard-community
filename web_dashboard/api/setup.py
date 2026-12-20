@@ -3356,16 +3356,16 @@ _PREVIEW_FLAGS = {
         "Azure can take short-lived credentials from Vault's secrets engines. A vault:// "
         "reference reads only KV mounts: a path on a "
         "credential engine is refused."),
-    # Preview because no listing has run against a real account: the IAM calls and the trust
-    # policy shapes follow AWS's documentation and are tested on dicts. Off means no route
+    # Preview because no listing has run against a real account: the AWS, Graph, ARM and GCP
+    # IAM calls and their shapes follow the providers' documentation and are tested on dicts. Off means no route
     # exists and nothing else changes. Read-only.
     "pipeline_trust_enabled": (
         "CI/CD workload identity",
-        "Preview. List the IAM roles that GitHub Actions and GitLab pipelines can assume "
+        "Preview. List the AWS roles, Azure app registrations and managed identities, and GCP "
+        "workload identity pools that GitHub Actions and GitLab pipelines can sign in as "
         "with no stored key, and how broad each trust is: any repository on the platform, "
         "any repository of one organisation, any branch of one repository, or one branch "
-        "or environment. Read-only, administrators only. Needs iam:ListOpenIDConnectProviders, "
-        "iam:GetOpenIDConnectProvider and iam:ListRoles."),
+        "or environment. Read-only, administrators only."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "

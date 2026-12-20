@@ -561,6 +561,49 @@ async def service_principal_object_id(app_id: str) -> str:
     return ""
 
 
+def _json_getter(client, token: str):
+    """``get_json(url) -> (status, body)`` over one httpx client and bearer token."""
+    def get_json(url):
+        resp = client.get(url, headers={"Authorization": f"Bearer {token}"})
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        return resp.status_code, body
+    return get_json
+
+
+async def list_pipeline_trusts_apps() -> dict:
+    """Federated credentials on every app registration, via Microsoft Graph, as
+    ``pipeline_trust.listing`` output. Read-only; a refusal is ``no_permission``."""
+    import httpx
+    from . import pipeline_trust
+    credential, _sub = await _ensure_creds()
+
+    def _run():
+        token = credential.get_token(f"{_GRAPH}/.default").token
+        with httpx.Client(timeout=30) as client:
+            return pipeline_trust.list_azure_apps_sync(_json_getter(client, token))
+
+    return await _to_thread(_run)
+
+
+async def list_pipeline_trusts_identities() -> dict:
+    """Federated credentials on every user-assigned managed identity in the subscription,
+    via ARM, as ``pipeline_trust.listing`` output. Read-only."""
+    import httpx
+    from . import pipeline_trust
+    credential, sub_id = await _ensure_creds()
+
+    def _run():
+        token = credential.get_token(f"{_ARM}/.default").token
+        with httpx.Client(timeout=30) as client:
+            return pipeline_trust.list_azure_identities_sync(
+                _json_getter(client, token), sub_id)
+
+    return await _to_thread(_run)
+
+
 async def list_app_credentials() -> dict:
     """Every app registration's client secrets and certificates, via Microsoft Graph.
 

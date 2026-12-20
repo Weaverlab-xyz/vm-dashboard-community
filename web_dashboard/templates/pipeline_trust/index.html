@@ -20,8 +20,8 @@
     </button>
   </div>
   <p class="text-sm text-gray-500 mb-6">
-    The cloud roles GitHub Actions and GitLab pipelines can sign in as with no stored key,
-    widest first. A trust's subject decides which pipelines get in. Read-only: this page never
+    The cloud identities GitHub Actions and GitLab pipelines can sign in as with no stored
+    key, widest first. A trust's subject decides which pipelines get in. Read-only: this page never
     changes a trust policy.
   </p>
 
@@ -60,7 +60,7 @@
         <table class="min-w-full text-sm">
           <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
             <tr>
-              <th class="text-left px-4 py-2">Role</th>
+              <th class="text-left px-4 py-2">Identity</th>
               <th class="text-left px-4 py-2">Platform</th>
               <th class="text-left px-4 py-2">Who can sign in</th>
               <th class="text-left px-4 py-2">Subject</th>
@@ -70,7 +70,10 @@
           <tbody>
             <template x-for="r in c.rows" :key="r.principal + r.provider">
               <tr class="border-t border-gray-100 align-top">
-                <td class="px-4 py-2 font-mono text-xs text-gray-800 break-all" x-text="r.principal"></td>
+                <td class="px-4 py-2 font-mono text-xs text-gray-800 break-all">
+                  <span x-text="r.principal"></span>
+                  <span class="block text-[11px] text-gray-400 font-sans" x-text="kindLabel(r.principal_kind)"></span>
+                </td>
                 <td class="px-4 py-2 text-gray-700">
                   <span x-text="platformLabel(r.platform)"></span>
                   <span class="block text-[11px] text-gray-400 break-all" x-text="r.issuer"></span>
@@ -97,6 +100,8 @@
         </table>
       </div>
 
+      <p x-show="c.loaded && c.state === 'ok' && c.note" x-cloak class="px-4 pt-2 text-xs text-gray-400" x-text="c.note"></p>
+
       <p x-show="c.loaded && c.state === 'ok' && c.skipped.length" x-cloak
          class="px-4 pb-3 pt-2 text-xs text-gray-400"
          x-text="'Other OIDC providers, not judged: ' + c.skipped.join(', ')"></p>
@@ -106,13 +111,21 @@
 
 <script>
 function pipelineTrustPage() {
-  const blank = (key, label) => ({
-    key, label, rows: [], count: 0, state: '', detail: '', truncated: false, skipped: [],
+  const blank = (key, label, note) => ({
+    key, label, note, rows: [], count: 0, state: '', detail: '', truncated: false, skipped: [],
     loading: false, loaded: false,
   });
   return {
     busy: false,
-    clouds: [blank('aws', 'AWS: IAM roles')],
+    clouds: [
+      blank('aws', 'AWS: IAM roles', ''),
+      blank('azure-apps', 'Azure: app registrations',
+            'Entra ID matches a subject exactly, so an ordinary federated credential admits one subject; only a flexible one can be wider.'),
+      blank('azure-identities', 'Azure: user-assigned managed identities',
+            'One subscription: the configured azure_subscription_id.'),
+      blank('gcp', 'GCP: workload identity pools',
+            'A provider row is who can get a federated token at all; a service account row is who can act as that account, the narrower of the provider and the binding. One project: the configured gcp_project_id.'),
+    ],
 
     init() { this.loadAll(); },
 
@@ -141,6 +154,11 @@ function pipelineTrustPage() {
       c.loaded = true;
     },
 
+    kindLabel(k) {
+      return { iam_role: 'IAM role', app_registration: 'App registration',
+               managed_identity: 'Managed identity', pool_provider: 'Pool provider',
+               service_account: 'Service account' }[k] || k;
+    },
     platformLabel(p) { return { github: 'GitHub Actions', gitlab: 'GitLab' }[p] || p; },
     breadthLabel(b) {
       return { any: 'Any repository', owner: 'Whole organisation', repo: 'Any branch',

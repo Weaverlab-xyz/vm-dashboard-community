@@ -8,8 +8,9 @@ organisation in, and a role with no ``sub`` condition at all lets in any reposit
 github.com.
 
 Pure policy at the top (issuer recognition, subject breadth, the row shape), with no SDK
-and no clock, so it tests on dicts. The AWS listing at the bottom is the only part that
-talks to a cloud; it is read-only. Design: ``docs/design/identity-and-platform-gaps.md``
+and no clock, so it tests on dicts. The AWS, Azure and GCP listers below take a client or a
+``get_json``/``call`` function from their cloud's service module and only read; the one POST
+is GCP's ``getIamPolicy``, which reads a policy. Design: ``docs/design/identity-and-platform-gaps.md``
 §3.4. Rules that carry over from ``cloud_identity_discovery``:
 
 * **A row carries names, patterns and verdicts, never a credential.** :data:`ROW_KEYS` is a
@@ -23,6 +24,7 @@ Only the ``sub`` claim is judged. A trust may also check other claims (``reposit
 them, and a trust that checks other claims but not ``sub`` is ``custom``, not ``any``.
 """
 import json
+import re
 from typing import Optional
 from urllib.parse import unquote
 
@@ -312,3 +314,366 @@ def list_aws_sync(client) -> dict:
                                   "iam:GetOpenIDConnectProvider, iam:ListRoles).")
         return listing([], state=cid.STATE_ERROR, detail=f"AWS refused the listing: {code}")
     return listing(rows, truncated=truncated, skipped=skipped)
+
+
+# ── Azure ────────────────────────────────────────────────────────────────────
+#
+# A federated identity credential (FIC) on an app registration or a user-assigned managed
+# identity names one issuer and one exact subject: Entra ID has no wildcard there, so an
+# ordinary FIC is narrow by construction, and the value of listing them is the inventory.
+# A *flexible* FIC replaces the subject with a ``claimsMatchingExpression``; the simple
+# ``claims['sub'] matches '<pattern>'`` form is judged like StringLike, anything else is
+# ``custom``. Both listers take ``get_json(url) -> (status, body)`` like the credential
+# listings in ``cloud_identity_discovery``.
+
+MAX_APPS = 500
+MAX_IDENTITIES = 500
+
+_GRAPH_APPS = ("https://graph.microsoft.com/v1.0/applications?$top=100&$select="
+               "id,appId,displayName,tags")
+_GRAPH_FICS = "https://graph.microsoft.com/v1.0/applications/{id}/federatedIdentityCredentials"
+_ARM = "https://management.azure.com"
+_MI_API = "api-version=2023-01-31"
+
+
+def _flexible_subject(expression: str) -> Optional[str]:
+    """The pattern of ``claims['sub'] matches '<pattern>'``, or None for any other form."""
+    m = re.fullmatch(r"\s*claims\[\s*['\"]sub['\"]\s*\]\s+matches\s+'([^']*)'\s*",
+                     expression or "")
+    return m.group(1) if m else None
+
+
+def fic_trust(fic: dict) -> Optional[dict]:
+    """``{"platform", "issuer", "subjects", "breadth"}`` for one FIC, or None when its
+    issuer is not GitHub Actions or gitlab.com (an AKS cluster, Terraform Cloud...)."""
+    issuer = str(fic.get("issuer") or "")
+    platform = platform_for(issuer)
+    if not platform:
+        return None
+    subject = fic.get("subject")
+    expression = (fic.get("claimsMatchingExpression") or {}).get("value") \
+        if isinstance(fic.get("claimsMatchingExpression"), dict) else None
+    if subject:
+        return {"platform": platform, "issuer": issuer, "subjects": [str(subject)],
+                "breadth": subject_breadth(platform, str(subject), False)}
+    pattern = _flexible_subject(expression or "")
+    if pattern is not None:
+        return {"platform": platform, "issuer": issuer, "subjects": [pattern],
+                "breadth": subject_breadth(platform, pattern, True)}
+    return {"platform": platform, "issuer": issuer,
+            "subjects": [expression] if expression else [], "breadth": BREADTH_CUSTOM}
+
+
+def _fic_rows(fics: list, *, principal: str, kind: str, managed: bool,
+              skipped: list) -> list:
+    rows = []
+    for fic in fics:
+        trust = fic_trust(fic)
+        if trust is None:
+            skipped.append(str(fic.get("issuer") or ""))
+            continue
+        rows.append(shape(
+            cloud="azure", platform=trust["platform"], issuer=trust["issuer"],
+            principal=principal, principal_kind=kind, provider=str(fic.get("name") or ""),
+            subjects=trust["subjects"], audiences=list(fic.get("audiences") or []),
+            other_claims=[], breadth=trust["breadth"], managed=managed))
+    return rows
+
+
+def list_azure_apps_sync(get_json) -> dict:
+    """Federated credentials on every app registration, as :func:`listing` output.
+
+    One Graph call per page of applications and one per application; ``MAX_APPS`` caps the
+    second, and the response says when it bit.
+    """
+    denied = listing([], state=cid.STATE_NO_PERMISSION,
+                     detail="Microsoft Graph refused the listing. The dashboard's app "
+                            "registration needs the Application.Read.All application "
+                            "permission with admin consent.")
+    rows, skipped, truncated, apps, url = [], [], False, 0, _GRAPH_APPS
+    while url:
+        status, body = get_json(url)
+        if status in (401, 403):
+            return denied
+        if status != 200:
+            return listing([], state=cid.STATE_ERROR,
+                           detail=f"Microsoft Graph returned HTTP {status}")
+        for app in body.get("value", []):
+            if apps >= MAX_APPS:
+                truncated = True
+                break
+            apps += 1
+            status, fics = get_json(_GRAPH_FICS.format(id=app.get("id", "")))
+            if status in (401, 403):
+                return denied
+            if status == 404:
+                continue  # deleted between the two calls
+            if status != 200:
+                return listing([], state=cid.STATE_ERROR,
+                               detail=f"Microsoft Graph returned HTTP {status}")
+            name = app.get("displayName") or app.get("appId") or app.get("id") or ""
+            rows += _fic_rows(fics.get("value", []), principal=name,
+                              kind="app_registration",
+                              managed=cid.is_dashboard_managed(
+                                  cid._tags_from_strings(app.get("tags"))),
+                              skipped=skipped)
+        if truncated:
+            break
+        url = body.get("@odata.nextLink")
+    return listing(rows, truncated=truncated, skipped=skipped)
+
+
+def list_azure_identities_sync(get_json, subscription: str) -> dict:
+    """Federated credentials on every user-assigned managed identity in the subscription."""
+    subscription = (subscription or "").strip()
+    if not subscription:
+        return listing([], state=cid.STATE_ERROR,
+                       detail="No Azure subscription is configured (azure_subscription_id).")
+    denied = listing([], state=cid.STATE_NO_PERMISSION,
+                     detail="Azure refused the listing. The dashboard's identity needs "
+                            "Microsoft.ManagedIdentity/userAssignedIdentities/read and "
+                            ".../federatedIdentityCredentials/read on the subscription "
+                            "(Reader has both).")
+    rows, skipped, truncated, seen = [], [], False, 0
+    url = (f"{_ARM}/subscriptions/{subscription}/providers/"
+           f"Microsoft.ManagedIdentity/userAssignedIdentities?{_MI_API}")
+    while url:
+        status, body = get_json(url)
+        if status in (401, 403):
+            return denied
+        if status != 200:
+            return listing([], state=cid.STATE_ERROR, detail=f"Azure returned HTTP {status}")
+        for identity in body.get("value", []):
+            if seen >= MAX_IDENTITIES:
+                truncated = True
+                break
+            seen += 1
+            rid = identity.get("id", "")
+            status, fics = get_json(f"{_ARM}{rid}/federatedIdentityCredentials?{_MI_API}")
+            if status in (401, 403):
+                return denied
+            if status == 404:
+                continue
+            if status != 200:
+                return listing([], state=cid.STATE_ERROR,
+                               detail=f"Azure returned HTTP {status}")
+            # ARM nests the FIC fields under "properties" and the name at the top.
+            flat = [{**(f.get("properties") or {}), "name": f.get("name", "")}
+                    for f in fics.get("value", [])]
+            rows += _fic_rows(flat, principal=identity.get("name") or rid,
+                              kind="managed_identity",
+                              managed=cid.is_dashboard_managed(identity.get("tags") or {}),
+                              skipped=skipped)
+        if truncated:
+            break
+        url = body.get("nextLink")
+    return listing(rows, truncated=truncated, skipped=skipped)
+
+
+# ── GCP ──────────────────────────────────────────────────────────────────────
+#
+# Two gates, both of which a token must pass. A workload identity pool *provider* admits a
+# token if its ``attributeCondition`` (CEL) holds; a service account then lets a pool
+# principal impersonate it if its IAM policy grants ``roles/iam.workloadIdentityUser`` to a
+# member naming that principal. So a provider row says who can get a federated token at all,
+# and a service-account row says who can act as that account: the narrower of the two gates.
+#
+# The CEL reader is deliberately small: conjunctions (``&&``) of ``assertion.<claim> ==
+# '<value>'``. Anything else (``||``, ``in``, ``startsWith``, a function) is ``custom``. Only
+# impersonation of service accounts in the configured project is read; a pool principal
+# granted a role directly on a resource is not.
+
+MAX_ACCOUNTS = 200
+
+_IAM = "https://iam.googleapis.com/v1"
+_IMPERSONATION_ROLES = {"roles/iam.workloadIdentityUser",
+                        "roles/iam.serviceAccountTokenCreator"}
+
+# The claims that pin a token to an owner or to one repository, per platform. A condition
+# on one of the "where" claims (a branch, an environment) narrows a repository to one ref.
+_OWNER_CLAIMS = {PLATFORM_GITHUB: {"repository_owner", "repository_owner_id"},
+                 PLATFORM_GITLAB: {"namespace_path", "namespace_id"}}
+_REPO_CLAIMS = {PLATFORM_GITHUB: {"repository", "repository_id"},
+                PLATFORM_GITLAB: {"project_path", "project_id"}}
+_WHERE_CLAIMS = {PLATFORM_GITHUB: {"ref", "environment", "job_workflow_ref", "workflow_ref"},
+                 PLATFORM_GITLAB: {"ref", "ref_path", "environment"}}
+
+
+def _claims_breadth(platform: str, pinned: dict) -> str:
+    """Breadth of a set of claims each pinned to one exact value."""
+    if "sub" in pinned:
+        return subject_breadth(platform, pinned["sub"], False)
+    names = set(pinned)
+    if names & _REPO_CLAIMS[platform]:
+        return BREADTH_NARROW if names & _WHERE_CLAIMS[platform] else BREADTH_REPO
+    if names & _OWNER_CLAIMS[platform]:
+        return BREADTH_OWNER
+    return BREADTH_CUSTOM if names else BREADTH_ANY
+
+
+def condition_breadth(platform: str, condition: str) -> str:
+    """Breadth of a provider's ``attributeCondition``; ``any`` when there is none."""
+    condition = (condition or "").strip()
+    if not condition:
+        return BREADTH_ANY
+    pinned = {}
+    for part in condition.split("&&"):
+        m = re.fullmatch(r"\s*\(?\s*assertion\.([a-z_]+)\s*==\s*['\"]([^'\"]*)['\"]\s*\)?\s*",
+                         part)
+        if not m or "||" in part:
+            return BREADTH_CUSTOM
+        pinned[m.group(1)] = m.group(2)
+    return _claims_breadth(platform, pinned)
+
+
+def _mapped_claim(mapping: dict, attribute: str) -> str:
+    """The assertion claim an attribute is mapped from, or "" if it is not a plain one."""
+    m = re.fullmatch(r"\s*assertion\.([a-z_]+)\s*", str((mapping or {}).get(attribute, "")))
+    return m.group(1) if m else ""
+
+
+def member_breadth(platform: str, member: str, pool: str, mapping: dict) -> Optional[str]:
+    """Breadth of one IAM member that names a principal of ``pool``; None if it does not."""
+    for scheme in ("principalSet://iam.googleapis.com/", "principal://iam.googleapis.com/"):
+        if member.startswith(scheme + pool + "/"):
+            rest = member[len(scheme + pool + "/"):]
+            break
+    else:
+        return None
+    if rest == "*":
+        return BREADTH_ANY
+    if rest.startswith("subject/"):
+        claim = _mapped_claim(mapping, "google.subject")
+        return _claims_breadth(platform, {claim: rest[len("subject/"):]}) if claim \
+            else BREADTH_CUSTOM
+    if rest.startswith("attribute."):
+        name, _, value = rest[len("attribute."):].partition("/")
+        claim = _mapped_claim(mapping, f"attribute.{name}")
+        return _claims_breadth(platform, {claim: value}) if claim else BREADTH_CUSTOM
+    return BREADTH_CUSTOM  # group/..., or a form this does not read
+
+
+def narrowest(*breadths) -> str:
+    """The narrower of gates that must all pass. ``custom`` gives way to a known bound,
+    except that a known ``any`` beside a ``custom`` stays ``custom``: the custom gate may
+    narrow it, and nothing here can say by how much."""
+    known = [b for b in breadths if b in BREADTH_ORDER and b != BREADTH_CUSTOM]
+    if not known:
+        return BREADTH_CUSTOM
+    found = max(known, key=BREADTH_ORDER.index)
+    return BREADTH_CUSTOM if found == BREADTH_ANY and BREADTH_CUSTOM in breadths else found
+
+
+def list_gcp_sync(call, project: str) -> dict:
+    """Pipeline trusts in ``project``: each GitHub or GitLab pool provider, and each service
+    account a principal of one can impersonate. ``call(method, url) -> (status, body)``."""
+    project = (project or "").strip()
+    if not project:
+        return listing([], state=cid.STATE_ERROR,
+                       detail="No GCP project is configured (gcp_project_id).")
+    denied = listing([], state=cid.STATE_NO_PERMISSION,
+                     detail="The GCP identity this dashboard uses cannot read workload "
+                            "identity pools and service account policies "
+                            "(iam.workloadIdentityPools.list, "
+                            "iam.workloadIdentityPoolProviders.list, "
+                            "iam.serviceAccounts.list, iam.serviceAccounts.getIamPolicy; "
+                            "roles/iam.securityReviewer has them).")
+
+    def get(url):
+        status, body = call("GET", url)
+        if status in (401, 403):
+            raise _Denied()
+        if status != 200:
+            raise _Failed(status)
+        return body
+
+    rows, skipped, providers, truncated = [], [], [], False
+    try:
+        for pool in _paged(get, f"{_IAM}/projects/{project}/locations/global/"
+                                "workloadIdentityPools?pageSize=100", "workloadIdentityPools"):
+            pool_name = pool.get("name", "")
+            for prov in _paged(get, f"{_IAM}/{pool_name}/providers?pageSize=100", "workloadIdentityPoolProviders"):
+                issuer = str((prov.get("oidc") or {}).get("issuerUri") or "")
+                platform = platform_for(issuer)
+                if not platform:
+                    skipped.append(issuer or prov.get("name", ""))
+                    continue
+                if prov.get("disabled") or pool.get("disabled"):
+                    continue  # admits nothing while disabled
+                breadth = condition_breadth(platform, prov.get("attributeCondition", ""))
+                providers.append({"pool": pool_name, "name": prov.get("name", ""),
+                                  "platform": platform, "issuer": issuer,
+                                  "mapping": prov.get("attributeMapping") or {},
+                                  "breadth": breadth,
+                                  "condition": prov.get("attributeCondition", "")})
+                rows.append(shape(
+                    cloud="gcp", platform=platform, issuer=issuer,
+                    principal=prov.get("name", ""), principal_kind="pool_provider",
+                    provider=prov.get("name", ""),
+                    subjects=[prov["attributeCondition"]] if prov.get("attributeCondition") else [],
+                    audiences=list((prov.get("oidc") or {}).get("allowedAudiences") or []),
+                    other_claims=[], breadth=breadth, managed=False))
+        if providers:
+            accounts = []
+            for account in _paged(get, f"{_IAM}/projects/{project}/serviceAccounts?pageSize=100",
+                                  "accounts"):
+                if len(accounts) >= MAX_ACCOUNTS:
+                    truncated = True
+                    break
+                accounts.append(account)
+            for account in accounts:
+                email = account.get("email", "")
+                status, policy = call("POST", f"{_IAM}/projects/{project}/serviceAccounts/"
+                                              f"{email}:getIamPolicy")
+                if status in (401, 403):
+                    raise _Denied()
+                if status == 404:
+                    continue
+                if status != 200:
+                    raise _Failed(status)
+                rows += _account_rows(email, policy, providers)
+    except _Denied:
+        return denied
+    except _Failed as exc:
+        return listing([], state=cid.STATE_ERROR, detail=f"GCP IAM returned HTTP {exc.status}")
+    return listing(rows, truncated=truncated, skipped=skipped)
+
+
+class _Denied(Exception):
+    pass
+
+
+class _Failed(Exception):
+    def __init__(self, status):
+        super().__init__(status)
+        self.status = status
+
+
+def _paged(get, url: str, field: str):
+    token = ""
+    while True:
+        body = get(url + (f"&pageToken={token}" if token else ""))
+        yield from body.get(field, [])
+        token = body.get("nextPageToken") or ""
+        if not token:
+            return
+
+
+def _account_rows(email: str, policy: dict, providers: list) -> list:
+    """One row per provider whose principals may impersonate ``email``."""
+    rows = []
+    members = [m for b in (policy or {}).get("bindings", [])
+               if b.get("role") in _IMPERSONATION_ROLES for m in b.get("members", [])]
+    for prov in providers:
+        matched = [(m, member_breadth(prov["platform"], m, prov["pool"], prov["mapping"]))
+                   for m in members]
+        matched = [(m, b) for m, b in matched if b is not None]
+        if not matched:
+            continue
+        rows.append(shape(
+            cloud="gcp", platform=prov["platform"], issuer=prov["issuer"], principal=email,
+            principal_kind="service_account", provider=prov["name"],
+            subjects=[m for m, _b in matched], audiences=[], other_claims=[],
+            breadth=widest(narrowest(prov["breadth"], b) for _m, b in matched),
+            managed=False))
+    return rows
