@@ -5,7 +5,7 @@
 **Preview.** Off by default (`vault_enabled`). Turn it on under Settings → Preview features →
 *HashiCorp Vault*, then **Configure** it.
 
-Vault is used two ways:
+Vault is used three ways:
 
 - **References.** A `vault://` reference resolves wherever the dashboard takes a secret
   reference: a Settings key, a directory credential, a workstream's PRA credential.
@@ -13,6 +13,9 @@ Vault is used two ways:
   written, a migration target for the secrets the dashboard stores, and a store whose
   secrets are listed, edited and deleted there. See [Vault as the secrets
   backend](#vault-as-the-secrets-backend).
+- **A credential issuer.** Vault's AWS and Azure secrets engines can issue the short-lived
+  cloud credentials the dashboard leases, in place of Workload Credentials. See [Dynamic AWS
+  and Azure credentials](#dynamic-aws-and-azure-credentials).
 
 ## The reference
 

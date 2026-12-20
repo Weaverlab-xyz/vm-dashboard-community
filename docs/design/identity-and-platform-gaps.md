@@ -3,7 +3,8 @@
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are deciding which identity provider, secrets store, CI/CD identity or platform to add next, or someone asks "does the dashboard cover X?" and X is not a BeyondTrust product.
 
 > **Status:** Plan, v1. **Wave 1's two directories are built** (Google Workspace, §3.1, and
-> Keycloak, §3.3, slices 1 and 2 of each, in PRs #1541–#1545); everything else is still a plan.
+> Keycloak, §3.3, slices 1 and 2 of each, in PRs #1541–#1545), and so is **Vault**, the first
+> of Wave 2 (§3.2, slices 1 and 2, in PRs #1547–#1550); everything else is still a plan.
 > Auth0 and JumpCloud (§3.10) wait for a named request, as planned. It lists the gaps found by comparing what
 > the dashboard drives today with what customers and competitors commonly run, ranks them,
 > and slices each one against the extension point that already exists. The inventory of what
@@ -123,6 +124,28 @@ job, a source in `workload_credentials_service` or a sibling.
 engine behind a `vault://` reference would mint, and bill, a credential on each read. The
 Workload Credentials design already refuses this for `wlc.generate`
 (`tests/test_workload_credentials.py`); the same assertion belongs on Vault's dynamic path.
+
+**Built** (#1547, #1548, #1549, #1550). Slices 1 and 2 shipped as `vault_service.py`, behind
+a preview flag of its own (`vault_enabled`). The decisions above went this way:
+- **Both target and source.** `vault://` references read KV version 1 and 2 (#1547), and Vault
+  is a writable secrets backend and a migration target on the Secrets page (#1548). Only KV
+  mounts are read or written; a reference to any other engine is refused, which is the trap
+  above closed at the reference.
+- **Token and AppRole, then JWT.** Token and AppRole came first; JWT sign-in (#1549) uses the
+  dashboard's own SPIFFE identity, `vault.jwt`, so nothing is stored. On token or AppRole a
+  migration to Vault leaves the sign-in secret in the database (it would be the key to Vault
+  stored in Vault); on JWT there is none, and everything migrates.
+- **Dynamic credentials as an issuer, not a reference** (#1550). The AWS and Azure secrets
+  engines issue through `workload_credential_lease`, so the call sites did not change. Each
+  cloud has one issuer, Workload Credentials or Vault. An AWS role must return an STS
+  credential; an `iam_user` one is revoked and refused. GCP was left out.
+- **Slice 3, the comparison card, was deferred.**
+
+Token, AppRole, JWT, reads, writes and lease revocation ran against a real Vault 2.2.2 dev
+server. The JWT was signed by a test key in the dashboard's shape rather than by the real SPIRE
+server; the cloud engines ran against mocks only; namespaces and OpenBao have not been run.
+The licence question above is answered on the page: Vault is BSL since 1.14, and OpenBao is the
+open-source fork. See [HashiCorp Vault](../preview/vault.md).
 
 ### 3.3 Keycloak
 
@@ -357,14 +380,15 @@ appear in `_NAV_SCOPE` (`tests/test_permission_catalog.py`).
 
 1. **Priorities.** The ranking is mine. Customer conversations may move OpenShift above the
    directories. Which gaps have a named customer or an upcoming POV behind them?
-2. **Vault as target or source** (§3.2). This decides whether `_EXT_PREFIXES` is the right
-   home.
+2. **Vault as target or source** (§3.2). *Answered:* both. `vault://` is a reference and
+   Vault is a writable backend; its dynamic engines are a lease issuer rather than a reference.
 3. **Delegated access for Google Workspace** (§3.1): is domain-wide delegation acceptable
    to the customers asking for it, or is a read-only app password flow needed? *Partly
    answered:* both delegated modes shipped, the keyless one storing no key, with read-only
    scopes unless writes are on. Whether customers accept delegation at all is still open.
 4. **Live access.** Which of these have a lab tenant available? A gap with no lab tenant
    stays preview indefinitely. *So far:* Keycloak has been run against a throwaway 26.8.3
-   server. Google Workspace has not yet been run against a tenant.
+   server, and Vault against a Vault 2.2.2 dev server (its cloud engines against mocks).
+   Google Workspace has not yet been run against a tenant.
 5. **Whether the cloud gaps belong in this dashboard at all.** IBM, Alibaba and OpenStack
    may be better served by pointing the customer at Terraform and the remote agent.
