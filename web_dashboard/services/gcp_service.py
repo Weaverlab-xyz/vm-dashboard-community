@@ -2328,6 +2328,29 @@ def _list_service_account_keys_sync(project_id: str) -> dict:
     return cid.list_gcp_keys_sync(get_json, project_id, datetime.now(timezone.utc))
 
 
+def _list_pipeline_trusts_sync(project_id: str) -> dict:
+    """Workload identity pool providers and the service accounts their principals can
+    impersonate, in ``project_id``; blocking. Read-only (getIamPolicy is a POST that reads)."""
+    from . import pipeline_trust
+    session = _authed_session()
+
+    def call(method, url):
+        resp = (session.post(url, json={}, timeout=30) if method == "POST"
+                else session.get(url, timeout=30))
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        return resp.status_code, body
+
+    return pipeline_trust.list_gcp_sync(call, project_id)
+
+
+async def list_pipeline_trusts() -> dict:
+    """Pipeline trusts in the configured project, as ``pipeline_trust.listing`` output."""
+    return await _to_thread(_list_pipeline_trusts_sync, _gcp_project())
+
+
 async def list_service_account_keys() -> dict:
     """Service-account keys of the configured project, as ``listing`` output."""
     return await _to_thread(_list_service_account_keys_sync, _gcp_project())

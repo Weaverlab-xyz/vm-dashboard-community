@@ -404,8 +404,8 @@ def test_the_wrapper_reads_iam_and_turns_sdk_errors_into_awserror():
 
 def test_the_router_is_admin_only_get_only_and_mounted_behind_the_flag():
     src = _read("web_dashboard", "api", "pipeline_trust.py")
-    assert src.count("@router.") == src.count("@router.get(") == 1
-    assert src.count("Depends(require_admin)") == 1
+    assert src.count("@router.") == src.count("@router.get(") == 4
+    assert src.count("Depends(require_admin)") == 4
     main = _read("web_dashboard", "main.py")
     assert re.search(r'pipeline_trust_api\.router,\s*dependencies=\[_feature_gate\('
                      r'"pipeline_trust_enabled"\)\]', main)
@@ -413,7 +413,9 @@ def test_the_router_is_admin_only_get_only_and_mounted_behind_the_flag():
                      main, re.S)
     from _routes import all_routes
     from web_dashboard.main import app
-    assert "/api/pipeline-trust/aws" in {getattr(r, "path", "") for r in all_routes(app)}
+    paths = {getattr(r, "path", "") for r in all_routes(app)}
+    for leaf in ("aws", "azure-apps", "azure-identities", "gcp"):
+        assert f"/api/pipeline-trust/{leaf}" in paths, leaf
 
 
 def test_the_flag_ships_off_and_is_a_preview_flag():
@@ -431,8 +433,443 @@ def test_the_flag_ships_off_and_is_a_preview_flag():
 def test_the_page_reads_the_route_through_the_api_helper_and_has_no_action():
     page = _read("web_dashboard", "templates", "pipeline_trust", "index.html")
     assert "API.get('/api/pipeline-trust/'" in page
+    for leaf in ("aws", "azure-apps", "azure-identities", "gcp"):
+        assert f"blank('{leaf}'" in page, leaf
     for verb in ("API.post", "API.put", "API.patch", "API.delete", "fetch("):
         assert verb not in page, verb
+
+
+# ── Azure ─────────────────────────────────────────────────────────────────────
+
+GH_URL = f"https://{GH}"
+
+
+def _fic(name, subject=None, issuer=GH_URL, expression=None):
+    f = {"name": name, "issuer": issuer, "audiences": ["api://AzureADTokenExchange"]}
+    if subject is not None:
+        f["subject"] = subject
+    if expression is not None:
+        f["claimsMatchingExpression"] = {"value": expression, "languageVersion": 1}
+    return f
+
+
+def test_an_exact_azure_subject_is_narrow_and_a_flexible_one_is_judged():
+    assert pt.fic_trust(_fic("a", "repo:my-org/app:environment:prod"))["breadth"] == "narrow"
+    assert pt.fic_trust(_fic("a", "repo:my-org/*"))["breadth"] == "narrow"  # literal
+    assert pt.fic_trust(_fic("a", "repository_owner_id:1"))["breadth"] == "custom"
+    t = pt.fic_trust(_fic("a", expression="claims['sub'] matches 'repo:my-org/*'"))
+    assert t["breadth"] == "owner" and t["subjects"] == ["repo:my-org/*"]
+    t = pt.fic_trust(_fic("a", expression="claims['sub'] matches 'repo:my-org/app:*' and "
+                                          "claims['x'] eq 'y'"))
+    assert t["breadth"] == "custom" and len(t["subjects"]) == 1
+    assert pt.fic_trust({"name": "x", "issuer": GH_URL})["breadth"] == "custom"
+    assert pt.fic_trust(_fic("a", "system:serviceaccount:ns:sa",
+                             issuer="https://oidc.prod-aks.azure.com/x/")) is None
+    gl = pt.fic_trust(_fic("g", "project_path:grp/app:ref_type:branch:ref:main",
+                           issuer="https://gitlab.com"))
+    assert gl["platform"] == "gitlab" and gl["breadth"] == "narrow"
+
+
+def _graph(apps, fics, list_status=200, fic_status=None):
+    """``apps``: pages of applications. ``fics``: app id → list of FICs."""
+    asked = []
+
+    def get_json(url):
+        asked.append(url)
+        if "/federatedIdentityCredentials" in url:
+            app_id = url.split("/applications/")[1].split("/")[0]
+            status = (fic_status or {}).get(app_id, 200)
+            return status, {"value": fics.get(app_id, [])}
+        page = int(url.split("page=")[1]) if "page=" in url else 0
+        body = {"value": apps[page] if apps else []}
+        if page + 1 < len(apps):
+            body["@odata.nextLink"] = f"https://graph.microsoft.com/v1.0/applications?page={page + 1}"
+        return list_status, body
+    return get_json, asked
+
+
+def _gapp(app_id, name, tags=()):
+    return {"id": app_id, "appId": f"app-{app_id}", "displayName": name, "tags": list(tags)}
+
+
+def test_azure_apps_become_rows_across_pages_with_skipped_issuers():
+    key, value = next(iter(__import__("web_dashboard.services.unmanaged_vms",
+                                      fromlist=["MANAGED_TAGS"]).MANAGED_TAGS))
+    get_json, asked = _graph(
+        [[_gapp("1", "deployer"), _gapp("2", "aks-app")], [_gapp("3", "ours", [f"{key}={value}"])]],
+        {"1": [_fic("main", "repo:my-org/app:ref:refs/heads/main"),
+               _fic("flex", expression="claims['sub'] matches 'repo:*'")],
+         "2": [_fic("k8s", "system:serviceaccount:a:b", issuer="https://oidc.aks.example/x")],
+         "3": [_fic("prod", "repo:my-org/app:environment:prod")]})
+    out = pt.list_azure_apps_sync(get_json)
+    assert out["state"] == "ok" and out["count"] == 3
+    assert [r["breadth"] for r in out["trusts"]] == ["any", "narrow", "narrow"]
+    by = {r["provider"]: r for r in out["trusts"]}
+    assert by["main"]["principal"] == "deployer" and by["main"]["principal_kind"] == "app_registration"
+    assert by["main"]["audiences"] == ["api://AzureADTokenExchange"]
+    assert by["prod"]["managed"] and not by["main"]["managed"]
+    assert out["skipped_providers"] == ["https://oidc.aks.example/x"]
+    assert sum("/federatedIdentityCredentials" in u for u in asked) == 3
+
+
+def test_azure_apps_refusal_at_either_call_is_no_permission():
+    get_json, _ = _graph([[_gapp("1", "a")]], {}, list_status=403)
+    assert pt.list_azure_apps_sync(get_json)["state"] == "no_permission"
+    get_json, _ = _graph([[_gapp("1", "a")]], {}, fic_status={"1": 401})
+    out = pt.list_azure_apps_sync(get_json)
+    assert out["state"] == "no_permission" and "Application.Read.All" in out["detail"]
+
+
+def test_azure_apps_errors_deleted_apps_and_the_cap():
+    get_json, _ = _graph([[_gapp("1", "a")]], {}, list_status=500)
+    assert pt.list_azure_apps_sync(get_json)["state"] == "error"
+    get_json, _ = _graph([[_gapp("1", "a")]], {}, fic_status={"1": 502})
+    assert pt.list_azure_apps_sync(get_json)["state"] == "error"
+    get_json, _ = _graph([[_gapp("1", "a"), _gapp("2", "b")]],
+                         {"2": [_fic("x", "repo:o/r:pull_request")]}, fic_status={"1": 404})
+    out = pt.list_azure_apps_sync(get_json)
+    assert out["state"] == "ok" and out["count"] == 1
+    saved = pt.MAX_APPS
+    pt.MAX_APPS = 1
+    try:
+        get_json, _ = _graph([[_gapp("1", "a"), _gapp("2", "b")]], {})
+        assert pt.list_azure_apps_sync(get_json)["truncated"]
+    finally:
+        pt.MAX_APPS = saved
+
+
+def _arm(identities, fics, list_status=200, fic_status=None):
+    def get_json(url):
+        if "/federatedIdentityCredentials" in url:
+            name = url.split("/userAssignedIdentities/")[1].split("/")[0]
+            status = (fic_status or {}).get(name, 200)
+            return status, {"value": [{"name": n, "properties": p} for n, p in fics.get(name, [])]}
+        page = int(url.split("page=")[1]) if "page=" in url else 0
+        body = {"value": identities[page]}
+        if page + 1 < len(identities):
+            body["nextLink"] = f"https://management.azure.com/next?page={page + 1}"
+        return list_status, body
+    return get_json
+
+
+def _mi(name, tags=None):
+    return {"name": name, "tags": tags or {},
+            "id": f"/subscriptions/s1/resourceGroups/rg/providers/Microsoft.ManagedIdentity/"
+                  f"userAssignedIdentities/{name}"}
+
+
+def test_azure_managed_identities_flatten_arm_properties():
+    get_json = _arm([[_mi("gh-deploy")], [_mi("gl-deploy")]],
+                    {"gh-deploy": [("main", {"issuer": GH_URL,
+                                             "subject": "repo:my-org/app:ref:refs/heads/main",
+                                             "audiences": ["api://AzureADTokenExchange"]})],
+                     "gl-deploy": [("any", {"issuer": "https://gitlab.com",
+                                            "claimsMatchingExpression": {
+                                                "value": "claims['sub'] matches 'project_path:grp/*'"}})]})
+    out = pt.list_azure_identities_sync(get_json, "s1")
+    assert out["state"] == "ok" and out["count"] == 2
+    first, second = out["trusts"]
+    assert (first["principal"], first["breadth"], first["provider"]) == ("gl-deploy", "owner", "any")
+    assert second["principal_kind"] == "managed_identity" and second["breadth"] == "narrow"
+
+
+def test_azure_managed_identities_three_states_and_no_subscription():
+    assert pt.list_azure_identities_sync(_arm([[]], {}), "")["state"] == "error"
+    assert pt.list_azure_identities_sync(_arm([[_mi("a")]], {}, list_status=403),
+                                         "s1")["state"] == "no_permission"
+    assert pt.list_azure_identities_sync(_arm([[_mi("a")]], {}, fic_status={"a": 403}),
+                                         "s1")["state"] == "no_permission"
+    assert pt.list_azure_identities_sync(_arm([[_mi("a")]], {}, list_status=500),
+                                         "s1")["state"] == "error"
+    assert pt.list_azure_identities_sync(_arm([[_mi("a")]], {}, fic_status={"a": 500}),
+                                         "s1")["state"] == "error"
+    out = pt.list_azure_identities_sync(_arm([[_mi("a"), _mi("b")]], {}, fic_status={"a": 404}),
+                                        "s1")
+    assert out["state"] == "ok" and out["count"] == 0
+    saved = pt.MAX_IDENTITIES
+    pt.MAX_IDENTITIES = 1
+    try:
+        assert pt.list_azure_identities_sync(_arm([[_mi("a"), _mi("b")]], {}), "s1")["truncated"]
+    finally:
+        pt.MAX_IDENTITIES = saved
+
+
+# ── GCP ───────────────────────────────────────────────────────────────────────
+
+POOL = "projects/123/locations/global/workloadIdentityPools/ci"
+MAPPING = {"google.subject": "assertion.sub", "attribute.repository": "assertion.repository",
+           "attribute.repository_owner": "assertion.repository_owner",
+           "attribute.weird": "assertion.repository + '/x'"}
+
+
+def test_a_provider_condition_is_judged_by_the_claims_it_pins():
+    like = {
+        "": "any",
+        "assertion.repository_owner == 'my-org'": "owner",
+        "assertion.repository_owner_id == \"42\"": "owner",
+        "assertion.repository == 'my-org/app'": "repo",
+        "assertion.repository == 'my-org/app' && assertion.ref == 'refs/heads/main'": "narrow",
+        "(assertion.repository == 'my-org/app') && (assertion.environment == 'prod')": "narrow",
+        "assertion.sub == 'repo:my-org/app:environment:prod'": "narrow",
+        "assertion.ref == 'refs/heads/main'": "custom",
+        "assertion.repository_owner == 'a' || assertion.repository_owner == 'b'": "custom",
+        "assertion.repository.startsWith('my-org/')": "custom",
+    }
+    for condition, want in like.items():
+        assert pt.condition_breadth("github", condition) == want, condition
+    assert pt.condition_breadth("gitlab", "assertion.namespace_path == 'grp'") == "owner"
+    assert pt.condition_breadth("gitlab", "assertion.project_path == 'grp/app'") == "repo"
+
+
+def test_a_member_is_judged_through_the_provider_attribute_mapping():
+    p = f"principalSet://iam.googleapis.com/{POOL}"
+    like = {
+        f"{p}/*": "any",
+        f"{p}/attribute.repository/my-org/app": "repo",
+        f"{p}/attribute.repository_owner/my-org": "owner",
+        f"principal://iam.googleapis.com/{POOL}/subject/repo:my-org/app:ref:refs/heads/main": "narrow",
+        f"{p}/attribute.weird/x": "custom",
+        f"{p}/attribute.unmapped/x": "custom",
+        f"{p}/group/admins": "custom",
+    }
+    for member, want in like.items():
+        assert pt.member_breadth("github", member, POOL, MAPPING) == want, member
+    assert pt.member_breadth("github", f"principal://iam.googleapis.com/{POOL}/subject/x",
+                             POOL, {}) == "custom"
+    other = "principalSet://iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/cix/*"
+    assert pt.member_breadth("github", other, POOL, MAPPING) is None
+    assert pt.member_breadth("github", "serviceAccount:a@p.iam", POOL, MAPPING) is None
+
+
+def test_narrowest_is_the_tighter_gate_and_custom_beside_any_stays_custom():
+    assert pt.narrowest("owner", "repo") == "repo"
+    assert pt.narrowest("any", "narrow") == "narrow"
+    assert pt.narrowest("custom", "owner") == "owner"
+    assert pt.narrowest("custom", "any") == "custom"
+    assert pt.narrowest("custom", "custom") == "custom"
+
+
+def _gcp_estate(fail=None, policies=None, providers=None, accounts=None):
+    providers = providers if providers is not None else [
+        {"name": f"{POOL}/providers/github", "attributeMapping": MAPPING,
+         "attributeCondition": "assertion.repository_owner == 'my-org'",
+         "oidc": {"issuerUri": GH_URL}},
+        {"name": f"{POOL}/providers/off", "disabled": True, "attributeMapping": MAPPING,
+         "oidc": {"issuerUri": GH_URL}},
+        {"name": f"{POOL}/providers/tfc", "oidc": {"issuerUri": "https://app.terraform.io"}},
+    ]
+    accounts = accounts if accounts is not None else [
+        {"email": "deploy@p.iam"}, {"email": "wide@p.iam"}, {"email": "none@p.iam"},
+        {"email": "gone@p.iam"}]
+    wiu = "roles/iam.workloadIdentityUser"
+    p = f"principalSet://iam.googleapis.com/{POOL}"
+    policies = policies if policies is not None else {
+        "deploy@p.iam": {"bindings": [{"role": wiu, "members": [
+            f"{p}/attribute.repository/my-org/app"]}]},
+        "wide@p.iam": {"bindings": [{"role": "roles/iam.serviceAccountTokenCreator",
+                                     "members": [f"{p}/*", "user:a@example.com"]}]},
+        "none@p.iam": {"bindings": [{"role": "roles/viewer", "members": [f"{p}/*"]}]},
+    }
+    asked = []
+
+    def call(method, url):
+        asked.append((method, url))
+        for needle, status in (fail or {}).items():
+            if needle in url:
+                return status, {}
+        if url.endswith(":getIamPolicy"):
+            email = url.split("/serviceAccounts/")[1].split(":")[0]
+            if email not in policies:
+                return 404, {}
+            return 200, policies[email]
+        if "/serviceAccounts" in url:
+            if "pageToken=t2" in url:
+                return 200, {"accounts": accounts[2:]}
+            return 200, {"accounts": accounts[:2], "nextPageToken": "t2"}
+        if "/providers" in url:
+            return 200, {"workloadIdentityPoolProviders": providers}
+        return 200, {"workloadIdentityPools": [{"name": POOL}]}
+    return call, asked
+
+
+def test_gcp_lists_providers_and_the_accounts_they_can_act_as():
+    call, asked = _gcp_estate()
+    out = pt.list_gcp_sync(call, "proj-1")
+    assert out["state"] == "ok", out
+    by = {(r["principal_kind"], r["principal"]): r for r in out["trusts"]}
+    prov = by[("pool_provider", f"{POOL}/providers/github")]
+    assert prov["breadth"] == "owner"
+    assert prov["subjects"] == ["assertion.repository_owner == 'my-org'"]
+    # Narrower of the provider (owner) and the binding (repo).
+    assert by[("service_account", "deploy@p.iam")]["breadth"] == "repo"
+    # The whole pool, bounded by the provider's condition.
+    assert by[("service_account", "wide@p.iam")]["breadth"] == "owner"
+    assert ("service_account", "none@p.iam") not in by
+    assert out["count"] == 3
+    assert out["skipped_providers"] == ["https://app.terraform.io"]
+    assert ("POST", "https://iam.googleapis.com/v1/projects/proj-1/serviceAccounts/"
+                    "deploy@p.iam:getIamPolicy") in asked
+
+
+def test_gcp_without_providers_reads_no_account_policies():
+    call, asked = _gcp_estate(providers=[])
+    out = pt.list_gcp_sync(call, "proj-1")
+    assert out["state"] == "ok" and out["count"] == 0
+    assert not any("serviceAccounts" in u for _m, u in asked)
+
+
+def test_gcp_refusals_errors_and_a_missing_project():
+    assert pt.list_gcp_sync(_gcp_estate()[0], "")["state"] == "error"
+    for needle in ("workloadIdentityPools?", "/providers", "serviceAccounts?", ":getIamPolicy"):
+        out = pt.list_gcp_sync(_gcp_estate(fail={needle: 403})[0], "proj-1")
+        assert out["state"] == "no_permission", needle
+        assert "roles/iam.securityReviewer" in out["detail"]
+        out = pt.list_gcp_sync(_gcp_estate(fail={needle: 500})[0], "proj-1")
+        assert out["state"] == "error" and "500" in out["detail"], needle
+
+
+def test_gcp_account_cap_is_reported():
+    saved = pt.MAX_ACCOUNTS
+    pt.MAX_ACCOUNTS = 1
+    try:
+        out = pt.list_gcp_sync(_gcp_estate()[0], "proj-1")
+    finally:
+        pt.MAX_ACCOUNTS = saved
+    assert out["truncated"] and out["state"] == "ok"
+
+
+# ── the Azure and GCP wrappers and routes ─────────────────────────────────────
+
+class _Resp:
+    def __init__(self, status, body):
+        self.status_code, self._body = status, body
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("no body")
+        return self._body
+
+
+def _azure_wrapper(fn_name, answer):
+    import httpx
+    from web_dashboard.services import azure_service
+    asked = []
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get(self, url, headers=None):
+            asked.append((url, headers))
+            return answer(url)
+
+    class _Cred:
+        def get_token(self, scope):
+            asked.append(("scope", scope))
+            return type("T", (), {"token": "tok"})()
+
+    async def fake_creds():
+        return _Cred(), "sub-1"
+    saved = (httpx.Client, azure_service._ensure_creds)
+    httpx.Client, azure_service._ensure_creds = _Client, fake_creds
+    try:
+        return _run(getattr(azure_service, fn_name)()), asked
+    finally:
+        httpx.Client, azure_service._ensure_creds = saved
+
+
+def test_the_azure_wrappers_ask_graph_and_arm_with_their_own_tokens():
+    out, asked = _azure_wrapper("list_pipeline_trusts_apps", lambda url: _Resp(
+        200, {"value": [_fic("m", "repo:o/r:pull_request")]} if "federated" in url
+        else {"value": [_gapp("1", "a")]}))
+    assert out["count"] == 1 and ("scope", "https://graph.microsoft.com/.default") in asked
+    assert asked[1][1]["Authorization"] == "Bearer tok"
+    out, asked = _azure_wrapper("list_pipeline_trusts_identities", lambda url: _Resp(200, None))
+    assert out["state"] == "ok" and out["count"] == 0
+    assert ("scope", "https://management.azure.com/.default") in asked
+    assert "/subscriptions/sub-1/providers/Microsoft.ManagedIdentity/" in asked[1][0]
+
+
+def test_the_gcp_wrapper_gets_lists_and_posts_policy_reads():
+    from web_dashboard.services import gcp_service
+    asked = []
+
+    class _Session:
+        def get(self, url, timeout=None):
+            asked.append(("GET", url))
+            if "/providers" in url:
+                return _Resp(200, {"workloadIdentityPoolProviders": [{
+                    "name": f"{POOL}/providers/gh", "oidc": {"issuerUri": GH_URL}}]})
+            if "/serviceAccounts" in url:
+                return _Resp(200, {"accounts": [{"email": "a@p.iam"}]})
+            return _Resp(200, {"workloadIdentityPools": [{"name": POOL}]})
+
+        def post(self, url, json=None, timeout=None):
+            asked.append(("POST", url, json))
+            return _Resp(200, None)
+    saved = (gcp_service._authed_session, gcp_service._gcp_project)
+    gcp_service._authed_session, gcp_service._gcp_project = (lambda: _Session()), (lambda: "proj-1")
+    try:
+        out = _run(gcp_service.list_pipeline_trusts())
+    finally:
+        gcp_service._authed_session, gcp_service._gcp_project = saved
+    assert out["state"] == "ok" and out["count"] == 1  # the provider; no policy body
+    assert asked[0][1].startswith("https://iam.googleapis.com/v1/projects/proj-1/locations/global/")
+    assert asked[-1] == ("POST", "https://iam.googleapis.com/v1/projects/proj-1/serviceAccounts/"
+                                 "a@p.iam:getIamPolicy", {})
+
+
+def test_the_azure_and_gcp_routes_serve_and_turn_sdk_errors_into_503():
+    from fastapi import HTTPException
+    from web_dashboard.api import pipeline_trust as api
+    from web_dashboard.services import azure_service, cache_service, gcp_service
+    cases = ((api.azure_app_trusts, azure_service, "list_pipeline_trusts_apps",
+              azure_service.AzureError, "azure"),
+             (api.azure_identity_trusts, azure_service, "list_pipeline_trusts_identities",
+              azure_service.AzureError, "azure"),
+             (api.gcp_trusts, gcp_service, "list_pipeline_trusts", gcp_service.GCPError, "gcp"))
+    saved = cache_service.get_or_refresh
+
+    async def fake_refresh(key, ttl, fetch):
+        return await fetch(), "now"
+    cache_service.get_or_refresh = fake_refresh
+    try:
+        for route, svc, name, err, cloud in cases:
+            original = getattr(svc, name)
+
+            async def good():
+                return pt.listing([])
+
+            async def bad():
+                raise err("boom")
+            try:
+                setattr(svc, name, good)
+                assert _run(route(None))["cloud"] == cloud
+                setattr(svc, name, bad)
+                try:
+                    _run(route(None))
+                    raise AssertionError(f"{name}: a cloud failure must be a 503")
+                except HTTPException as exc:
+                    assert exc.status_code == 503
+            finally:
+                setattr(svc, name, original)
+    finally:
+        cache_service.get_or_refresh = saved
+
+
+def test_the_gcp_policy_read_is_the_only_post_and_nothing_writes():
+    src = _read("web_dashboard", "services", "pipeline_trust.py")
+    assert re.findall(r'call\("POST", [^)]*\)', src.replace("\n", " ").replace("  ", "")) and \
+        src.count('call("POST"') == 1
+    assert ":getIamPolicy" in src and ":setIamPolicy" not in src
+    for verb in ("client.put(", "client.post(", "client.patch(", "client.delete("):
+        assert verb not in src
 
 
 if __name__ == "__main__":

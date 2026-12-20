@@ -1,6 +1,6 @@
 # CI/CD workload identity (preview)
 
-> **Audience:** operator · **Profile:** `both` · **Read this when:** you want to see which GitHub Actions and GitLab pipelines can sign in to your AWS account with no stored key, and whether any trust lets in more pipelines than it should.
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you want to see which GitHub Actions and GitLab pipelines can sign in to your AWS, Azure or GCP account with no stored key, and whether any trust lets in more pipelines than it should.
 
 **Preview.** Off by default (`pipeline_trust_enabled`). Turn it on under Settings → Preview
 features → *CI/CD workload identity*. Administrators then get **CI/CD trust** in the Preview
@@ -18,26 +18,28 @@ or behind it, changes a trust policy.
 
 ## What it lists
 
-**AWS only, for now.** Azure federated credentials and GCP workload identity pools come next.
-
-| Cloud | Lists | The dashboard's identity needs |
+| Card | Lists | The dashboard's identity needs |
 |---|---|---|
-| AWS | IAM roles whose trust policy lets a GitHub Actions or GitLab OIDC provider call `sts:AssumeRoleWithWebIdentity` | `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider`, `iam:ListRoles` (`iam:ListRoleTags` is optional) |
+| AWS: IAM roles | Roles whose trust policy lets a GitHub Actions or GitLab OIDC provider call `sts:AssumeRoleWithWebIdentity` | `iam:ListOpenIDConnectProviders`, `iam:GetOpenIDConnectProvider`, `iam:ListRoles` (`iam:ListRoleTags` is optional) |
+| Azure: app registrations | Federated identity credentials on every app registration | Microsoft Graph `Application.Read.All`, an **application** permission with admin consent |
+| Azure: managed identities | Federated identity credentials on every user-assigned managed identity in the configured subscription (`azure_subscription_id`) | `Microsoft.ManagedIdentity/userAssignedIdentities/read` and `.../federatedIdentityCredentials/read` (Reader has both) |
+| GCP: workload identity pools | Every pool provider in the configured project (`gcp_project_id`), and every service account there that a pool principal can impersonate | `iam.workloadIdentityPools.list`, `iam.workloadIdentityPoolProviders.list`, `iam.serviceAccounts.list`, `iam.serviceAccounts.getIamPolicy` (`roles/iam.securityReviewer` has them) |
 
 The recognised issuers are `token.actions.githubusercontent.com` (including GitHub Enterprise
-Cloud's `token.actions.githubusercontent.com/<enterprise>`) and `gitlab.com`. Any other OIDC
-provider in the account, such as an EKS cluster's, a GitHub Enterprise Server or a
-self-managed GitLab, is named under the table as *not judged*, so its absence from the table
+Cloud's `token.actions.githubusercontent.com/<enterprise>`) and `gitlab.com`. Any other
+issuer, such as an EKS or AKS cluster, Terraform Cloud, a GitHub Enterprise Server or a
+self-managed GitLab, is named under its card as *not judged*, so its absence from the table
 is never read as "no trusts".
 
-Like [Cloud credentials](../clouds/cloud-credentials.md), the card shows one of three states:
+Like [Cloud credentials](../clouds/cloud-credentials.md), each card shows one of three states:
 **listed**, **no permission** (the message names what to grant) and **error**. A refusal is
 never shown as an empty list.
 
 ## Reading a row
 
-Each row is one role and one provider: the role's ARN, the platform and issuer, how wide the
-trust is, the subject patterns it accepts and whether the dashboard made it.
+Each row is one identity and one trust: the identity (a role, an app registration, a managed
+identity, a pool provider or a service account), the platform and issuer, how wide the trust
+is, the subject patterns or conditions it accepts and whether the dashboard made it.
 
 | Who can sign in | Means | Example `sub` condition |
 |---|---|---|
@@ -63,15 +65,49 @@ How it decides:
   conditions.
 - **Audience.** AWS checks the token's audience against the provider's client ID list, so the
   role's own `aud` condition is not needed for safety and is not judged.
-- **Managed** means the role carries this dashboard's own tag.
+- **Managed** means the identity carries this dashboard's own tag. Pool providers and service
+  accounts have no tags, so on GCP it always reads *No*.
 
-Results are cached for 60 seconds. At most 2,000 roles are read; past that the card says the
-listing was capped.
+### Azure
+
+A federated identity credential names one issuer and one **exact** subject: Entra ID has no
+wildcard there, so an ordinary credential is *One branch or environment* (or *Judge by hand*
+for a customised subject) by construction. The card is mainly an inventory. A *flexible*
+federated credential replaces the subject with a claims-matching expression; the simple form
+`claims['sub'] matches '<pattern>'` is judged like an AWS `StringLike`, and any other
+expression reads *Judge by hand*.
+
+### GCP
+
+A token must pass two gates, and the card shows both:
+- **The pool provider's attribute condition** decides who gets a federated token at all. A
+  provider row is judged from it: no condition is *Any repository*; `assertion.repository_owner
+  == 'my-org'` is *Whole organisation*; `assertion.repository == 'my-org/app'` is *Any branch*;
+  that plus `assertion.ref` or `assertion.environment` is *One branch or environment*. Only
+  conditions joined by `&&` of `assertion.<claim> == '<value>'` are read; `||`, `startsWith`
+  and other functions read *Judge by hand*.
+- **The service account's IAM policy** decides who can act as it. A service account row lists
+  the pool members granted `roles/iam.workloadIdentityUser` or
+  `roles/iam.serviceAccountTokenCreator`, and is the narrower of the two gates:
+  `principalSet://…/<pool>/*` is bounded by the provider's condition, and
+  `principalSet://…/<pool>/attribute.repository/my-org/app` is at most *Any branch*. An
+  attribute is read through the provider's attribute mapping, so one mapped from anything but
+  a plain `assertion.<claim>` reads *Judge by hand*.
+
+Only impersonation of service accounts in the configured project is read. A pool principal
+granted a role directly on a resource, with no service account between, is not listed.
+Disabled providers are left out: they admit nothing.
+
+Results are cached for 60 seconds per card. At most 2,000 AWS roles, 500 app registrations,
+500 managed identities and 200 GCP service accounts are read; past that the card says the
+listing was capped. The app registration and managed identity cards cost one call per
+identity.
 
 ## What it does not do
 
 - It does not change, narrow or delete a trust. Creating a narrow trust is a later slice,
   behind its own opt-in.
 - It does not read what a role can do once assumed, only who can assume it.
-- **Unverified:** the IAM calls and trust policy shapes follow AWS's documentation and are
-  tested on sample data only. Nothing has run against a real account.
+- **Unverified:** the AWS, Microsoft Graph, ARM and GCP IAM calls and response shapes follow
+  the providers' documentation and are tested on sample data only. Nothing has run against a
+  real account.
