@@ -56,9 +56,9 @@ by mistake. A refusal is **Not permitted**, naming what to grant, as for credent
 
 | Store | Lists | Calls | The dashboard's identity needs |
 |---|---|---|---|
-| AWS Secrets Manager | Secrets in the configured AWS region | `ListSecrets`, never `GetSecretValue` | `secretsmanager:ListSecrets` |
+| AWS Secrets Manager | Secrets in the configured AWS region | `ListSecrets` and `GetResourcePolicy`, never `GetSecretValue` | `secretsmanager:ListSecrets`; `secretsmanager:GetResourcePolicy` for **Anyone can read** |
 | Azure Key Vault | Secrets in every key vault in the configured subscription (up to 50 vaults) | ARM's vault list, then each vault's `GET /secrets`, which returns ids and attributes; never `GET /secrets/{name}` | `Microsoft.KeyVault/vaults/read` (Reader), and on each vault **Key Vault Secrets User** or **Key Vault Reader** (RBAC vaults) or a *List* permission on secrets (access-policy vaults) |
-| GCP Secret Manager | Secrets in the configured project (`gcp_project_id`) | `secrets.list`, and `versions.list` for the newest enabled version's date; never `versions:access` | `secretmanager.secrets.list` and `secretmanager.versions.list` (`roles/secretmanager.viewer`) |
+| GCP Secret Manager | Secrets in the configured project (`gcp_project_id`) | `secrets.list`, `versions.list` for the newest enabled version's date, and `getIamPolicy`; never `versions:access` | `secretmanager.secrets.list`, `secretmanager.versions.list` and `secretmanager.secrets.getIamPolicy` (`roles/secretmanager.viewer` has all three) |
 
 Key Vault's permission is per vault. A vault that refuses (no role, or a firewall that does
 not admit the dashboard) is named on the card as **Partly listed**, and the other vaults are
@@ -83,15 +83,38 @@ created, and **managed**.
   on; it is shown as **On**, but does not itself change the value.
 - **Unchanged** on GCP counts from the newest enabled version; on Key Vault from the
   secret's *updated* time, which also moves when only its attributes or tags change.
-- **Managed** means the secret carries the dashboard's own tag. Secrets the dashboard only
-  *points at*, through a vault reference in its settings, are not marked yet.
+- **Managed** means the secret carries the dashboard's own tag, or one of the dashboard's
+  credential settings holds a reference to it (`aws_sm://`, `azure_kv://` or `gcp_sm://`).
+  The match is by name, and for Key Vault by vault too. References are read from the
+  settings on each request, never resolved, so no value is fetched to make the match.
+- **Anyone can read** is read from each secret's own policy: `Yes` when an AWS resource
+  policy allows `GetSecretValue` to `*` with no condition, or a GCP secret grants
+  `allUsers` or `allAuthenticatedUsers` a role that reads the value; **Check by hand** for
+  the same with a condition, a custom role, or an AWS `NotPrincipal`. `—` means the policy
+  was not read: Key Vault has no such policy (access is by role or access policy on the
+  vault), the read was refused, or the listing passed the 200-policy limit, which the card
+  says.
 - At most 1,000 secrets per store are read; past that the card says the listing was capped.
+
+### Findings
+
+Each store's card leads with what is worth acting on, counting live secrets only (not
+`disabled` or `deleting` ones), with up to five names each:
+
+| Finding | Counts |
+|---|---|
+| Value unchanged for a year or more | **Unchanged** of 365 days or more |
+| Rotation is off | AWS and GCP secrets with no rotation schedule (Key Vault has no setting, so it is never counted) |
+| Readable by anyone | **Anyone can read** is `Yes` |
+| Open to anyone under a condition: check by hand | **Anyone can read** is `Check by hand` |
+
+A secret the dashboard uses is still counted: it is still worth rotating.
 
 ## What it does not do
 
 - No onboarding into Password Safe. That needs a platform that can verify and rotate the
   key, and none is confirmed in the tenants this targets.
-- No card tells this story yet; the design waits for a real run. See
+- No persona card tells this story yet; the design waits for a real run. See
   [the design note](../design/cloud-identity-discovery.md).
 - It does not read a secret's value, rotate it, or change its resource policy.
 - **Unverified:** the Graph, IAM, Secrets Manager, Key Vault and Secret Manager calls follow the providers' documentation and are tested

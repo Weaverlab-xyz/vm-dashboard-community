@@ -31,7 +31,7 @@ from . import cloud_identity_discovery as cid
 # What a row may contain. Closed on purpose; see the module docstring.
 ROW_KEYS = ("cloud", "location", "name", "secret_id", "created", "last_changed",
             "last_rotated", "last_accessed", "rotation", "rotation_days", "age_days",
-            "risk", "managed")
+            "risk", "managed", "public")
 
 STATE_OK = cid.STATE_OK
 STATE_NO_PERMISSION = cid.STATE_NO_PERMISSION
@@ -80,7 +80,8 @@ def shape(*, cloud: str, location: str, name: str, secret_id: str, created,
           last_changed=None, last_rotated=None, last_accessed=None,
           access_known: bool = False, rotation: str = "n/a",
           rotation_days: Optional[int] = None, deleting: bool = False,
-          disabled: bool = False, tags: Optional[dict] = None, now: datetime) -> dict:
+          disabled: bool = False, tags: Optional[dict] = None,
+          public: Optional[str] = None, now: datetime) -> dict:
     """One row, built only from allowlisted fields."""
     age = cid.age_days(changed_at(created, last_changed, last_rotated), now)
     row = {
@@ -100,6 +101,7 @@ def shape(*, cloud: str, location: str, name: str, secret_id: str, created,
                      deleting=deleting, created_age=cid.age_days(created, now),
                      disabled=disabled),
         "managed": cid.is_dashboard_managed(tags or {}),
+        "public": public,
     }
     return {k: row[k] for k in ROW_KEYS}
 
@@ -110,7 +112,272 @@ def listing(rows: list, *, state: str = STATE_OK, detail: str = "",
     ordered = sorted(rows, key=lambda r: (_RISK_ORDER.get(r["risk"], 9),
                                           -(r["age_days"] or 0), r["name"]))
     return {"secrets": ordered, "count": len(ordered), "state": state,
-            "detail": detail, "truncated": truncated}
+            "detail": detail, "truncated": truncated, "findings": findings(ordered)}
+
+
+# ── Findings ─────────────────────────────────────────────────────────────────
+#
+# Three questions an evaluator asks of a secret store, answered from the rows alone. A
+# finding counts live secrets only: one scheduled for deletion or disabled is not a risk
+# any more. "Readable by anyone" is only ever said from a policy that was read; a secret
+# whose policy was not read (``public`` None) is never counted as safe or unsafe.
+
+FINDINGS = (
+    ("unrotated", "Value unchanged for a year or more",
+     lambda r: r["age_days"] is not None and r["age_days"] >= OLD_DAYS),
+    ("rotation_off", "Rotation is off",
+     lambda r: r["rotation"] == "off"),
+    ("public", "Readable by anyone",
+     lambda r: r["public"] == "yes"),
+    ("public_check", "Open to anyone under a condition: check by hand",
+     lambda r: r["public"] == "check"),
+)
+_EXAMPLES = 5
+
+
+def findings(rows: list) -> list:
+    """``[{id, label, count, examples}]`` for each finding with at least one secret."""
+    live = [r for r in rows if r["risk"] not in ("deleting", "disabled")]
+    out = []
+    for fid, label, test in FINDINGS:
+        hit = [r for r in live if test(r)]
+        if hit:
+            out.append({"id": fid, "label": label, "count": len(hit),
+                        "examples": [f"{r['location']}/{r['name']}" for r in hit[:_EXAMPLES]]})
+    return out
+
+
+# ── Readable by anyone ───────────────────────────────────────────────────────
+
+_VALUE_ACTION = "secretsmanager:getsecretvalue"
+# Roles on a GCP secret that let the member read its value.
+GCP_VALUE_ROLES = frozenset({"roles/secretmanager.secretaccessor", "roles/secretmanager.admin",
+                             "roles/owner", "roles/editor"})
+GCP_PUBLIC_MEMBERS = frozenset({"allusers", "allauthenticatedusers"})
+
+
+def _as_list(value) -> list:
+    if value is None:
+        return []
+    return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
+def _wildcard_principal(principal) -> bool:
+    if principal == "*":
+        return True
+    if isinstance(principal, dict):
+        return any(p == "*" for p in _as_list(principal.get("AWS")))
+    return False
+
+
+def aws_policy_public(policy) -> str:
+    """``yes`` / ``check`` / ``no`` for a Secrets Manager resource policy (a JSON string,
+    a dict, or empty). ``yes``: an Allow to any principal that covers GetSecretValue, with
+    no condition. ``check``: the same with a condition, or with ``NotPrincipal`` (everyone
+    but someone), which only a person can judge."""
+    import fnmatch
+    import json
+    if not policy:
+        return "no"
+    if isinstance(policy, str):
+        try:
+            policy = json.loads(policy)
+        except ValueError:
+            return "check"
+    if not isinstance(policy, dict):
+        return "check"
+    verdict = "no"
+    for st in _as_list(policy.get("Statement")):
+        if not isinstance(st, dict) or str(st.get("Effect", "")).lower() != "allow":
+            continue
+        actions = [str(a).lower() for a in _as_list(st.get("Action"))]
+        if not any(fnmatch.fnmatchcase(_VALUE_ACTION, a) for a in actions):
+            continue
+        if "NotPrincipal" in st:
+            verdict = "check"
+            continue
+        if not _wildcard_principal(st.get("Principal")):
+            continue
+        if st.get("Condition"):
+            verdict = "check"
+            continue
+        return "yes"
+    return verdict
+
+
+def gcp_policy_public(policy: dict) -> str:
+    """``yes`` / ``check`` / ``no`` for a GCP secret's IAM policy. ``yes``: ``allUsers`` or
+    ``allAuthenticatedUsers`` holds a role that reads the value, unconditionally.
+    ``check``: such a member holds a custom role, or a binding with a condition."""
+    verdict = "no"
+    for b in (policy or {}).get("bindings") or []:
+        members = {str(m).lower() for m in b.get("members") or []}
+        if not members & GCP_PUBLIC_MEMBERS:
+            continue
+        role = str(b.get("role") or "").lower()
+        builtin = role.startswith("roles/")
+        if builtin and role not in GCP_VALUE_ROLES:
+            continue                          # e.g. viewer: metadata only, not the value
+        if b.get("condition") or not builtin:
+            verdict = "check"
+            continue
+        return "yes"
+    return verdict
+
+
+# Policy reads per listing: one call per secret, so capped, and the cap is said.
+MAX_POLICY_READS = 200
+
+
+# ── Secrets the dashboard itself points at ───────────────────────────────────
+
+def mark_referenced(result: dict, refs) -> dict:
+    """``result`` with ``managed`` set on every row the dashboard holds a reference to.
+    ``refs`` is a set of :func:`row_key` tuples. Findings are unchanged: a secret the
+    dashboard uses is still worth rotating."""
+    rows = []
+    for row in result.get("secrets") or []:
+        if not row["managed"] and row_key(row) in refs:
+            row = {**row, "managed": True}
+        rows.append(row)
+    return {**result, "secrets": rows}
+
+
+def row_key(row: dict) -> tuple:
+    """How a row is matched to a reference: ``(cloud, vault, name)``. ``vault`` is the Key
+    Vault's name (its host's first label, unique per cloud) and empty for AWS and GCP."""
+    if row["cloud"] == "azure":
+        return ("azure", row["location"].lower(), row["name"].lower())
+    return (row["cloud"], "", row["name"])
+
+
+def _vault_label(host: str) -> str:
+    return host.split("://", 1)[-1].split(".", 1)[0].lower() if host else ""
+
+
+def ref_keys(raw: str, *, vault_hosts: dict, default_kv_host: str) -> list:
+    """The :func:`row_key` tuples one stored reference can name. ``vault_hosts`` maps a
+    registered vault id to its Key Vault host; ``default_kv_host`` is the single-vault
+    setting's host. Pure: the caller reads the config."""
+    raw = (raw or "").strip()
+    out = []
+    if raw.startswith("aws_sm://"):
+        ref = raw[len("aws_sm://"):]
+        first, _, rest = ref.partition("/")
+        for name in {ref, rest} if rest and first in vault_hosts else {ref}:
+            out.append(("aws", "", name))
+            if name.startswith("arn:aws"):
+                # An ARN ends in ``secret:<name>-<6 random chars>``.
+                tail = name.split(":secret:", 1)[-1]
+                out.append(("aws", "", tail.rsplit("-", 1)[0] if "-" in tail else tail))
+    elif raw.startswith("azure_kv://"):
+        ref = raw[len("azure_kv://"):]
+        first, _, rest = ref.partition("/")
+        host, name = (vault_hosts.get(first), rest) if rest and first in vault_hosts \
+            else (default_kv_host, ref)
+        name = name.split("/", 1)[0]
+        if host and name:
+            out.append(("azure", _vault_label(host), name.lower()))
+    elif raw.startswith("gcp_sm://"):
+        ref = raw[len("gcp_sm://"):]
+        if "/secrets/" in ref:
+            ref = ref.split("/secrets/", 1)[1]
+        else:
+            first, _, rest = ref.partition("/")
+            ref = rest if rest and first in vault_hosts else ref
+        name = ref.split("/", 1)[0]
+        if name:
+            out.append(("gcp", "", name))
+    return out
+
+
+def with_references(result: dict) -> dict:
+    """:func:`mark_referenced` against the live settings; the listing unchanged if the
+    settings cannot be read, since "managed" is enrichment and not the finding."""
+    try:
+        refs = referenced_secrets()
+    except Exception:  # noqa: BLE001  # silent-ok: a failed join leaves 'managed' as tagged
+        return result
+    return mark_referenced(result, refs)
+
+
+def referenced_secrets() -> set:
+    """Every :func:`row_key` the dashboard's own settings point at: each credential setting
+    (``secret_hygiene.SECRET_KEYS``) whose stored value is an ``aws_sm://``,
+    ``azure_kv://`` or ``gcp_sm://`` reference. Reads config and the vault registry; never
+    resolves a reference, so no value is fetched."""
+    from . import config_service as cs
+    from . import secret_hygiene
+    from ..database import SecretVault, SessionLocal
+    hosts = {}
+    db = SessionLocal()
+    try:
+        for v in db.query(SecretVault).all():
+            hosts[v.id] = vault_host(v.endpoint or "") if v.backend == "azure_kv" else ""
+    except Exception:  # noqa: BLE001  # silent-ok: no registry means single-vault refs only
+        hosts = {}
+    finally:
+        db.close()
+    default_kv = vault_host(cs.get("secrets_azure_kv_url", "") or "")
+    out = set()
+    for key in sorted(secret_hygiene.SECRET_KEYS):
+        try:
+            raw = cs.get_raw(key) or ""
+        except Exception:  # noqa: BLE001  # silent-ok: an unreadable setting names nothing
+            continue
+        out.update(ref_keys(raw, vault_hosts=hosts, default_kv_host=default_kv))
+    return out
+
+
+class _PolicyReader:
+    """Reads at most ``cap`` policies, stops at the first refusal, and says what it skipped.
+    A policy it did not read leaves ``public`` None, which no finding counts either way."""
+
+    def __init__(self, cap: int, action: str):
+        self.cap, self.action = cap, action
+        self.done = 0
+        self.denied = False
+        self.skipped = 0
+        self.failed = 0
+
+    def read(self, fn, *, skip: bool = False) -> Optional[str]:
+        if skip:
+            return None
+        if self.denied or self.done >= self.cap:
+            self.skipped += 1
+            return None
+        self.done += 1
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001
+            code = _code(exc)
+            if not code:
+                raise
+            if code in cid._DENIED_CODES:
+                self.denied = True
+                self.skipped += 1
+            elif code != "ResourceNotFoundException":
+                self.failed += 1
+            return None
+
+    def note(self) -> str:
+        parts = []
+        if self.denied:
+            parts.append(f"Whether anyone may read a secret was not checked: {self.action} "
+                         "was refused.")
+        elif self.skipped:
+            parts.append(f"Whether anyone may read a secret was checked for the first "
+                         f"{self.cap} only.")
+        if self.failed:
+            parts.append(f"{self.failed} policy reads failed.")
+        return " ".join(parts)
+
+
+class _HTTPDenied(Exception):
+    def __init__(self, status):
+        super().__init__(status)
+        code = "AccessDenied" if status in (401, 403) else f"HTTP {status}"
+        self.response = {"Error": {"Code": code}}
 
 
 # ── AWS Secrets Manager ──────────────────────────────────────────────────────
@@ -124,8 +391,10 @@ def _code(exc) -> str:
 
 def list_aws_secrets_sync(client, region: str, now: datetime) -> dict:
     """Every secret in one region's Secrets Manager, as :func:`listing` output. Blocking;
-    run in a thread. ``ListSecrets`` only: it returns metadata and never a value."""
+    run in a thread. ``ListSecrets``, and ``GetResourcePolicy`` for whether anyone may read
+    a secret: both return metadata and never a value."""
     rows, truncated = [], False
+    policy = _PolicyReader(MAX_POLICY_READS, "secretsmanager:GetResourcePolicy")
     try:
         for page in client.get_paginator("list_secrets").paginate(
                 IncludePlannedDeletion=True):
@@ -145,6 +414,9 @@ def list_aws_secrets_sync(client, region: str, now: datetime) -> dict:
                     rotation_days=rules.get("AutomaticallyAfterDays") if enabled else None,
                     deleting=bool(s.get("DeletedDate")),
                     tags={t.get("Key"): t.get("Value") for t in s.get("Tags") or []},
+                    public=policy.read(lambda arn=s.get("ARN", ""): aws_policy_public(
+                        client.get_resource_policy(SecretId=arn).get("ResourcePolicy")),
+                        skip=bool(s.get("DeletedDate"))),
                     now=now))
             if truncated:
                 break
@@ -159,7 +431,7 @@ def list_aws_secrets_sync(client, region: str, now: datetime) -> dict:
                            detail="The AWS identity this dashboard uses cannot list Secrets "
                                   f"Manager secrets in {region} (secretsmanager:ListSecrets).")
         return listing([], state=STATE_ERROR, detail=f"AWS refused the listing: {code}")
-    return listing(rows, truncated=truncated)
+    return listing(rows, truncated=truncated, detail=policy.note())
 
 
 # ── Azure Key Vault ──────────────────────────────────────────────────────────
@@ -347,6 +619,14 @@ def list_gcp_secrets_sync(get_json, project: str, now: datetime) -> dict:
             truncated = True          # an odd token is not followed, and the cut is said
             break
     rows = []
+    policy = _PolicyReader(MAX_POLICY_READS, "secretmanager.secrets.getIamPolicy")
+
+    def iam(name):
+        status, body = get_json(f"{SECRET_MANAGER}/{name}:getIamPolicy")
+        if status != 200:
+            raise _HTTPDenied(status)
+        return gcp_policy_public(body)
+
     for s in secrets[:MAX_SECRETS]:
         name = str(s.get("name") or "")
         short = name.rsplit("/", 1)[-1]
@@ -366,5 +646,8 @@ def list_gcp_secrets_sync(get_json, project: str, now: datetime) -> dict:
             created=s.get("createTime"), last_changed=changed,
             rotation="on" if on else "off",
             rotation_days=_period_days(rotation.get("rotationPeriod")) if on else None,
-            disabled=enabled is False, tags=s.get("labels") or {}, now=now))
-    return listing(rows, truncated=truncated)
+            disabled=enabled is False, tags=s.get("labels") or {},
+            public=policy.read(lambda n=name: iam(n),
+                               skip=not (name.startswith("projects/") and "/secrets/" in name)),
+            now=now))
+    return listing(rows, truncated=truncated, detail=policy.note())
