@@ -4,7 +4,8 @@
 {# Cloud credential discovery. Read-only: backed by /api/{aws,azure,gcp}/identities, which are
    administrator-only and gated on cloud_identity_discovery_enabled. Lists long-lived
    credentials (IAM access keys, app-registration secrets and certificates, service-account
-   keys) with their age and risk. There is no action on this page and none in the API:
+   keys) with their age and risk, and below them the secrets each cloud's secret store keeps
+   (/api/aws/secrets: names, dates and rotation, never a value). There is no action on this page and none in the API:
    nothing here deletes, rotates or disables a key. Design: docs/design/cloud-identity-discovery.md.
    Every call goes through window.API: this dashboard sets no auth cookie, so a bare request
    is anonymous. #}
@@ -98,6 +99,87 @@
       <p x-show="c.loaded && c.state === 'ok' && c.note" x-cloak class="px-4 pb-3 text-xs text-gray-400" x-text="c.note"></p>
     </section>
   </template>
+
+  <h2 class="text-lg font-semibold text-gray-800 mt-10 mb-1">Secrets</h2>
+  <p class="text-sm text-gray-500 mb-4">
+    What each cloud's secret store keeps, least-used and longest-unchanged first. Names,
+    dates and rotation only: the page never reads, shows, rotates or deletes a value.
+  </p>
+
+  <template x-for="c in stores" :key="c.key">
+    <section class="bg-white border border-gray-200 rounded-lg mb-6">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+        <h2 class="text-sm font-semibold text-gray-800" x-text="c.label"></h2>
+        <span class="text-xs text-gray-500" x-show="c.loaded && c.state === 'ok'"
+              x-text="c.count + (c.count === 1 ? ' secret' : ' secrets')"></span>
+      </div>
+
+      <p x-show="c.loading" x-cloak class="px-4 py-4 text-sm text-gray-500">Loading…</p>
+
+      <div x-show="c.loaded && c.state === 'no_permission'" x-cloak
+           class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+        <span class="font-medium">Not permitted.</span>
+        <span x-text="c.detail"></span>
+        <span class="block mt-1 text-xs">This is not "no secrets found": the cloud refused the listing.</span>
+      </div>
+
+      <div x-show="c.loaded && c.state === 'error'" x-cloak
+           class="m-4 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+        <span class="font-medium">Listing failed.</span>
+        <span x-text="c.detail"></span>
+      </div>
+
+      <div x-show="c.loaded && c.state === 'ok' && c.truncated" x-cloak
+           class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+        The listing was capped, so this is not every secret in the store.
+      </div>
+
+      <p x-show="c.loaded && c.state === 'ok' && c.count === 0" x-cloak
+         class="px-4 py-4 text-sm text-gray-500">No secrets found.</p>
+
+      <div x-show="c.loaded && c.state === 'ok' && c.count > 0" x-cloak class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+            <tr>
+              <th class="text-left px-4 py-2">Secret</th>
+              <th class="text-left px-4 py-2">Risk</th>
+              <th class="text-left px-4 py-2">Unchanged</th>
+              <th class="text-left px-4 py-2">Rotation</th>
+              <th class="text-left px-4 py-2">Last accessed</th>
+              <th class="text-left px-4 py-2">Created</th>
+              <th class="text-left px-4 py-2">Managed</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="r in c.rows" :key="r.secret_id">
+              <tr class="border-t border-gray-100">
+                <td class="px-4 py-2 text-gray-800">
+                  <span x-text="r.name"></span>
+                  <span class="block text-[11px] text-gray-400" x-text="r.location"></span>
+                </td>
+                <td class="px-4 py-2">
+                  <span class="text-xs font-semibold px-2 py-0.5 rounded-full"
+                        :class="{
+                          'bg-red-100 text-red-800': r.risk === 'unused' || r.risk === 'old',
+                          'bg-amber-100 text-amber-800': r.risk === 'aging',
+                          'bg-green-100 text-green-800': r.risk === 'ok',
+                          'bg-gray-100 text-gray-600': r.risk === 'deleting'
+                        }" x-text="r.risk"></span>
+                </td>
+                <td class="px-4 py-2 text-gray-700" x-text="r.age_days === null ? '—' : r.age_days + ' d'"></td>
+                <td class="px-4 py-2 text-gray-700" x-text="rotationText(r)"></td>
+                <td class="px-4 py-2 text-gray-700" x-text="r.last_accessed ? day(r.last_accessed) : 'Never'"></td>
+                <td class="px-4 py-2 text-gray-700" x-text="day(r.created)"></td>
+                <td class="px-4 py-2 text-gray-700" x-text="r.managed ? 'This dashboard' : 'No'"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <p x-show="c.loaded && c.state === 'ok' && c.note" x-cloak class="px-4 pb-3 text-xs text-gray-400" x-text="c.note"></p>
+    </section>
+  </template>
 </div>
 
 <script>
@@ -116,12 +198,40 @@ function identitiesPage() {
             'The IAM API reports no last-use date, so these are judged on age alone. One project: the configured gcp_project_id.'),
     ],
 
+    stores: [
+      blank('aws', 'AWS: Secrets Manager',
+            'One region: the configured AWS region. AWS records last access to the day.'),
+    ],
+
     init() { this.loadAll(); },
 
     async loadAll() {
       this.busy = true;
-      await Promise.all(this.clouds.map(c => this.load(c)));
+      await Promise.all([...this.clouds.map(c => this.load(c)),
+                         ...this.stores.map(c => this.loadSecrets(c))]);
       this.busy = false;
+    },
+
+    async loadSecrets(c) {
+      c.loading = true;
+      try {
+        const r = (await API.get('/api/' + c.key + '/secrets')) || {};
+        c.rows = r.secrets || [];
+        c.count = r.count || 0;
+        c.state = r.state || 'error';
+        c.detail = r.detail || '';
+        c.truncated = !!r.truncated;
+      } catch (e) {
+        c.rows = []; c.count = 0; c.state = 'error'; c.detail = e.message || 'The request failed.';
+        c.truncated = false;
+      }
+      c.loading = false;
+      c.loaded = true;
+    },
+
+    rotationText(r) {
+      if (r.rotation === 'on') return 'On' + (r.rotation_days ? ', every ' + r.rotation_days + ' d' : '');
+      return r.rotation === 'off' ? 'Off' : '—';
     },
 
     async load(c) {

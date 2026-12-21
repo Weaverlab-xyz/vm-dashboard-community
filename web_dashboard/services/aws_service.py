@@ -626,6 +626,23 @@ async def list_iam_access_keys() -> dict:
         raise AWSError(f"AWS error: {e}") from e
 
 
+async def list_secrets_inventory() -> dict:
+    """Secrets Manager's secrets in the configured region as ``cloud_secret_discovery.listing``
+    output: names, dates and rotation, never a value. Read-only; ``ListSecrets`` only."""
+    from datetime import datetime, timezone
+    from . import cloud_secret_discovery as csd
+
+    def _run():
+        client = aws_client("secretsmanager")
+        region = getattr(getattr(client, "meta", None), "region_name", "") or ""
+        return csd.list_aws_secrets_sync(client, region, datetime.now(timezone.utc))
+
+    try:
+        return await _to_thread(_run)
+    except (BotoCoreError, NoCredentialsError) as e:
+        raise AWSError(f"AWS error: {e}") from e
+
+
 async def read_identity_center() -> dict:
     """IAM Identity Center's instances, permission sets, assignments, users and groups, as
     ``identity_center.result`` output. Read-only. Identity Center is regional: the region is
