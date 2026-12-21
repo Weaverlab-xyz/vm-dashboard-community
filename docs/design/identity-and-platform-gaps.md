@@ -3,8 +3,9 @@
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are deciding which identity provider, secrets store, CI/CD identity or platform to add next, or someone asks "does the dashboard cover X?" and X is not a BeyondTrust product.
 
 > **Status:** Plan, v1. **Wave 1's two directories are built** (Google Workspace, §3.1, and
-> Keycloak, §3.3, slices 1 and 2 of each, in PRs #1541–#1545), and so is **Vault**, the first
-> of Wave 2 (§3.2, slices 1 and 2, in PRs #1547–#1550); everything else is still a plan.
+> Keycloak, §3.3, slices 1 and 2 of each, in PRs #1541–#1545), and so are two of Wave 2:
+> **Vault** (§3.2, slices 1 and 2, in PRs #1547–#1550) and **CI/CD workload identity** (§3.4,
+> slices 1 and 2, in PRs #1552–#1554 and #1558). Everything else is still a plan.
 > Auth0 and JumpCloud (§3.10) wait for a named request, as planned. It lists the gaps found by comparing what
 > the dashboard drives today with what customers and competitors commonly run, ranks them,
 > and slices each one against the extension point that already exists. The inventory of what
@@ -199,6 +200,35 @@ showing and governing *a pipeline's* federation.
 writes trust policy in the customer's cloud, so it falls under
 [no silent tenant side effects](#guard-rails-every-slice-carries) with no exceptions.
 
+**Built** (#1552, #1553, #1554, #1558). Slices 1 and 2 shipped as `pipeline_trust.py` (read)
+and `pipeline_role_service.py` (create), behind a preview flag of their own
+(`pipeline_trust_enabled`) at `/pipeline-trust`. The decision above went this way:
+- **Discovery, then create.** Reads came first: AWS roles trusting a GitHub Actions or
+  gitlab.com OIDC provider (#1552), then Azure federated credentials on app registrations and
+  managed identities, and GCP pool providers with the service accounts their principals can
+  impersonate (#1553). Each trust is judged on one scale, from *any repository* through *whole
+  organisation* and *any branch* to *one branch or environment*, with *judge by hand* for what
+  the reader cannot bound. A refusal is a state on the card, never an empty list.
+- **Create is a second opt-in** (`pipeline_trust_writes_enabled`, off), and builds one shape
+  only: one repository plus one branch or GitHub environment. On AWS it is a new IAM role with
+  one managed policy (#1554); on Azure a federated credential on an existing user-assigned
+  managed identity, and on GCP a provider in an existing pool plus a grant on an existing
+  service account (#1558). The subject is assembled from validated parts, and the result must
+  read *one branch or environment* to the discovery reader before anything is sent.
+- **No silent tenant side effects.** Nothing shared is created or changed: not the AWS OIDC
+  provider, nor an Azure identity or role assignment, nor a GCP pool or service account. A
+  name, credential or grant that already exists is refused rather than adopted, and deletion
+  touches only what carries this row's tag, subject or id.
+- **The same TTL discipline.** A trust is refused when no auto-delete timer would be stamped
+  on it, and the reaper tears it down through the same path as the Delete button.
+- **Slice 3, the demo cell, was deferred.**
+
+Nothing has run against a real cloud: the AWS, Microsoft Graph, ARM and GCP IAM calls follow
+the providers' documentation and are tested against sample data and fakes. One risk is
+documented rather than closed: a GCP grant names the pool's subject, so another provider in
+the same pool that maps `google.subject` the same way reaches the service account too. See
+[CI/CD workload identity](../preview/pipeline-trust.md).
+
 ### 3.5 AWS IAM Identity Center
 
 **Extension point.** A module beside `aws_service`; the dashboard already holds AWS
@@ -389,6 +419,7 @@ appear in `_NAV_SCOPE` (`tests/test_permission_catalog.py`).
 4. **Live access.** Which of these have a lab tenant available? A gap with no lab tenant
    stays preview indefinitely. *So far:* Keycloak has been run against a throwaway 26.8.3
    server, and Vault against a Vault 2.2.2 dev server (its cloud engines against mocks).
-   Google Workspace has not yet been run against a tenant.
+   Google Workspace has not yet been run against a tenant, and CI/CD workload identity not
+   against any cloud account.
 5. **Whether the cloud gaps belong in this dashboard at all.** IBM, Alibaba and OpenStack
    may be better served by pointing the customer at Terraform and the remote agent.
