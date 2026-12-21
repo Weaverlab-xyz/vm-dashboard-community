@@ -1,0 +1,22 @@
+{# Settings slide-over panel "identity_center". Included by settings.html inside settingsPage(); the state it binds (panelCfg, panelOpen, …) lives in that page's script. #}
+      <template x-if="panel?.key === 'identity_center' && !panelLoading">
+        <div class="space-y-4">
+          <p class="text-sm text-gray-500">
+            <strong>Preview.</strong> The IAM Identity Center page lists permission sets, account
+            assignments, users and groups, read-only. Enable or disable the page with the Preview
+            toggle. <a href="/docs/preview/identity-center" target="_blank"
+               class="text-blue-600 hover:text-blue-800 underline">Guide</a>.
+          </p>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Identity Center region</label>
+            <input type="text" x-model="panelCfg.identity_center_region"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                   placeholder="us-east-1">
+            <p class="text-[11px] text-gray-400 mt-1">
+              The one region Identity Center was enabled in. Blank uses the dashboard's AWS
+              region. The dashboard's AWS identity must be in the management account or a
+              delegated administrator account.
+            </p>
+          </div>
+        </div>
+      </template>

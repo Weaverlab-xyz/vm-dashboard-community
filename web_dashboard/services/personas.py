@@ -122,6 +122,7 @@ _FLAG_LABELS = {
     "insights_enabled": "Identity Security Insights",
     "epmw_enabled": "EPM for Windows",
     "pipeline_trust_enabled": "CI/CD workload identity",
+    "identity_center_enabled": "IAM Identity Center",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",
