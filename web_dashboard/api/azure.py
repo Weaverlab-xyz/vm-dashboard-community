@@ -853,6 +853,26 @@ async def azure_identities(_: User = Depends(require_admin)) -> dict:
     return {**result, "cached_at": cached_at, "cloud": "azure"}
 
 
+_SECRETS_CACHE_KEY = "azure_secrets_inventory"
+
+
+@router.get("/secrets", summary="Key Vault inventory: names and dates, never a value")
+async def azure_secrets(_: User = Depends(require_admin)) -> dict:
+    """Key Vault secrets, read-only, on the Cloud credentials flag and admin gate. Lists
+    metadata only: nothing here or behind it reads a value."""
+    from ..services import feature_flags
+    if not feature_flags.flags().get("cloud_identity_discovery_enabled"):
+        raise HTTPException(status_code=404,
+                            detail="Cloud identity discovery is not enabled on this instance.")
+    try:
+        result, cached_at = await cache_service.get_or_refresh(
+            _SECRETS_CACHE_KEY, _IDENTITY_TTL, azure_service.list_key_vault_secrets)
+    except AzureError as exc:
+        logger.warning("Key Vault inventory failed: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {**result, "cached_at": cached_at, "cloud": "azure"}
+
+
 @router.get("/vms")
 async def list_vms(
     bust: bool = False,

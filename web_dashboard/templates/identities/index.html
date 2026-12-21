@@ -5,7 +5,7 @@
    administrator-only and gated on cloud_identity_discovery_enabled. Lists long-lived
    credentials (IAM access keys, app-registration secrets and certificates, service-account
    keys) with their age and risk, and below them the secrets each cloud's secret store keeps
-   (/api/aws/secrets: names, dates and rotation, never a value). There is no action on this page and none in the API:
+   (/api/{aws,azure,gcp}/secrets: names, dates and rotation, never a value). There is no action on this page and none in the API:
    nothing here deletes, rotates or disables a key. Design: docs/design/cloud-identity-discovery.md.
    Every call goes through window.API: this dashboard sets no auth cookie, so a bare request
    is anonymous. #}
@@ -134,6 +134,12 @@
         The listing was capped, so this is not every secret in the store.
       </div>
 
+      <div x-show="c.loaded && c.state === 'ok' && c.detail" x-cloak
+           class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+        <span class="font-medium">Partly listed.</span>
+        <span x-text="c.detail"></span>
+      </div>
+
       <p x-show="c.loaded && c.state === 'ok' && c.count === 0" x-cloak
          class="px-4 py-4 text-sm text-gray-500">No secrets found.</p>
 
@@ -163,12 +169,12 @@
                           'bg-red-100 text-red-800': r.risk === 'unused' || r.risk === 'old',
                           'bg-amber-100 text-amber-800': r.risk === 'aging',
                           'bg-green-100 text-green-800': r.risk === 'ok',
-                          'bg-gray-100 text-gray-600': r.risk === 'deleting'
+                          'bg-gray-100 text-gray-600': r.risk === 'deleting' || r.risk === 'disabled'
                         }" x-text="r.risk"></span>
                 </td>
                 <td class="px-4 py-2 text-gray-700" x-text="r.age_days === null ? '—' : r.age_days + ' d'"></td>
                 <td class="px-4 py-2 text-gray-700" x-text="rotationText(r)"></td>
-                <td class="px-4 py-2 text-gray-700" x-text="r.last_accessed ? day(r.last_accessed) : 'Never'"></td>
+                <td class="px-4 py-2 text-gray-700" x-text="r.last_accessed ? day(r.last_accessed) : (r.cloud === 'aws' ? 'Never' : 'Not reported')"></td>
                 <td class="px-4 py-2 text-gray-700" x-text="day(r.created)"></td>
                 <td class="px-4 py-2 text-gray-700" x-text="r.managed ? 'This dashboard' : 'No'"></td>
               </tr>
@@ -201,6 +207,10 @@ function identitiesPage() {
     stores: [
       blank('aws', 'AWS: Secrets Manager',
             'One region: the configured AWS region. AWS records last access to the day.'),
+      blank('azure', 'Azure: Key Vault',
+            'Every key vault in the configured subscription. Key Vault reports no last access and no rotation for secrets, so these are judged on age alone.'),
+      blank('gcp', 'GCP: Secret Manager',
+            'One project: the configured gcp_project_id. Secret Manager reports no last access, so these are judged on age alone; its rotation only sends a notification.'),
     ],
 
     init() { this.loadAll(); },

@@ -658,6 +658,30 @@ async def list_app_credentials() -> dict:
     return await _to_thread(_run)
 
 
+_KEY_VAULT_SCOPE = "https://vault.azure.net/.default"
+
+
+async def list_key_vault_secrets() -> dict:
+    """Every key vault's secret attributes in the subscription, as
+    ``cloud_secret_discovery.listing`` output. Read-only and never a value: ARM lists the
+    vaults, each vault's ``GET /secrets`` lists ids and attributes. The data-plane token is
+    sent only to vault hosts the listing has checked."""
+    import httpx
+    from datetime import datetime, timezone
+    from . import cloud_secret_discovery as csd
+    credential, sub_id = await _ensure_creds()
+
+    def _run():
+        arm = credential.get_token(f"{_ARM}/.default").token
+        vault = credential.get_token(_KEY_VAULT_SCOPE).token
+        with httpx.Client(timeout=30) as client:
+            return csd.list_azure_secrets_sync(
+                _json_getter(client, arm), _json_getter(client, vault), sub_id,
+                datetime.now(timezone.utc))
+
+    return await _to_thread(_run)
+
+
 async def ensure_role_assignment(*, scope: str, role: str, principal_id: str,
                                  principal_type: str = "ServicePrincipal") -> dict:
     """Idempotently assign ``role`` on ``scope`` to ``principal_id``.
