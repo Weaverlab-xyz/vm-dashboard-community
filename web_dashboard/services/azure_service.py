@@ -573,6 +573,33 @@ def _json_getter(client, token: str):
     return get_json
 
 
+def _json_caller(client, token: str):
+    """``call(method, url, body=None) -> (status, body)``: :func:`_json_getter` that writes."""
+    def call(method, url, body=None):
+        resp = client.request(method, url, json=body,
+                              headers={"Authorization": f"Bearer {token}"})
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return resp.status_code, data
+    return call
+
+
+async def arm_call(fn, *args):
+    """Run ``fn(call, subscription, *args)`` in the Azure pool with an ARM ``call``. Used by
+    ``pipeline_role_service`` for the federated credentials it adds and removes."""
+    import httpx
+    credential, sub_id = await _ensure_creds()
+
+    def _run():
+        token = credential.get_token(f"{_ARM}/.default").token
+        with httpx.Client(timeout=30) as client:
+            return fn(_json_caller(client, token), sub_id, *args)
+
+    return await _to_thread(_run)
+
+
 async def list_pipeline_trusts_apps() -> dict:
     """Federated credentials on every app registration, via Microsoft Graph, as
     ``pipeline_trust.listing`` output. Read-only; a refusal is ``no_permission``."""

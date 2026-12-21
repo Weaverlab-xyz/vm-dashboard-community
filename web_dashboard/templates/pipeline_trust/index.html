@@ -110,20 +110,30 @@
 
   <section class="bg-white border border-gray-200 rounded-lg mb-6">
     <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-      <h2 class="text-sm font-semibold text-gray-800">AWS: narrow roles built here</h2>
+      <h2 class="text-sm font-semibold text-gray-800">Narrow trusts built here</h2>
       <button x-show="built.writes" x-cloak @click="form.open = !form.open"
               class="text-xs font-medium text-blue-600 hover:underline"
-              x-text="form.open ? 'Cancel' : 'Create a role'"></button>
+              x-text="form.open ? 'Cancel' : 'Create a trust'"></button>
     </div>
     <p class="px-4 pt-3 text-xs text-gray-500">
-      A role that trusts exactly one repository and one branch (or GitHub environment), holds one
-      managed policy, and is deleted when its auto-delete timer runs out.
-      <span x-show="!built.writes">Creating roles is off; an administrator turns it on in
+      A trust that admits exactly one repository and one branch (or GitHub environment), and is
+      deleted when its auto-delete timer runs out: an AWS role holding one managed policy, a
+      federated credential on an existing Azure managed identity, or a provider in an existing
+      GCP pool plus a grant on an existing service account.
+      <span x-show="!built.writes">Creating them is off; an administrator turns it on in
         Settings &rarr; CI/CD workload identity.</span>
     </p>
 
     <form x-show="built.writes && form.open" x-cloak @submit.prevent="createRole()"
           class="m-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+      <label class="block sm:col-span-2">
+        <span class="block text-xs font-medium text-gray-600 mb-1">Cloud</span>
+        <select x-model="form.cloud" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+          <option value="aws">AWS: a new IAM role</option>
+          <option value="azure">Azure: a federated credential on a managed identity</option>
+          <option value="gcp">GCP: a pool provider and a service account grant</option>
+        </select>
+      </label>
       <label class="block">
         <span class="block text-xs font-medium text-gray-600 mb-1">Platform</span>
         <select x-model="form.platform" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
@@ -150,15 +160,46 @@
         <input type="text" x-model="form.ref_name" required
                class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
       </label>
-      <label class="block sm:col-span-2">
-        <span class="block text-xs font-medium text-gray-600 mb-1">Managed policy ARN</span>
-        <input type="text" x-model="form.policy_arn" required placeholder="arn:aws:iam::aws:policy/ReadOnlyAccess"
-               class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
-      </label>
+      <template x-if="form.cloud === 'aws'">
+        <label class="block sm:col-span-2">
+          <span class="block text-xs font-medium text-gray-600 mb-1">Managed policy ARN</span>
+          <input type="text" x-model="form.policy_arn" required placeholder="arn:aws:iam::aws:policy/ReadOnlyAccess"
+                 class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+        </label>
+      </template>
+      <template x-if="form.cloud === 'azure'">
+        <div class="contents">
+          <label class="block">
+            <span class="block text-xs font-medium text-gray-600 mb-1">Resource group</span>
+            <input type="text" x-model="form.resource_group" required
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </label>
+          <label class="block">
+            <span class="block text-xs font-medium text-gray-600 mb-1">User-assigned managed identity</span>
+            <input type="text" x-model="form.identity" required
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </label>
+        </div>
+      </template>
+      <template x-if="form.cloud === 'gcp'">
+        <div class="contents">
+          <label class="block">
+            <span class="block text-xs font-medium text-gray-600 mb-1">Workload identity pool id</span>
+            <input type="text" x-model="form.pool" required
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </label>
+          <label class="block">
+            <span class="block text-xs font-medium text-gray-600 mb-1">Service account email</span>
+            <input type="text" x-model="form.service_account" required
+                   placeholder="deploy@my-project.iam.gserviceaccount.com"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </label>
+        </div>
+      </template>
       <div class="sm:col-span-2 flex items-center gap-3">
         <button type="submit" :disabled="form.busy"
                 class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
-          <span x-text="form.busy ? 'Creating…' : 'Create role'"></span>
+          <span x-text="form.busy ? 'Creating…' : 'Create'"></span>
         </button>
         <span class="text-xs text-red-700" x-text="form.error"></span>
       </div>
@@ -171,9 +212,10 @@
       <table class="min-w-full text-sm">
         <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
           <tr>
-            <th class="text-left px-4 py-2">Role</th>
+            <th class="text-left px-4 py-2">Cloud</th>
+            <th class="text-left px-4 py-2">Built</th>
             <th class="text-left px-4 py-2">Trusts</th>
-            <th class="text-left px-4 py-2">Policy</th>
+            <th class="text-left px-4 py-2">Acts as</th>
             <th class="text-left px-4 py-2">Status</th>
             <th class="text-left px-4 py-2">Deletes</th>
             <th class="px-4 py-2"></th>
@@ -182,9 +224,10 @@
         <tbody>
           <template x-for="r in built.roles" :key="r.id">
             <tr class="border-t border-gray-100 align-top">
+              <td class="px-4 py-2 text-gray-700" x-text="cloudLabel(r.cloud)"></td>
               <td class="px-4 py-2 font-mono text-xs text-gray-800 break-all" x-text="r.role_arn || r.role_name"></td>
               <td class="px-4 py-2 font-mono text-xs text-gray-600 break-all" x-text="r.subject"></td>
-              <td class="px-4 py-2 font-mono text-xs text-gray-600 break-all" x-text="r.policy_arn"></td>
+              <td class="px-4 py-2 font-mono text-xs text-gray-600 break-all" x-text="r.policy_arn || r.target"></td>
               <td class="px-4 py-2 text-gray-700">
                 <span x-text="r.status"></span>
                 <span x-show="r.error_message" class="block text-[11px] text-red-700" x-text="r.error_message"></span>
@@ -221,8 +264,9 @@ function pipelineTrustPage() {
     ],
 
     built: { roles: [], writes: false, loaded: false, error: '' },
-    form: { open: false, busy: false, error: '', platform: 'github', repository: '',
-            ref_kind: 'branch', ref_name: '', policy_arn: '' },
+    form: { open: false, busy: false, error: '', cloud: 'aws', platform: 'github',
+            repository: '', ref_kind: 'branch', ref_name: '', policy_arn: '',
+            resource_group: '', identity: '', pool: '', service_account: '' },
 
     init() { this.loadAll(); },
 
@@ -234,12 +278,12 @@ function pipelineTrustPage() {
 
     async loadRoles() {
       try {
-        const r = (await API.get('/api/pipeline-trust/aws/roles')) || {};
+        const r = (await API.get('/api/pipeline-trust/roles')) || {};
         this.built.roles = r.roles || [];
         this.built.writes = !!r.writes_enabled;
         this.built.error = '';
       } catch (e) {
-        this.built.error = e.message || 'Could not list the roles built here.';
+        this.built.error = e.message || 'Could not list the trusts built here.';
       }
       this.built.loaded = true;
     },
@@ -248,15 +292,17 @@ function pipelineTrustPage() {
       const f = this.form;
       f.busy = true; f.error = '';
       try {
-        await API.post('/api/pipeline-trust/aws/roles', {
-          platform: f.platform, repository: f.repository.trim(),
+        await API.post('/api/pipeline-trust/roles', {
+          cloud: f.cloud, platform: f.platform, repository: f.repository.trim(),
           ref_kind: f.platform === 'github' ? f.ref_kind : 'branch',
           ref_name: f.ref_name.trim(), policy_arn: f.policy_arn.trim(),
+          resource_group: f.resource_group.trim(), identity: f.identity.trim(),
+          pool: f.pool.trim(), service_account: f.service_account.trim(),
         });
         f.open = false; f.repository = ''; f.ref_name = '';
         await this.loadRoles();
       } catch (e) {
-        f.error = e.message || 'The role was not created.';
+        f.error = e.message || 'Nothing was created.';
       }
       f.busy = false;
     },
@@ -264,7 +310,7 @@ function pipelineTrustPage() {
     async deleteRole(r) {
       if (!confirm('Delete ' + (r.role_name) + '? The pipeline that uses it can no longer sign in.')) return;
       try {
-        await API.delete('/api/pipeline-trust/aws/roles/' + encodeURIComponent(r.id));
+        await API.delete('/api/pipeline-trust/roles/' + encodeURIComponent(r.id));
       } catch (e) {
         this.built.error = e.message || 'The delete was not started.';
       }
@@ -295,6 +341,7 @@ function pipelineTrustPage() {
                managed_identity: 'Managed identity', pool_provider: 'Pool provider',
                service_account: 'Service account' }[k] || k;
     },
+    cloudLabel(c) { return { aws: 'AWS', azure: 'Azure', gcp: 'GCP' }[c] || c; },
     platformLabel(p) { return { github: 'GitHub Actions', gitlab: 'GitLab' }[p] || p; },
     breadthLabel(b) {
       return { any: 'Any repository', owner: 'Whole organisation', repo: 'Any branch',

@@ -15,7 +15,10 @@ condition lets in any repository on github.com.
 
 This page lists those trusts and how wide each one is. Discovery is read-only: nothing on the
 page, or behind it, changes a trust policy that already exists. A second, separate opt-in lets
-administrators [create a narrow AWS role](#creating-a-narrow-aws-role) for one pipeline.
+administrators create a narrow trust for one pipeline: an
+[AWS role](#creating-a-narrow-aws-role), an
+[Azure federated credential](#creating-a-narrow-trust-on-azure) or a
+[GCP pool provider and grant](#creating-a-narrow-trust-on-gcp).
 
 ## What it lists
 
@@ -107,8 +110,10 @@ identity.
 ## Creating a narrow AWS role
 
 **Off by default** (`pipeline_trust_writes_enabled`), separately from the page itself. Turn it
-on under Settings → *CI/CD workload identity*. The section *AWS: narrow roles built here* then
-shows a **New role** form.
+on under Settings → *CI/CD workload identity*. The section *Narrow trusts built here* then
+shows a **Create a trust** form; pick the cloud first. The rules in this section about the
+repository, the branch or environment, the auto-delete timer and running as a background job
+hold for all three clouds.
 
 A role built here trusts **one repository and one branch**, or one repository and one GitHub
 environment, and nothing wider. It holds the one managed policy you name. The form asks for:
@@ -179,11 +184,85 @@ To keep the dashboard from building roles that can do more than you intend, scop
 `iam:AttachRolePolicy` with an `iam:PolicyARN` condition and its `iam:CreateRole` to
 `arn:aws:iam::<account>:role/ci-*`.
 
+## Creating a narrow trust on Azure
+
+Choose **Azure** and name an existing **user-assigned managed identity**: its resource group
+and name, in the configured subscription (`azure_subscription_id`). The dashboard adds one
+federated identity credential to it:
+
+```json
+{"properties": {
+  "issuer": "https://token.actions.githubusercontent.com",
+  "subject": "repo:my-org/app:ref:refs/heads/main",
+  "audiences": ["api://AzureADTokenExchange"]}}
+```
+
+Entra ID matches the subject exactly, so the credential admits that one pipeline. GitLab's
+issuer is `https://gitlab.com`. The pipeline then signs in as the identity, for example with
+`azure/login` and the identity's client id, and **gets whatever the identity's role
+assignments give it**. The dashboard does not create the identity or assign it a role, so
+choose, or make, an identity that holds only what the job needs.
+
+It refuses a missing identity and a credential of the same name (`ci-<repository>-<id>`),
+and checks the credential reads *One branch or environment* to the discovery test first. An
+identity takes at most 20 federated credentials, and Azure refuses two credential writes on
+one identity at once; either comes back as the job's error.
+
+**Delete** removes the credential only while it still holds this row's issuer and subject. A
+credential has no tags, so that is the ownership check: one edited since is left alone. A
+create that failed before the credential was written deletes nothing.
+
+The dashboard's Azure identity needs
+`Microsoft.ManagedIdentity/userAssignedIdentities/read`,
+`.../federatedIdentityCredentials/read`, `.../write` and `.../delete` on the identity (Managed
+Identity Contributor has them).
+
+## Creating a narrow trust on GCP
+
+Choose **GCP** and name an existing **workload identity pool** in the configured project
+(`gcp_project_id`), by its id, and an existing user-managed **service account**. The dashboard
+adds two things:
+
+- **A provider in the pool**, id `ci-<repository>-<id>`, whose attribute condition pins the
+  one subject and whose description carries this row's id:
+
+  ```json
+  {"attributeMapping": {"google.subject": "assertion.sub"},
+   "attributeCondition": "assertion.sub == 'repo:my-org/app:ref:refs/heads/main'",
+   "oidc": {"issuerUri": "https://token.actions.githubusercontent.com"}}
+  ```
+
+- **`roles/iam.workloadIdentityUser` on the service account** for that one principal,
+  `principal://iam.googleapis.com/projects/<number>/locations/global/workloadIdentityPools/<pool>/subject/<subject>`.
+
+Both gates must read *One branch or environment* to the discovery test, or nothing is sent.
+The pipeline then authenticates with `google-github-actions/auth`, naming the provider and
+the service account, and gets what the service account holds.
+
+It refuses a missing or disabled pool, a missing service account, a provider id that exists
+(GCP also keeps a deleted provider's id for 30 days) and a grant that is already there: the
+dashboard would otherwise remove a grant it did not add. If the grant fails, the new provider
+is deleted. GCP caps `google.subject` at 127 bytes, so a longer subject is refused.
+
+The grant names the pool's subject, which every provider in the pool maps the same way. Keep
+the pool to providers you trust: one that let any issuer mint a token with that `sub` would
+reach the service account too.
+
+**Delete** removes this row's principal from the service account, keeping every other member
+and role, then deletes the provider, but only if the provider's description carries this row's
+id. A provider without it is left alone, and so is the grant. A provider already gone still
+has the grant removed.
+
+The dashboard's GCP identity needs `iam.workloadIdentityPools.get`,
+`iam.workloadIdentityPoolProviders.create`, `.get` and `.delete` on the project
+(`roles/iam.workloadIdentityPoolAdmin` has them), and `iam.serviceAccounts.getIamPolicy` and
+`.setIamPolicy` on the service account.
+
 ## What it does not do
 
 - It does not change, narrow or delete a trust it did not build.
-- It does not create Azure federated credentials or GCP pool providers yet.
+- It does not create an Azure identity or role assignment, or a GCP pool or service account.
 - It does not read what a role can do once assumed, only who can assume it.
 - **Unverified:** the AWS, Microsoft Graph, ARM and GCP IAM calls and response shapes follow
-  the providers' documentation and are tested on sample data and a fake IAM client only.
-  Nothing has run against a real account, including role creation and deletion.
+  the providers' documentation and are tested on sample data and fake clients only. Nothing
+  has run against a real account, including creating and deleting trusts.

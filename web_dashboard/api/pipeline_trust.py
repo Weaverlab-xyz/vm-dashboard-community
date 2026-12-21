@@ -8,9 +8,10 @@ GET  /api/pipeline-trust/azure-identities  — federated credentials on user-ass
                                              managed identities
 GET  /api/pipeline-trust/gcp               — workload identity pool providers, and the
                                              service accounts their principals can act as
-GET    /api/pipeline-trust/aws/roles       — the narrow roles this dashboard built
-POST   /api/pipeline-trust/aws/roles       — build one (pipeline_trust_writes_enabled)
-DELETE /api/pipeline-trust/aws/roles/{id}  — take one down
+GET    /api/pipeline-trust/roles           — the narrow trusts this dashboard built
+POST   /api/pipeline-trust/roles           — build one on AWS, Azure or GCP
+                                             (pipeline_trust_writes_enabled)
+DELETE /api/pipeline-trust/roles/{id}      — take one down
 
 Every row says how broad the trust is (``services/pipeline_trust``).
 
@@ -85,24 +86,29 @@ async def gcp_trusts(_: User = Depends(require_admin)) -> dict:
                         (GCPError,))
 
 
-# ── narrow roles this dashboard builds (AWS) ─────────────────────────────────
+# ── narrow trusts this dashboard builds ──────────────────────────────────────
 
 class RoleRequest(BaseModel):
+    cloud: str = "aws"          # aws | azure | gcp
     platform: str               # github | gitlab
     repository: str             # owner/name, or group/.../project
     ref_kind: str = "branch"    # branch | environment (GitHub only)
     ref_name: str
-    policy_arn: str             # the one managed policy the role holds
+    policy_arn: str = ""        # AWS: the one managed policy the role holds
+    resource_group: str = ""    # Azure: where the managed identity is
+    identity: str = ""          # Azure: the user-assigned managed identity's name
+    service_account: str = ""   # GCP: the service account the pipeline acts as
+    pool: str = ""              # GCP: the workload identity pool id
 
 
-@router.get("/aws/roles", summary="Narrow pipeline roles this dashboard built")
+@router.get("/roles", summary="Narrow pipeline trusts this dashboard built")
 def list_roles(db: Session = Depends(get_db), _: User = Depends(require_admin)) -> dict:
     return {"writes_enabled": roles.writes_enabled(),
             "roles": [roles.describe(r) for r in roles.list_rows(db)]}
 
 
-@router.post("/aws/roles", status_code=202,
-             summary="Build an IAM role trusting one repository and one branch or environment")
+@router.post("/roles", status_code=202,
+             summary="Build a trust for one repository and one branch or environment")
 def create_role(req: RoleRequest, db: Session = Depends(get_db),
                 user: User = Depends(require_admin)) -> dict:
     if not roles.writes_enabled():
@@ -110,14 +116,18 @@ def create_role(req: RoleRequest, db: Session = Depends(get_db),
             "Creating roles is off. Turn on pipeline_trust_writes_enabled in Settings → "
             "CI/CD workload identity."))
     try:
-        return roles.register(db, platform=req.platform, repository=req.repository,
-                              ref_kind=req.ref_kind, ref_name=req.ref_name,
-                              policy_arn=req.policy_arn, created_by=user.username)
+        return roles.register(db, cloud=req.cloud, platform=req.platform,
+                              repository=req.repository, ref_kind=req.ref_kind,
+                              ref_name=req.ref_name, policy_arn=req.policy_arn,
+                              resource_group=req.resource_group, identity=req.identity,
+                              service_account=req.service_account, pool=req.pool,
+                              created_by=user.username)
     except roles.PipelineRoleError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-@router.delete("/aws/roles/{row_id}", status_code=202, summary="Delete a role this dashboard built")
+@router.delete("/roles/{row_id}", status_code=202,
+               summary="Delete a trust this dashboard built")
 def delete_role(row_id: str, db: Session = Depends(get_db),
                 user: User = Depends(require_admin)) -> dict:
     # Deleting stays allowed with writes off: turning creation off must not strand a role.

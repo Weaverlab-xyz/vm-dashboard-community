@@ -435,7 +435,8 @@ def _workloadk8s_item(row) -> dict:
 
 
 def _pipelinerole_item(row) -> dict:
-    """An IAM role built for one CI/CD pipeline, as one inventory row. `name` carries the
+    """A trust built for one CI/CD pipeline (an AWS role, an Azure federated credential or a
+    GCP pool provider), as one inventory row. `name` carries the
     exact subject it trusts, because that subject is the whole of who can use it."""
     return {
         "id": f"pipelinerole:{row.id}",

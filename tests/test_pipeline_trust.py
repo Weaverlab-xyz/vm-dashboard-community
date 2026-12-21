@@ -407,7 +407,7 @@ def test_the_router_is_admin_only_and_mounted_behind_the_flag():
     # Discovery is read-only; the one write pair is the built-role create and delete.
     assert src.count("@router.") == 7 and src.count("@router.get(") == 5
     assert re.findall(r"@router\.(post|delete)\(\"([^\"]+)\"", src) == [
-        ("post", "/aws/roles"), ("delete", "/aws/roles/{row_id}")]
+        ("post", "/roles"), ("delete", "/roles/{row_id}")]
     assert src.count("Depends(require_admin)") == 7
     main = _read("web_dashboard", "main.py")
     assert re.search(r'pipeline_trust_api\.router,\s*dependencies=\[_feature_gate\('
@@ -441,8 +441,8 @@ def test_the_page_reads_through_the_api_helper_and_writes_only_built_roles():
     for verb in ("API.put", "API.patch", "fetch("):
         assert verb not in page, verb
     writes = re.findall(r"API\.(post|delete)\('([^']+)'", page)
-    assert writes == [("post", "/api/pipeline-trust/aws/roles"),
-                      ("delete", "/api/pipeline-trust/aws/roles/")], writes
+    assert writes == [("post", "/api/pipeline-trust/roles"),
+                      ("delete", "/api/pipeline-trust/roles/")], writes
     assert 'x-show="built.writes"' in page
 
 
