@@ -3,9 +3,10 @@
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are deciding which identity provider, secrets store, CI/CD identity or platform to add next, or someone asks "does the dashboard cover X?" and X is not a BeyondTrust product.
 
 > **Status:** Plan, v1. **Wave 1's two directories are built** (Google Workspace, §3.1, and
-> Keycloak, §3.3, slices 1 and 2 of each, in PRs #1541–#1545), and so are two of Wave 2:
-> **Vault** (§3.2, slices 1 and 2, in PRs #1547–#1550) and **CI/CD workload identity** (§3.4,
-> slices 1 and 2, in PRs #1552–#1554 and #1558). Everything else is still a plan.
+> Keycloak, §3.3, slices 1 and 2 of each, in PRs #1541–#1545), and so is **all of Wave 2**:
+> **Vault** (§3.2, slices 1 and 2, in PRs #1547–#1550), **CI/CD workload identity** (§3.4,
+> slices 1 and 2, in PRs #1552–#1554 and #1558) and **AWS IAM Identity Center** (§3.5,
+> slices 1 and 2, in PRs #1560 and #1561). Everything else is still a plan.
 > Auth0 and JumpCloud (§3.10) wait for a named request, as planned. It lists the gaps found by comparing what
 > the dashboard drives today with what customers and competitors commonly run, ranks them,
 > and slices each one against the extension point that already exists. The inventory of what
@@ -246,6 +247,34 @@ from the management account**. The dashboard's AWS role may sit in a member acco
 that and fail with a plain message; do not return an empty list, which is the failure
 recorded for Azure (a listing with no role returns an empty 200, not a 403).
 
+**Built** (#1560, #1561). Slice 1 shipped as `identity_center.py`, behind a preview flag of
+its own (`identity_center_enabled`) at `/identity-center`, and slice 2 as
+`directory_idp/aws_identity_center.py`. The decision above went this way:
+- **Read first** (#1560). One admin-only page lists the instances, permission sets (with a
+  flag on `AdministratorAccess` and `IAMFullAccess`), account assignments and the identity
+  store's users and groups, from the region the page is pinned to or else the dashboard's AWS
+  region. Every read is capped (5 instances, 200 permission sets, 1,000 assignment calls,
+  2,000 users and groups), and the page says when a cap was hit.
+- **An empty list is never "nothing here".** No instance is a state of its own, *elsewhere*,
+  and the page says why when it can: `organizations:DescribeOrganization` and
+  `sts:GetCallerIdentity` tell a member account from the management one. A refused call is
+  *Not permitted*, naming the action.
+- **The identity store is a directory provider, read-only** (#1561). It registers under
+  Directories beside Entra, Okta, PingOne, Google Workspace and Keycloak, signs with the
+  dashboard's own AWS identity (`dashboard_aws`, no stored secret), and reads its store id
+  from `sso-admin:ListInstances`, refusing registration when none is visible. It is the first
+  permanent user of `READ_ONLY_IDPS`: writes cannot be turned on, and add and remove raise.
+  Search is an exact match on a user or group name, because the Identity Store API offers
+  nothing wider.
+- **Slice 3, create and delete an assignment for JIT, was deferred.** It is the first write
+  to an organisation's access, and wants the same TTL and tag discipline as §3.4 before it
+  starts.
+
+Nothing has run against a real organisation: the `sso-admin`, `identitystore` and
+`organizations` calls follow AWS's documentation and are tested against fakes. See
+[IAM Identity Center](../preview/identity-center.md) and
+[Identity providers](../preview/directories/identity-providers.md#aws-iam-identity-center).
+
 ### 3.6 Entra PIM and Conditional Access
 
 **Extension point.** `directory_idp/entra.py` already authenticates to Graph. This adds read
@@ -365,7 +394,8 @@ Wave 1 touches `directory_idp/` and so cannot run as parallel branches without c
 `PROVIDERS`, `AUTH_MODES` and `OPTION_KEYS`. Land them one after another, or put the
 registry edit in its own first commit. (They landed one after another, in five PRs. The
 temporary `READ_ONLY_IDPS` gate in `directory_service` let a provider ship reads before
-writes; it is empty again and can be reused.)
+writes. It emptied once Keycloak's writes landed, and now holds IAM Identity Center (§3.5),
+which stays read-only by design.)
 
 ## 5. Rules every slice carries
 
@@ -419,7 +449,7 @@ appear in `_NAV_SCOPE` (`tests/test_permission_catalog.py`).
 4. **Live access.** Which of these have a lab tenant available? A gap with no lab tenant
    stays preview indefinitely. *So far:* Keycloak has been run against a throwaway 26.8.3
    server, and Vault against a Vault 2.2.2 dev server (its cloud engines against mocks).
-   Google Workspace has not yet been run against a tenant, and CI/CD workload identity not
-   against any cloud account.
+   Google Workspace has not yet been run against a tenant, CI/CD workload identity not
+   against any cloud account, and IAM Identity Center not against any organisation.
 5. **Whether the cloud gaps belong in this dashboard at all.** IBM, Alibaba and OpenStack
    may be better served by pointing the customer at Terraform and the remote agent.
