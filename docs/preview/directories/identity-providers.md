@@ -1,6 +1,6 @@
 # Identity providers
 
-> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want to browse users and groups in Entra ID, Okta, PingOne, Google Workspace or Keycloak from the dashboard, or change group membership there.
+> **Audience:** operator · **Profile:** `demo` · **Read this when:** you want to browse users and groups in Entra ID, Okta, PingOne, Google Workspace, Keycloak or AWS IAM Identity Center from the dashboard, or change group membership there.
 
 Part of [Directories](../directories.md).
 
@@ -8,7 +8,8 @@ This page is about **managing** an identity provider's users and groups. To have
 **sign in** to the dashboard through one, see [OIDC and single sign-on](../../platform/oidc.md).
 
 **Register identity provider** adds a Microsoft Entra ID tenant, an Okta org, a
-PingOne environment, a Google Workspace domain or a Keycloak realm. These are not domains a server joins. They are where users and
+PingOne environment, a Google Workspace domain, a Keycloak realm or an AWS IAM Identity Center
+identity store. These are not domains a server joins. They are where users and
 groups live, and where Entitle and Password Safe grant access. Once one is registered you
 can:
 
@@ -41,6 +42,7 @@ Pasting the secret itself is refused.
 | PingOne | Region (`com`, `eu`, `ca`, `asia`, `com.au`, `sg`), environment id, client id | Client secret of a worker app |
 | Google Workspace | Primary domain (`example.com`), the admin email to act as; for keyless, the delegated service account's email | A service account with domain-wide delegation: its JSON key, or **keyless** through the dashboard's own GCP identity |
 | Keycloak | Server URL (`https://sso.example.com`), realm name, client id | Client secret of a confidential client with service accounts on |
+| AWS IAM Identity Center | Region; the identity store id (`d-…`) only when the region has more than one instance | The **dashboard's AWS identity**; no credential is entered. Read-only |
 
 The Okta URL must be the org's own `okta.com`, `oktapreview.com`, `okta-emea.com` or
 `okta-gov.com` address. The management API is served there even when the org has a
@@ -57,6 +59,7 @@ host.
 | PingOne | worker app with the **Identity Data Read Only** role | **Identity Data Admin** |
 | Google Workspace | delegate `admin.directory.user.readonly` and `admin.directory.group.readonly`; the admin it acts as needs a role that can read users and groups | also delegate `admin.directory.group.member`, which is requested only while writes are on; the admin also needs a role that can manage group members |
 | Keycloak | the client's service account needs the `realm-management` role `view-users`; on Keycloak 26.8 or later the client also needs the `kc-admin-api` client scope as a Default scope | also assign `manage-users`. **Test** says whether the client has it |
+| AWS IAM Identity Center | the dashboard's AWS identity needs `sso:ListInstances` and `identitystore:ListUsers`, `ListGroups`, `DescribeUser`, `DescribeGroup`, `ListGroupMemberships` and `ListGroupMembershipsForMember` | not available: it is read-only |
 
 To see Entra Connect sync freshness on [Directory health](health.md), an Entra app
 also needs `Organization.Read.All`. It is optional; nothing else uses it.
@@ -85,6 +88,8 @@ provider API's to change:
 - **Keycloak:** none by the dashboard. Keycloak's group data does not say whether a
   federation mapper (LDAP, for example) owns a group, so such a group is refused by
   Keycloak, and its message is shown.
+- **AWS IAM Identity Center:** every group. It is registered read-only, and writes cannot
+  be turned on for it.
 
 The dashboard does **not** create, disable or delete users, reset passwords, or create
 groups. Unregistering a provider only forgets it.
@@ -194,6 +199,39 @@ start of a name, username or email address.
 Keycloak answers an add or a remove the same way whether or not anything changed. So
 before each change the dashboard reads the user's groups, and reports **no change**
 when the user was already in the group (for an add) or not in it (for a remove).
+
+## AWS IAM Identity Center
+
+Identity Center's identity store is registered **read-only**. You can browse its users and
+groups, see a group's members and a user's groups, but not add or remove anyone: change
+membership in Identity Center, or in the directory it syncs from (Entra ID, Okta and so on).
+The **Allow writes** toggle is not offered, and the API refuses to turn writes on.
+
+No credential is entered. The calls are signed with the **dashboard's own AWS identity**,
+the one the rest of the AWS pages use, and go only to the region on the row. That identity
+must be in the organisation's management account or a delegated administrator account,
+and needs the `identitystore` permissions in the table above.
+
+To set it up:
+
+1. Give the dashboard's AWS identity `sso:ListInstances` and the six `identitystore` read
+   actions.
+2. Under **Register identity provider**, choose **AWS IAM Identity Center**. Enter the
+   **region** Identity Center was enabled in. Left blank, it is the region set on the
+   [IAM Identity Center](../identity-center.md) page, or else the dashboard's AWS region.
+3. Leave the **identity store id** blank: registration reads it from the region's
+   instance. Enter it only when the region has more than one instance; registration
+   then checks it is one of them.
+
+Registration is refused, with the reason, when no instance is visible. That is what AWS
+answers from an account that is not the management or delegated administrator account,
+or from the wrong region.
+
+The Identity Store API has no prefix or free-text search. A search here matches a user's
+**user name** or a group's **display name** exactly, including case.
+
+**Unverified:** the calls follow AWS's documentation and are tested against fakes only.
+Nothing has run against a real organisation.
 
 ## Entitle
 

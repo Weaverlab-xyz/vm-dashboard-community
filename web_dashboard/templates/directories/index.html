@@ -87,7 +87,7 @@
             <td class="px-4 py-3 text-xs text-gray-600">
               <div x-show="!d.is_idp" x-text="d.cloud.toUpperCase() + ' · ' + (d.region || (d.locations || []).join(', ') || '—')"></div>
               <div x-show="!d.is_idp" class="font-mono text-gray-400" x-text="d.directory_id || d.resource_name || (d.host ? d.host + ':' + d.port : '')"></div>
-              <div x-show="d.is_idp" x-text="'Cloud · ' + (['okta', 'google_workspace', 'keycloak'].includes(d.provider) ? d.endpoint : (d.provider === 'pingone' ? 'pingone.' + d.endpoint : 'Microsoft Graph'))"></div>
+              <div x-show="d.is_idp" x-text="'Cloud · ' + (['okta', 'google_workspace', 'keycloak'].includes(d.provider) ? d.endpoint : (d.provider === 'pingone' ? 'pingone.' + d.endpoint : (d.provider === 'aws_identity_center' ? 'AWS · ' + d.endpoint : 'Microsoft Graph')))"></div>
               <div x-show="d.is_idp && d.tenant_id" class="font-mono text-gray-400" x-text="d.tenant_id"></div>
               <div x-show="d.cloud === 'local'" class="text-gray-400" x-text="'via agent ' + (agentName(d.agent_id) || d.agent_id || '— none')"></div>
               <div x-show="(d.dns_ips || []).length" class="text-gray-400" x-text="'DNS ' + (d.dns_ips || []).join(', ')"></div>
@@ -629,6 +629,7 @@
             <option value="pingone">PingOne</option>
             <option value="google_workspace">Google Workspace</option>
             <option value="keycloak">Keycloak</option>
+            <option value="aws_identity_center">AWS IAM Identity Center</option>
           </select>
         </div>
         <div>
@@ -696,7 +697,25 @@
           as a Default scope. Add <code>/auth</code> to the URL only if the server still uses that path.
         </div>
       </div>
-      <div x-show="idp.provider !== 'okta' && idp.provider !== 'google_workspace' && idp.auth_mode !== 'dashboard_azure'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div x-show="idp.provider === 'aws_identity_center'" class="space-y-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Region</label>
+            <input x-model="idp.endpoint" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="Blank: the Identity Center or AWS region in Settings">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Identity store id <span class="text-gray-400 font-normal">(optional)</span></label>
+            <input x-model="idp.tenant_id" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="d-0123456789">
+          </div>
+        </div>
+        <div class="text-xs text-gray-500 p-3 bg-gray-50 rounded-lg">
+          Read only. No credential is stored: the dashboard's own AWS identity reads the identity store,
+          so it needs <code>sso:ListInstances</code> and the <code>identitystore</code> list and describe
+          permissions. Leave the store id blank when the region has one instance. Search matches a user
+          name or group name exactly, because that is all the Identity Store API offers.
+        </div>
+      </div>
+      <div x-show="idp.provider !== 'okta' && idp.provider !== 'google_workspace' && idp.provider !== 'aws_identity_center' && idp.auth_mode !== 'dashboard_azure'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1" x-text="({ pingone: 'Environment id', keycloak: 'Realm' })[idp.provider] || 'Tenant id'"></label>
           <input x-model="idp.tenant_id" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" :placeholder="idp.provider === 'keycloak' ? 'Realm name, as written' : '00000000-0000-…'">
@@ -1242,7 +1261,8 @@ function directoriesPage() {
     psiKind(c) {
       if (c.idp) return ({ entra_id: 'Entra ID', okta: 'Okta', pingone: 'PingOne',
                            google_workspace: 'Google Workspace',
-                           keycloak: 'Keycloak' })[c.provider] || c.provider;
+                           keycloak: 'Keycloak',
+                           aws_identity_center: 'IAM Identity Center' })[c.provider] || c.provider;
       if (c.provider === 'ldap') return c.vendor === 'pingdirectory' ? 'PingDirectory' : 'LDAP';
       return 'Active Directory';
     },
@@ -1369,10 +1389,11 @@ function directoriesPage() {
                                    okta: ['ssws', 'private_key_jwt'],
                                    pingone: ['client_secret'],
                                    google_workspace: ['service_account_delegated', 'dashboard_gcp'],
-                                   keycloak: ['client_secret'] })[this.idp.provider] || [];
+                                   keycloak: ['client_secret'],
+                                   aws_identity_center: ['dashboard_aws'] })[this.idp.provider] || [];
     },
     noSecret(mode) {
-      return ['dashboard_azure', 'dashboard_gcp'].includes(mode);
+      return ['dashboard_azure', 'dashboard_gcp', 'dashboard_aws'].includes(mode);
     },
     readOnlyIdp(provider) {
       return (this.idpOpts.read_only_providers || []).includes(provider);
@@ -1387,7 +1408,8 @@ function directoriesPage() {
       return ({ client_secret: 'Client secret', dashboard_azure: "Dashboard's Azure identity",
                 ssws: 'API token', private_key_jwt: 'API Services app (private key)',
                 service_account_delegated: 'Service account key, domain-wide delegation',
-                dashboard_gcp: "Dashboard's GCP identity (keyless)" })[m] || m;
+                dashboard_gcp: "Dashboard's GCP identity (keyless)",
+                dashboard_aws: "Dashboard's AWS identity" })[m] || m;
     },
     secretLabel() {
       return ({ ssws: 'API token', private_key_jwt: 'Private key (PEM)',
@@ -1396,6 +1418,7 @@ function directoriesPage() {
     credentialText(d) {
       if (d.credential_kind === 'dashboard_azure') return "dashboard's Azure identity";
       if (d.credential_kind === 'dashboard_gcp') return "dashboard's GCP identity";
+      if (d.credential_kind === 'dashboard_aws') return "dashboard's AWS identity";
       if (d.credential_kind === 'psmanaged') return 'Password Safe: ' + (d.bind_account || 'managed account');
       if (d.credential_kind === 'vault') return 'vault reference';
       return 'no credential';

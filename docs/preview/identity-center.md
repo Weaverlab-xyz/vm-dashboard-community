@@ -65,6 +65,9 @@ a large organisation takes a while on the first load.
 ## What it does not do
 
 - It does not create, change or delete an assignment, a permission set or a user.
-- It does not expand group membership or read inline policies.
+- It does not expand group membership or read inline policies. To browse group
+  membership, register the identity store under
+  [Directories → Identity providers](directories/identity-providers.md#aws-iam-identity-center),
+  where it is read-only.
 - **Unverified:** the `sso-admin`, `identitystore` and `organizations` calls follow AWS's
   documentation and are tested against fakes. Nothing has run against a real organisation.
