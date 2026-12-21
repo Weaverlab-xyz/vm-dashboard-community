@@ -1520,6 +1520,15 @@ except ImportError as exc:
     logger.warning("API router 'pipeline_trust' not loaded: %s", exc)
 
 try:
+    # AWS IAM Identity Center (preview): permission sets, assignments, users and groups.
+    # Read-only, administrators only. Its own flag -- off means no route exists.
+    from .api import identity_center as identity_center_api  # noqa: E402
+    app.include_router(identity_center_api.router,
+                       dependencies=[_feature_gate("identity_center_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'identity_center' not loaded: %s", exc)
+
+try:
     # The Demo hub's API. The estate profile's page group, as /demo is -- on a POV
     # instance it 404s naming the profile. Every route on it is `demo:read`.
     from .api import demo as demo_api  # noqa: E402
@@ -1992,6 +2001,14 @@ async def pipeline_trust_page(request: Request):
     """CI/CD workload identity (preview): the pipeline trusts each cloud holds and how broad
     each is, read-only. Administrator-only, enforced by the API the page reads."""
     return templates.TemplateResponse(request, "pipeline_trust/index.html", {"request": request})
+
+
+@app.get("/identity-center", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("identity_center_enabled")])
+async def identity_center_page(request: Request):
+    """AWS IAM Identity Center (preview): who can sign in to which account, read-only.
+    Administrator-only, enforced by the API the page reads."""
+    return templates.TemplateResponse(request, "identity_center/index.html", {"request": request})
 
 
 @app.get("/identities", response_class=HTMLResponse, include_in_schema=False,

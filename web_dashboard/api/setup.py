@@ -1399,6 +1399,15 @@ class PipelineTrustFeatureConfig(BaseModel):
     pipeline_trust_writes_enabled: bool = False
 
 
+class IdentityCenterFeatureConfig(BaseModel):
+    """AWS IAM Identity Center (preview) -- the region its instance lives in.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns
+    ``identity_center_enabled``. Blank reads the configured ``aws_region``.
+    """
+    identity_center_region: str = ""
+
+
 class VaultFeatureConfig(BaseModel):
     """HashiCorp Vault (preview) -- the address and sign-in ``vault://`` references use.
 
@@ -2625,6 +2634,7 @@ _FEATURE_MODELS = {
     "epmw": EpmwFeatureConfig,
     "vault": VaultFeatureConfig,
     "pipeline_trust": PipelineTrustFeatureConfig,
+    "identity_center": IdentityCenterFeatureConfig,
     "workload_credentials": WorkloadCredentialsFeatureConfig,
     "bt_platform_identity": BtPlatformIdentityFeatureConfig,
     "pov_ui_robot":   PovUiRobotFeatureConfig,
@@ -2643,7 +2653,7 @@ _FEATURE_MODELS = {
 # would be a switch with one position.
 _CONFIG_ONLY_FEATURES = {"vdesktops", "multi_region", "oidc", "worker",
                          "cert_lab", "spire_lab", "directories", "insights", "epmw",
-                         "vault", "pipeline_trust",
+                         "vault", "pipeline_trust", "identity_center",
                          "bt_platform_identity", "spiffe",
                          "change_windows", "pov_ui_robot"}
 
@@ -3378,6 +3388,16 @@ _PREVIEW_FLAGS = {
         "with no stored key, and how broad each trust is: any repository on the platform, "
         "any repository of one organisation, any branch of one repository, or one branch "
         "or environment. Read-only, administrators only."),
+    # Preview because no read has run against a real organisation: the sso-admin and
+    # identitystore calls follow AWS's documentation and are tested on fakes. Off means no
+    # route exists and nothing else changes. Read-only.
+    "identity_center_enabled": (
+        "IAM Identity Center",
+        "Preview. List AWS IAM Identity Center's permission sets, the account assignments "
+        "that give a user or group one in an account, and the identity store's users and "
+        "groups, flagging administrator-equivalent permission sets. Read-only, "
+        "administrators only. Identity Center is read from the management account or a "
+        "delegated administrator; from anywhere else the page says so."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "
@@ -3406,6 +3426,7 @@ _PREVIEW_FLAG_CONFIG = {
     "epmw_enabled": "epmw",
     "vault_enabled": "vault",
     "pipeline_trust_enabled": "pipeline_trust",
+    "identity_center_enabled": "identity_center",
 }
 
 

@@ -626,6 +626,28 @@ async def list_iam_access_keys() -> dict:
         raise AWSError(f"AWS error: {e}") from e
 
 
+async def read_identity_center() -> dict:
+    """IAM Identity Center's instances, permission sets, assignments, users and groups, as
+    ``identity_center.result`` output. Read-only. Identity Center is regional: the region is
+    ``identity_center_region`` when set, else the configured AWS region."""
+    from . import config_service, identity_center
+    region = (config_service.get("identity_center_region") or "").strip()
+
+    def make(service):
+        return aws_client(service, region, pinned=True) if region else aws_client(service)
+
+    def _run():
+        client = make("sso-admin")
+        return identity_center.read_sync(
+            lambda s: client if s == "sso-admin" else make(s),
+            region or client.meta.region_name)
+
+    try:
+        return await _to_thread(_run)
+    except (BotoCoreError, NoCredentialsError) as e:
+        raise AWSError(f"AWS error: {e}") from e
+
+
 async def list_pipeline_trusts() -> dict:
     """Every IAM role a GitHub Actions or GitLab OIDC provider can assume, as
     ``pipeline_trust.listing`` output. Read-only; IAM is global, so no region."""

@@ -1155,6 +1155,13 @@ class Settings(BaseSettings):
     # cloud trusts, read-only (services/pipeline_trust, docs/design/identity-and-platform-
     # gaps.md §3.4). Off by default.
     pipeline_trust_enabled: bool = False
+
+    # AWS IAM Identity Center (preview) -- instances, permission sets, account assignments,
+    # users and groups, read-only (services/identity_center, docs/design/identity-and-
+    # platform-gaps.md §3.5). Off by default. Identity Center is regional: blank reads the
+    # configured aws_region.
+    identity_center_enabled: bool = False
+    identity_center_region: str = ""
     # Creating a narrow IAM role for one pipeline (services/pipeline_role_service). Off by
     # default and separate from the flag above: the page reads with it off, and writes to
     # the account's IAM only with it on.
