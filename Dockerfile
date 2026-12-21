@@ -16,7 +16,7 @@
 # Only the client half is used here — this image never runs a server. Statically linked,
 # so it runs on the slim base unchanged. Same pinned digest as docker-compose.spire.yml
 # and the sidecar image; tests/test_spire_overlay.py keeps all three in step.
-FROM ghcr.io/spiffe/spire-server:1.16.0@sha256:ff546f4c62dafc479a0cd79eae9a7b6df2975754d75efd31706098e0d7548837 AS spire
+FROM ghcr.io/spiffe/spire-server:1.16.1@sha256:8b10b89e4bde50ffb6ea9c0881e0a9de43d44cbfab597ef438c864801a2bafff AS spire
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
