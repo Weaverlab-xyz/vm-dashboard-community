@@ -436,7 +436,7 @@ def test_options_endpoint_and_catalog_know_the_provider():
     out = api.idp_options(user=None)
     assert [x for x in out["providers"] if x["id"] == "keycloak"] == [
         {"id": "keycloak", "label": "Keycloak", "auth_modes": ["client_secret"], "options": []}]
-    assert out["read_only_providers"] == []
+    assert out["read_only_providers"] == ["aws_identity_center"]
     assert ps_directory_catalog.IDP_PROVIDERS == ds.IDP_PROVIDERS
     assert entitle_directory_link.APPLICATION_HINTS["keycloak"] == ("keycloak",)
 

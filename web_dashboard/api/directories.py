@@ -719,6 +719,7 @@ def delete_directory(directory_id: str, db: Session = Depends(get_db),
 
 class RegisterIdPRequest(BaseModel):
     provider: str                   # entra_id | okta | pingone | google_workspace | keycloak
+                                    # | aws_identity_center (read-only)
     name: str = ""
     endpoint: str = ""              # Okta org URL | PingOne TLD | Google domain | Keycloak URL
     tenant_id: str = ""             # Entra tenant | PingOne environment | Keycloak realm

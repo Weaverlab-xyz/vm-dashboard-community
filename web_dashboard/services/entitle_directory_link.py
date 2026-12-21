@@ -27,6 +27,7 @@ APPLICATION_HINTS = {
     "pingone": ("pingone", "ping identity", "ping one"),
     "google_workspace": ("google workspace", "g suite", "gsuite"),
     "keycloak": ("keycloak",),
+    "aws_identity_center": ("aws identity center", "iam identity center", "aws sso", "aws"),
     "onprem_ad": ("active directory",),
     "aws_managed_ad": ("active directory",),
     "aws_ad_connector": ("active directory",),
