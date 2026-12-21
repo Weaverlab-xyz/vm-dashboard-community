@@ -427,6 +427,26 @@ async def gcp_identities(_: User = Depends(require_admin)) -> dict:
     return {**result, "cached_at": cached_at, "cloud": "gcp"}
 
 
+_SECRETS_CACHE_KEY = "gcp_secrets_inventory"
+
+
+@router.get("/secrets", summary="Secret Manager inventory: names and dates, never a value")
+async def gcp_secrets(_: User = Depends(require_admin)) -> dict:
+    """Secret Manager secrets, read-only, on the Cloud credentials flag and admin gate. Lists
+    metadata only: nothing here or behind it reads a value."""
+    from ..services import feature_flags
+    if not feature_flags.flags().get("cloud_identity_discovery_enabled"):
+        raise HTTPException(status_code=404,
+                            detail="Cloud identity discovery is not enabled on this instance.")
+    try:
+        result, cached_at = await cache_service.get_or_refresh(
+            _SECRETS_CACHE_KEY, _IDENTITY_TTL, gcp_service.list_secret_manager_secrets)
+    except gcp_service.GCPError as exc:
+        logger.warning("Secret Manager inventory failed: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {**result, "cached_at": cached_at, "cloud": "gcp"}
+
+
 @router.get("/dashboard-stats")
 async def gcp_dashboard_stats(
     db: Session = Depends(get_db),

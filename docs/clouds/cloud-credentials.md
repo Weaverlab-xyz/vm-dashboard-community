@@ -47,14 +47,24 @@ created, expiry, last used, age in days, a risk word and **managed**.
 
 ## Secrets
 
-Below the credentials, the page lists what each cloud's **secret store** keeps. So far that
-is **AWS Secrets Manager**, in the configured AWS region (`GET /api/aws/secrets`, same flag,
-administrator-only, cached for 60 seconds). Azure Key Vault and GCP Secret Manager follow.
+Below the credentials, the page lists what each cloud's **secret store** keeps
+(`GET /api/{aws,azure,gcp}/secrets`, same flag, administrator-only, cached for 60 seconds).
 
-**Names and dates only.** The listing calls `secretsmanager:ListSecrets`, which returns a
-secret's metadata, and nothing else. It never calls `GetSecretValue`, so the dashboard's
-identity needs only `secretsmanager:ListSecrets` and the page cannot show a value even by
-mistake. A refusal is **Not permitted**, naming that action, as for credentials.
+**Names and dates only.** Each listing calls a metadata endpoint and nothing else, so the
+dashboard's identity needs no permission to read a value and the page cannot show one even
+by mistake. A refusal is **Not permitted**, naming what to grant, as for credentials.
+
+| Store | Lists | Calls | The dashboard's identity needs |
+|---|---|---|---|
+| AWS Secrets Manager | Secrets in the configured AWS region | `ListSecrets`, never `GetSecretValue` | `secretsmanager:ListSecrets` |
+| Azure Key Vault | Secrets in every key vault in the configured subscription (up to 50 vaults) | ARM's vault list, then each vault's `GET /secrets`, which returns ids and attributes; never `GET /secrets/{name}` | `Microsoft.KeyVault/vaults/read` (Reader), and on each vault **Key Vault Secrets User** or **Key Vault Reader** (RBAC vaults) or a *List* permission on secrets (access-policy vaults) |
+| GCP Secret Manager | Secrets in the configured project (`gcp_project_id`) | `secrets.list`, and `versions.list` for the newest enabled version's date; never `versions:access` | `secretmanager.secrets.list` and `secretmanager.versions.list` (`roles/secretmanager.viewer`) |
+
+Key Vault's permission is per vault. A vault that refuses (no role, or a firewall that does
+not admit the dashboard) is named on the card as **Partly listed**, and the other vaults are
+still shown. Only when every vault refuses is the card **Not permitted**. The data-plane
+token is sent only to a `*.vault.azure.net` host (or a sovereign cloud's Key Vault domain)
+that ARM itself returned.
 
 Each row is the secret's name and region, its risk, how long its value has gone unchanged,
 whether rotation is on (and every how many days), when it was last read, when it was
@@ -64,11 +74,18 @@ created, and **managed**.
   secret rotated last week is fresh however old it is.
 - **Risk**, worst first: `unused` (nothing has read it in 90 days, or ever; a secret younger
   than 90 days is never called unused), `old` (unchanged for a year or more), `aging` (90
-  days or more), `ok`, and `deleting` (scheduled for deletion, so no longer live).
-- AWS records **last access** to the day, not the minute.
+  days or more), `ok`, `disabled` (Key Vault's *enabled* is off, or a GCP secret has no
+  enabled version) and `deleting` (scheduled for deletion, so no longer live).
+- **Only AWS reports last access**, to the day. Key Vault and Secret Manager do not, so their
+  rows have no `unused` and read **Not reported**: they are judged on age alone.
+- **Rotation.** Key Vault has no rotation setting for secrets (only for keys), so its rows
+  read `—`. A GCP rotation schedule only publishes a notification for something else to act
+  on; it is shown as **On**, but does not itself change the value.
+- **Unchanged** on GCP counts from the newest enabled version; on Key Vault from the
+  secret's *updated* time, which also moves when only its attributes or tags change.
 - **Managed** means the secret carries the dashboard's own tag. Secrets the dashboard only
   *points at*, through a vault reference in its settings, are not marked yet.
-- At most 1,000 secrets are read; past that the card says the listing was capped.
+- At most 1,000 secrets per store are read; past that the card says the listing was capped.
 
 ## What it does not do
 
@@ -77,6 +94,6 @@ created, and **managed**.
 - No card tells this story yet; the design waits for a real run. See
   [the design note](../design/cloud-identity-discovery.md).
 - It does not read a secret's value, rotate it, or change its resource policy.
-- **Unverified:** the Graph, IAM and Secrets Manager calls follow the providers' documentation and are tested
+- **Unverified:** the Graph, IAM, Secrets Manager, Key Vault and Secret Manager calls follow the providers' documentation and are tested
   on sample data only. Nothing has run against a real account, and the page has not been
   checked in a browser.

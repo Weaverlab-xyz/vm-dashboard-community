@@ -2328,6 +2328,29 @@ def _list_service_account_keys_sync(project_id: str) -> dict:
     return cid.list_gcp_keys_sync(get_json, project_id, datetime.now(timezone.utc))
 
 
+def _list_secret_manager_secrets_sync(project_id: str) -> dict:
+    """Secret Manager's secrets in ``project_id``, metadata only; blocking. Read-only and
+    never a value: ``secrets.list`` and ``versions.list``, never ``versions:access``."""
+    from datetime import datetime, timezone
+    from . import cloud_secret_discovery as csd
+    session = _authed_session()
+
+    def get_json(url):
+        resp = session.get(url, timeout=30)
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        return resp.status_code, body
+
+    return csd.list_gcp_secrets_sync(get_json, project_id, datetime.now(timezone.utc))
+
+
+async def list_secret_manager_secrets() -> dict:
+    """Secret Manager's secrets in the configured project, as ``listing`` output."""
+    return await _to_thread(_list_secret_manager_secrets_sync, _gcp_project())
+
+
 def _list_pipeline_trusts_sync(project_id: str) -> dict:
     """Workload identity pool providers and the service accounts their principals can
     impersonate, in ``project_id``; blocking. Read-only (getIamPolicy is a POST that reads)."""
