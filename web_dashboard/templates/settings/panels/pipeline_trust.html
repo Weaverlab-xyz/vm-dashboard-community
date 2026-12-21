@@ -8,7 +8,7 @@
           <div class="space-y-2">
             <label class="flex items-center gap-2 text-sm text-gray-700">
               <input type="checkbox" x-model="panelCfg.pipeline_trust_writes_enabled" class="rounded border-gray-300 text-blue-600">
-              Let administrators create narrow AWS roles for one pipeline
+              Let administrators create narrow trusts for one pipeline (AWS, Azure, GCP)
             </label>
             <p class="text-[11px] text-gray-400">
               A role trusts one repository and one branch (or GitHub environment) and holds one
@@ -27,6 +27,17 @@
               <code class="bg-gray-100 px-1 rounded">iam:DeleteRolePolicy</code>,
               <code class="bg-gray-100 px-1 rounded">iam:ListInstanceProfilesForRole</code> and
               <code class="bg-gray-100 px-1 rounded">iam:RemoveRoleFromInstanceProfile</code>.
+            </p>
+            <p class="text-[11px] text-gray-400">
+              On Azure it adds a federated credential to an existing user-assigned managed identity
+              in the configured subscription, and needs
+              <code class="bg-gray-100 px-1 rounded">Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/write</code>
+              and <code class="bg-gray-100 px-1 rounded">.../delete</code> (Managed Identity
+              Contributor has both). On GCP it adds a provider to an existing workload identity
+              pool and grants one principal on an existing service account, and needs
+              <code class="bg-gray-100 px-1 rounded">roles/iam.workloadIdentityPoolAdmin</code> on
+              the project and <code class="bg-gray-100 px-1 rounded">iam.serviceAccounts.setIamPolicy</code>
+              on the account. No identity, pool, service account or role assignment is created.
               See <a href="/docs/preview/pipeline-trust" class="text-blue-600 hover:underline">the guide</a>.
             </p>
           </div>

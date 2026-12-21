@@ -449,6 +449,12 @@ MIGRATIONS: tuple = (
     Migration("0023_notification_endpoint_oauth2_token_url",
               (add_column("notification_endpoints", "auth_token_url", "VARCHAR(512)"),
                add_column("notification_endpoints", "auth_audience", "VARCHAR(255)"))),
+    # Azure and GCP pipeline trusts (services/pipeline_role_service): what the pipeline acts
+    # as (a managed identity, a service account) and, on GCP, the pool the provider joins.
+    # NULL for every existing row, all of which are AWS roles.
+    Migration("0024_pipeline_role_targets",
+              (add_column("pipeline_roles", "target", "VARCHAR(1024)"),
+               add_column("pipeline_roles", "pool", "VARCHAR(512)"))),
 )
 
 

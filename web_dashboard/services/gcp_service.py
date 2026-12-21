@@ -2346,6 +2346,27 @@ def _list_pipeline_trusts_sync(project_id: str) -> dict:
     return pipeline_trust.list_gcp_sync(call, project_id)
 
 
+def _iam_call_sync(fn, *args):
+    session = _authed_session()
+
+    def call(method, url, body=None):
+        resp = session.request(method, url, json=body, timeout=30)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return resp.status_code, data
+
+    return fn(call, _gcp_project(), *args)
+
+
+async def iam_call(fn, *args):
+    """Run ``fn(call, project, *args)`` in the GCP pool with a JSON ``call`` over the
+    dashboard's session. Used by ``pipeline_role_service`` for the pool providers and
+    service account grants it adds and removes."""
+    return await _to_thread(_iam_call_sync, fn, *args)
+
+
 async def list_pipeline_trusts() -> dict:
     """Pipeline trusts in the configured project, as ``pipeline_trust.listing`` output."""
     return await _to_thread(_list_pipeline_trusts_sync, _gcp_project())

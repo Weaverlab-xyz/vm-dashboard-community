@@ -580,8 +580,10 @@ class LoginAttempt(Base):
 
 
 class PipelineRole(Base):
-    """An IAM role this dashboard built for one CI/CD pipeline, trusting one repository and
-    one branch or environment (``services/pipeline_role_service``).
+    """A trust this dashboard built for one CI/CD pipeline, admitting one repository and one
+    branch or environment (``services/pipeline_role_service``): an AWS IAM role, an Azure
+    federated credential on a managed identity, or a GCP pool provider plus a service
+    account binding.
 
     The narrow counterpart of what ``/pipeline-trust`` finds: the trust policy is built from
     a validated repository and ref, never from a pattern, and checked with the discovery
@@ -605,6 +607,13 @@ class PipelineRole(Base):
     role_name = Column(String(64), nullable=False, index=True)
     role_arn = Column(String(2048), nullable=True)
     provider_arn = Column(String(2048), nullable=True)
+    # Azure and GCP (cloud != "aws"): policy_arn is "" there, because the grant is whatever
+    # ``target`` already holds. role_name is the federated credential's name (Azure) or the
+    # pool provider's id (GCP); role_arn the full resource id once created; provider_arn the
+    # issuer URL. ``target`` is "<resource group>/<identity>" (Azure) or the service account
+    # email (GCP); ``pool`` the GCP workload identity pool id.
+    target = Column(String(1024), nullable=True)
+    pool = Column(String(512), nullable=True)
 
     # creating | active | deleting | deleted | failed
     status = Column(String(32), nullable=False, default="creating", index=True)
