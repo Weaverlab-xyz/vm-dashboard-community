@@ -402,10 +402,13 @@ def test_the_wrapper_reads_iam_and_turns_sdk_errors_into_awserror():
         aws_service.aws_client, pt.list_aws_sync = saved
 
 
-def test_the_router_is_admin_only_get_only_and_mounted_behind_the_flag():
+def test_the_router_is_admin_only_and_mounted_behind_the_flag():
     src = _read("web_dashboard", "api", "pipeline_trust.py")
-    assert src.count("@router.") == src.count("@router.get(") == 4
-    assert src.count("Depends(require_admin)") == 4
+    # Discovery is read-only; the one write pair is the built-role create and delete.
+    assert src.count("@router.") == 7 and src.count("@router.get(") == 5
+    assert re.findall(r"@router\.(post|delete)\(\"([^\"]+)\"", src) == [
+        ("post", "/aws/roles"), ("delete", "/aws/roles/{row_id}")]
+    assert src.count("Depends(require_admin)") == 7
     main = _read("web_dashboard", "main.py")
     assert re.search(r'pipeline_trust_api\.router,\s*dependencies=\[_feature_gate\('
                      r'"pipeline_trust_enabled"\)\]', main)
@@ -430,13 +433,17 @@ def test_the_flag_ships_off_and_is_a_preview_flag():
     assert "{% if pipeline_trust_enabled %}" in link and 'href="/pipeline-trust"' in link
 
 
-def test_the_page_reads_the_route_through_the_api_helper_and_has_no_action():
+def test_the_page_reads_through_the_api_helper_and_writes_only_built_roles():
     page = _read("web_dashboard", "templates", "pipeline_trust", "index.html")
     assert "API.get('/api/pipeline-trust/'" in page
     for leaf in ("aws", "azure-apps", "azure-identities", "gcp"):
         assert f"blank('{leaf}'" in page, leaf
-    for verb in ("API.post", "API.put", "API.patch", "API.delete", "fetch("):
+    for verb in ("API.put", "API.patch", "fetch("):
         assert verb not in page, verb
+    writes = re.findall(r"API\.(post|delete)\('([^']+)'", page)
+    assert writes == [("post", "/api/pipeline-trust/aws/roles"),
+                      ("delete", "/api/pipeline-trust/aws/roles/")], writes
+    assert 'x-show="built.writes"' in page
 
 
 # ── Azure ─────────────────────────────────────────────────────────────────────

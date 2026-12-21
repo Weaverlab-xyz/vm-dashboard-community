@@ -47,8 +47,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..database import (CertLab, CloudDatabase, Job, JobLog, K8sCluster, ManagedDirectory,
-                        PovEnvironment, SpireLab, WorkloadCloudCredential,
-                        WorkloadK8sToken)
+                        PipelineRole, PovEnvironment, SpireLab,
+                        WorkloadCloudCredential, WorkloadK8sToken)
 from . import expiry_policy, job_service
 from ..utils.clock import utcfromtimestamp
 
@@ -612,6 +612,14 @@ def _reap_row(db: Session, target: dict) -> str:
         out = workload_cloud_service.start_decommission(db, row_id=rid,
                                                        created_by=REAPER_ACTOR)
         model, jid = WorkloadCloudCredential, out.get("job_id")
+    elif kind == "pipelinerole":
+        from . import pipeline_role_service
+        try:
+            out = pipeline_role_service.start_decommission(db, row_id=rid,
+                                                          created_by=REAPER_ACTOR)
+        except pipeline_role_service.PipelineRoleError as e:
+            raise ReapRefused(str(e)) from e
+        model, jid = PipelineRole, out.get("job_id")
     elif kind == "pov":
         # The identical job row DELETE /api/pov/managed/{id} creates. Going through the
         # queue rather than calling the teardown directly is what makes the share link,
@@ -949,6 +957,8 @@ def _resolve_row(db: Session, inv_id: str):
     elif prefix == "workloadcloud":
         row = (db.query(WorkloadCloudCredential)
                .filter(WorkloadCloudCredential.id == rid).first())
+    elif prefix == "pipelinerole":
+        row = db.query(PipelineRole).filter(PipelineRole.id == rid).first()
     else:
         return None
     if row is None:

@@ -1388,6 +1388,17 @@ class EpmwFeatureConfig(BaseModel):
     epmw_assignable_groups: str = ""
 
 
+class PipelineTrustFeatureConfig(BaseModel):
+    """CI/CD workload identity (preview) -- whether the page may create narrow IAM roles.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns
+    ``pipeline_trust_enabled`` and the page reads with this off. On, an administrator can
+    build a role trusting one repository and one branch or environment
+    (``services/pipeline_role_service``).
+    """
+    pipeline_trust_writes_enabled: bool = False
+
+
 class VaultFeatureConfig(BaseModel):
     """HashiCorp Vault (preview) -- the address and sign-in ``vault://`` references use.
 
@@ -2613,6 +2624,7 @@ _FEATURE_MODELS = {
     "insights": InsightsFeatureConfig,
     "epmw": EpmwFeatureConfig,
     "vault": VaultFeatureConfig,
+    "pipeline_trust": PipelineTrustFeatureConfig,
     "workload_credentials": WorkloadCredentialsFeatureConfig,
     "bt_platform_identity": BtPlatformIdentityFeatureConfig,
     "pov_ui_robot":   PovUiRobotFeatureConfig,
@@ -2631,7 +2643,7 @@ _FEATURE_MODELS = {
 # would be a switch with one position.
 _CONFIG_ONLY_FEATURES = {"vdesktops", "multi_region", "oidc", "worker",
                          "cert_lab", "spire_lab", "directories", "insights", "epmw",
-                         "vault",
+                         "vault", "pipeline_trust",
                          "bt_platform_identity", "spiffe",
                          "change_windows", "pov_ui_robot"}
 
@@ -3393,6 +3405,7 @@ _PREVIEW_FLAG_CONFIG = {
     "insights_enabled": "insights",
     "epmw_enabled": "epmw",
     "vault_enabled": "vault",
+    "pipeline_trust_enabled": "pipeline_trust",
 }
 
 

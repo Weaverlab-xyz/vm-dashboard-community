@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 
 from ..database import (CertLab, CloudDatabase, CloudFunction, ManagedDirectory,
                         HypervisorConnection, HypervisorVMCache, Job, K8sCluster,
-                        PovEnvironment, SpireLab, VirtualDesktop, WorkloadCloudCredential,
+                        PipelineRole, PovEnvironment, SpireLab, VirtualDesktop,
+                        WorkloadCloudCredential,
                         WorkloadK8sToken)
 from . import config_mgmt_route_service as cmr
 from . import expiry_policy, hypervisor_view_service, k8s_executor_service
@@ -433,6 +434,26 @@ def _workloadk8s_item(row) -> dict:
     }
 
 
+def _pipelinerole_item(row) -> dict:
+    """An IAM role built for one CI/CD pipeline, as one inventory row. `name` carries the
+    exact subject it trusts, because that subject is the whole of who can use it."""
+    return {
+        "id": f"pipelinerole:{row.id}",
+        "cloud": row.cloud,
+        "kind": "pipelinerole",
+        "source": "provisioned",
+        "name": f"{row.role_name} ({row.subject})",
+        "region": "",
+        "state": row.status,
+        "workgroup": row.workgroup,
+        "deployed_by": row.created_by,
+        "created_at": _iso(row.created_at),
+        "expires_at": _iso(row.expires_at),
+        "job_id": None,
+        "detail_href": "/pipeline-trust",
+    }
+
+
 def _workloadcloud_item(row) -> dict:
     """A dynamic cloud credential for a workload, as one inventory row.
 
@@ -830,6 +851,11 @@ def collect(db: Session) -> list:
     for row in (db.query(WorkloadCloudCredential)
                 .filter(WorkloadCloudCredential.status != "deleted").all()):
         items.append(_workloadcloud_item(row))
+
+    # Unconditionally too: turning the preview off hides the page, and a role it built
+    # still admits its pipeline until it is deleted.
+    for row in (db.query(PipelineRole).filter(PipelineRole.status != "deleted").all()):
+        items.append(_pipelinerole_item(row))
 
     for row in (db.query(VirtualDesktop)
                 .filter(VirtualDesktop.status.notin_(("deprovisioning", "deleted"))).all()):

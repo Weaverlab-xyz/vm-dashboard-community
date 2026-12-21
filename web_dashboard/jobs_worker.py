@@ -77,7 +77,7 @@ HANDLED_TYPES = (
     "spirelab_provision", "spirelab_decommission", "spirelab_k8s_link",
     "spirelab_ps_register", "spirelab_jwt_bundle", "spirelab_upgrade", "spirelab_federate",
     "spirelab_attr_probe",
-    "workload_k8s_token", "workload_cloud_credential",
+    "workload_k8s_token", "workload_cloud_credential", "pipeline_role",
     "ansible_cloud_run", "ansible_local", "epml_sync",
     "windows_arc_join", "windows_hybrid_check",
     "vdesktop_pool_provision", "vdesktop_pool_teardown",
@@ -298,6 +298,9 @@ LIGHT_TYPES = (
     # speculatively — if the issuance count ever climbs faster than the button is pressed,
     # job_service's retry path is the first place to look.
     "workload_cloud_credential",
+    # A handful of IAM calls (create or tag-check, attach or detach, delete) and a row
+    # update. No local process, no terraform, no children.
+    "pipeline_role",
     # One metadata write, then up to fourteen minutes of polling our own agent row for an
     # enrolment that happens in the APP process. Nothing local, nothing streamed -- and
     # tiering it heavier would let one POV's enrolment wait block another POV's provision.
@@ -721,6 +724,12 @@ async def _dispatch(job_id: str, job_type: str, meta: dict) -> None:
             await workload_cloud_service.run(
                 db, row_id=meta["row_id"], job_id=job_id,
                 action=meta.get("action", "issue"))
+        elif job_type == "pipeline_role":
+            # Creates or deletes one narrow IAM role for a CI/CD pipeline. The reaper's
+            # teardown arrives here too, as action=destroy.
+            from .services import pipeline_role_service
+            await pipeline_role_service.run(
+                db, row_id=meta["row_id"], job_id=job_id, action=meta.get("action", "create"))
         elif job_type == "workload_k8s_token":
             # One job type with an action, as `k8s_ps_token` does: register applies the
             # workload RBAC and the rotator's, onboards the managed system and rotates

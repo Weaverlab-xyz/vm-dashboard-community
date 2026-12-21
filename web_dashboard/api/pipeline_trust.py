@@ -8,6 +8,9 @@ GET  /api/pipeline-trust/azure-identities  — federated credentials on user-ass
                                              managed identities
 GET  /api/pipeline-trust/gcp               — workload identity pool providers, and the
                                              service accounts their principals can act as
+GET    /api/pipeline-trust/aws/roles       — the narrow roles this dashboard built
+POST   /api/pipeline-trust/aws/roles       — build one (pipeline_trust_writes_enabled)
+DELETE /api/pipeline-trust/aws/roles/{id}  — take one down
 
 Every row says how broad the trust is (``services/pipeline_trust``).
 
@@ -16,16 +19,22 @@ Gated behind ``pipeline_trust_enabled`` at router-include time (``main.py``).
 **Administrators only, and no new RBAC scope**, as ``/api/{cloud}/identities``: a trust
 policy describes the whole account, and there is no workgroup on a role to narrow it by.
 
-**Read-only.** GET only, and nothing here or behind it edits a trust policy. Design:
-``docs/design/identity-and-platform-gaps.md`` §3.4.
+**The listings are read-only**: nothing behind them edits a trust policy. The ``roles``
+routes write, and only to roles this dashboard built: creation is off unless
+``pipeline_trust_writes_enabled`` is on, and the rules it keeps are in
+``services/pipeline_role_service``. Design: ``docs/design/identity-and-platform-gaps.md``
+§3.4.
 """
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 from .auth import require_admin
-from ..database import User
-from ..services import aws_service, azure_service, cache_service, gcp_service
+from ..database import User, get_db
+from ..services import (aws_service, azure_service, cache_service, gcp_service,
+                        pipeline_role_service as roles)
 from ..services.aws_service import AWSError
 from ..services.azure_service import AzureError
 from ..services.gcp_service import GCPError
@@ -74,3 +83,47 @@ async def azure_identity_trusts(_: User = Depends(require_admin)) -> dict:
 async def gcp_trusts(_: User = Depends(require_admin)) -> dict:
     return await _serve("gcp", "pipeline_trust_gcp", gcp_service.list_pipeline_trusts,
                         (GCPError,))
+
+
+# ── narrow roles this dashboard builds (AWS) ─────────────────────────────────
+
+class RoleRequest(BaseModel):
+    platform: str               # github | gitlab
+    repository: str             # owner/name, or group/.../project
+    ref_kind: str = "branch"    # branch | environment (GitHub only)
+    ref_name: str
+    policy_arn: str             # the one managed policy the role holds
+
+
+@router.get("/aws/roles", summary="Narrow pipeline roles this dashboard built")
+def list_roles(db: Session = Depends(get_db), _: User = Depends(require_admin)) -> dict:
+    return {"writes_enabled": roles.writes_enabled(),
+            "roles": [roles.describe(r) for r in roles.list_rows(db)]}
+
+
+@router.post("/aws/roles", status_code=202,
+             summary="Build an IAM role trusting one repository and one branch or environment")
+def create_role(req: RoleRequest, db: Session = Depends(get_db),
+                user: User = Depends(require_admin)) -> dict:
+    if not roles.writes_enabled():
+        raise HTTPException(status_code=403, detail=(
+            "Creating roles is off. Turn on pipeline_trust_writes_enabled in Settings → "
+            "CI/CD workload identity."))
+    try:
+        return roles.register(db, platform=req.platform, repository=req.repository,
+                              ref_kind=req.ref_kind, ref_name=req.ref_name,
+                              policy_arn=req.policy_arn, created_by=user.username)
+    except roles.PipelineRoleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.delete("/aws/roles/{row_id}", status_code=202, summary="Delete a role this dashboard built")
+def delete_role(row_id: str, db: Session = Depends(get_db),
+                user: User = Depends(require_admin)) -> dict:
+    # Deleting stays allowed with writes off: turning creation off must not strand a role.
+    if roles.get_row(db, row_id) is None:
+        raise HTTPException(status_code=404, detail="pipeline role not found")
+    try:
+        return roles.start_decommission(db, row_id=row_id, created_by=user.username)
+    except roles.PipelineRoleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))

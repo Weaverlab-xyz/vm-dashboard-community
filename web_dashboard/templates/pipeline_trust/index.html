@@ -107,6 +107,99 @@
          x-text="'Other OIDC providers, not judged: ' + c.skipped.join(', ')"></p>
     </section>
   </template>
+
+  <section class="bg-white border border-gray-200 rounded-lg mb-6">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+      <h2 class="text-sm font-semibold text-gray-800">AWS: narrow roles built here</h2>
+      <button x-show="built.writes" x-cloak @click="form.open = !form.open"
+              class="text-xs font-medium text-blue-600 hover:underline"
+              x-text="form.open ? 'Cancel' : 'Create a role'"></button>
+    </div>
+    <p class="px-4 pt-3 text-xs text-gray-500">
+      A role that trusts exactly one repository and one branch (or GitHub environment), holds one
+      managed policy, and is deleted when its auto-delete timer runs out.
+      <span x-show="!built.writes">Creating roles is off; an administrator turns it on in
+        Settings &rarr; CI/CD workload identity.</span>
+    </p>
+
+    <form x-show="built.writes && form.open" x-cloak @submit.prevent="createRole()"
+          class="m-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+      <label class="block">
+        <span class="block text-xs font-medium text-gray-600 mb-1">Platform</span>
+        <select x-model="form.platform" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+          <option value="github">GitHub Actions</option>
+          <option value="gitlab">GitLab (gitlab.com)</option>
+        </select>
+      </label>
+      <label class="block">
+        <span class="block text-xs font-medium text-gray-600 mb-1"
+              x-text="form.platform === 'github' ? 'Repository (owner/name)' : 'Project (group/name)'"></span>
+        <input type="text" x-model="form.repository" required
+               class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+      </label>
+      <label class="block">
+        <span class="block text-xs font-medium text-gray-600 mb-1">Trust</span>
+        <select x-model="form.ref_kind" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+          <option value="branch">One branch</option>
+          <option value="environment" :disabled="form.platform !== 'github'">One environment (GitHub)</option>
+        </select>
+      </label>
+      <label class="block">
+        <span class="block text-xs font-medium text-gray-600 mb-1"
+              x-text="form.ref_kind === 'branch' ? 'Branch' : 'Environment'"></span>
+        <input type="text" x-model="form.ref_name" required
+               class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+      </label>
+      <label class="block sm:col-span-2">
+        <span class="block text-xs font-medium text-gray-600 mb-1">Managed policy ARN</span>
+        <input type="text" x-model="form.policy_arn" required placeholder="arn:aws:iam::aws:policy/ReadOnlyAccess"
+               class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+      </label>
+      <div class="sm:col-span-2 flex items-center gap-3">
+        <button type="submit" :disabled="form.busy"
+                class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+          <span x-text="form.busy ? 'Creating…' : 'Create role'"></span>
+        </button>
+        <span class="text-xs text-red-700" x-text="form.error"></span>
+      </div>
+    </form>
+
+    <p x-show="built.error" x-cloak class="m-4 text-sm text-red-700" x-text="built.error"></p>
+    <p x-show="built.loaded && !built.error && !built.roles.length" x-cloak
+       class="px-4 py-4 text-sm text-gray-500">None yet.</p>
+    <div x-show="built.roles.length" x-cloak class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+          <tr>
+            <th class="text-left px-4 py-2">Role</th>
+            <th class="text-left px-4 py-2">Trusts</th>
+            <th class="text-left px-4 py-2">Policy</th>
+            <th class="text-left px-4 py-2">Status</th>
+            <th class="text-left px-4 py-2">Deletes</th>
+            <th class="px-4 py-2"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="r in built.roles" :key="r.id">
+            <tr class="border-t border-gray-100 align-top">
+              <td class="px-4 py-2 font-mono text-xs text-gray-800 break-all" x-text="r.role_arn || r.role_name"></td>
+              <td class="px-4 py-2 font-mono text-xs text-gray-600 break-all" x-text="r.subject"></td>
+              <td class="px-4 py-2 font-mono text-xs text-gray-600 break-all" x-text="r.policy_arn"></td>
+              <td class="px-4 py-2 text-gray-700">
+                <span x-text="r.status"></span>
+                <span x-show="r.error_message" class="block text-[11px] text-red-700" x-text="r.error_message"></span>
+              </td>
+              <td class="px-4 py-2 text-gray-700" x-text="r.expires_at ? String(r.expires_at).slice(0, 16).replace('T', ' ') : '—'"></td>
+              <td class="px-4 py-2 text-right">
+                <button x-show="r.status === 'active' || r.status === 'failed'" @click="deleteRole(r)"
+                        class="text-xs font-medium text-red-600 hover:underline">Delete</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
 </div>
 
 <script>
@@ -127,12 +220,55 @@ function pipelineTrustPage() {
             'A provider row is who can get a federated token at all; a service account row is who can act as that account, the narrower of the provider and the binding. One project: the configured gcp_project_id.'),
     ],
 
+    built: { roles: [], writes: false, loaded: false, error: '' },
+    form: { open: false, busy: false, error: '', platform: 'github', repository: '',
+            ref_kind: 'branch', ref_name: '', policy_arn: '' },
+
     init() { this.loadAll(); },
 
     async loadAll() {
       this.busy = true;
-      await Promise.all(this.clouds.map(c => this.load(c)));
+      await Promise.all([...this.clouds.map(c => this.load(c)), this.loadRoles()]);
       this.busy = false;
+    },
+
+    async loadRoles() {
+      try {
+        const r = (await API.get('/api/pipeline-trust/aws/roles')) || {};
+        this.built.roles = r.roles || [];
+        this.built.writes = !!r.writes_enabled;
+        this.built.error = '';
+      } catch (e) {
+        this.built.error = e.message || 'Could not list the roles built here.';
+      }
+      this.built.loaded = true;
+    },
+
+    async createRole() {
+      const f = this.form;
+      f.busy = true; f.error = '';
+      try {
+        await API.post('/api/pipeline-trust/aws/roles', {
+          platform: f.platform, repository: f.repository.trim(),
+          ref_kind: f.platform === 'github' ? f.ref_kind : 'branch',
+          ref_name: f.ref_name.trim(), policy_arn: f.policy_arn.trim(),
+        });
+        f.open = false; f.repository = ''; f.ref_name = '';
+        await this.loadRoles();
+      } catch (e) {
+        f.error = e.message || 'The role was not created.';
+      }
+      f.busy = false;
+    },
+
+    async deleteRole(r) {
+      if (!confirm('Delete ' + (r.role_name) + '? The pipeline that uses it can no longer sign in.')) return;
+      try {
+        await API.delete('/api/pipeline-trust/aws/roles/' + encodeURIComponent(r.id));
+      } catch (e) {
+        this.built.error = e.message || 'The delete was not started.';
+      }
+      await this.loadRoles();
     },
 
     async load(c) {
