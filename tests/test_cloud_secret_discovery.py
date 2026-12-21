@@ -13,6 +13,9 @@ What it pins:
   list, and every vault refusing is ``no_permission``;
 - GCP: only ``secrets.list`` and ``versions.list`` are called (never ``:access``), the newest
   enabled version dates the last change, rotation is read from the schedule;
+- "anyone can read" from AWS resource policies and GCP IAM policies, the cap and refusal on
+  those reads, the findings and what they skip, and the join that marks a secret the
+  dashboard's own settings point at as managed;
 - each route is 404 with the flag off, 503 on a provider failure, admin-only and GET-only;
 - nothing in the module reads a value or changes a secret.
 
@@ -64,12 +67,25 @@ class _Paginator:
 
 
 class _SecretsManager:
-    """Only ``get_paginator("list_secrets")`` exists. Any other attribute, such as
-    ``get_secret_value`` or ``batch_get_secret_value``, fails the test."""
+    """Only ``get_paginator("list_secrets")`` and ``get_resource_policy`` exist. Any other
+    attribute, such as ``get_secret_value`` or ``batch_get_secret_value``, fails the test."""
 
-    def __init__(self, pages, fail=None):
+    def __init__(self, pages, fail=None, policies=None, policy_fail=None):
         self._pager = _Paginator(pages, fail)
         self.asked = []
+        self.policies = policies or {}
+        self.policy_fail = policy_fail
+        self.policy_reads = []
+
+    def get_resource_policy(self, SecretId):
+        self.policy_reads.append(SecretId)
+        if self.policy_fail:
+            raise self.policy_fail
+        name = SecretId.split(":secret:", 1)[1].rsplit("-", 1)[0]
+        out = {"ARN": SecretId, "Name": name}
+        if name in self.policies:
+            out["ResourcePolicy"] = self.policies[name]
+        return out
 
     def get_paginator(self, name):
         self.asked.append(name)
@@ -98,8 +114,8 @@ def _secret(name, **kw):
     return out
 
 
-def _list(*secrets, fail=None):
-    client = _SecretsManager([{"SecretList": list(secrets)}], fail)
+def _list(*secrets, fail=None, policies=None):
+    client = _SecretsManager([{"SecretList": list(secrets)}], fail, policies=policies)
     return csd.list_aws_secrets_sync(client, "us-east-1", NOW), client
 
 
@@ -176,7 +192,8 @@ def test_another_aws_error_is_its_own_state_and_a_bare_exception_propagates():
 
 def test_an_empty_store_is_a_genuine_ok():
     out, _ = _list()
-    assert out == {"secrets": [], "count": 0, "state": "ok", "detail": "", "truncated": False}
+    assert out == {"secrets": [], "count": 0, "state": "ok", "detail": "", "truncated": False,
+                   "findings": []}
 
 
 def test_the_cap_is_reported_not_silent():
@@ -359,11 +376,17 @@ class _GCP:
                           "createTime": _ago(5).isoformat()}]},
         ]
         self.versions = {"db": _ago(20), "stale": _ago(400), "empty": None}
+        self.iam, self.iam_status = {}, 200
 
     def __call__(self, url):
         self.urls.append(url)
         assert url.startswith(_SM + "/projects/"), url
         assert ":access" not in url, url
+        if url.endswith(":getIamPolicy"):
+            name = url.split("/secrets/", 1)[1].split(":", 1)[0]
+            if self.iam_status != 200:
+                return self.iam_status, {}
+            return 200, self.iam.get(name, {})
         if "/versions?" in url:
             assert "pageSize=1" in url and "filter=state%3AENABLED" in url, url
             if self.version_status != 200:
@@ -442,6 +465,254 @@ def test_gcp_period_parsing():
     assert csd._period_days("86400s") == 1 and csd._period_days("7776000s") == 90
     assert csd._period_days("") is None and csd._period_days("xs") is None
     assert csd._period_days("90d") is None
+
+
+# ── anyone can read, findings, references ────────────────────────────────────
+
+import json as _json  # noqa: E402
+
+_OPEN = _json.dumps({"Version": "2012-10-17", "Statement": [
+    {"Effect": "Allow", "Principal": "*", "Action": "secretsmanager:GetSecretValue",
+     "Resource": "*"}]})
+
+
+def test_aws_policy_verdicts():
+    p = csd.aws_policy_public
+    assert p(None) == "no" and p("") == "no"
+    assert p(_OPEN) == "yes"
+    assert p({"Statement": {"Effect": "Allow", "Principal": {"AWS": ["*"]},
+                            "Action": ["secretsmanager:Get*"]}}) == "yes"
+    assert p({"Statement": [{"Effect": "Allow", "Principal": {"AWS": "*"},
+                             "Action": "*"}]}) == "yes"
+    assert p({"Statement": [{"Effect": "Allow", "Principal": "*",
+                             "Action": "secretsmanager:DescribeSecret"}]}) == "no"
+    assert p({"Statement": [{"Effect": "Deny", "Principal": "*", "Action": "*"}]}) == "no"
+    assert p({"Statement": [{"Effect": "Allow",
+                             "Principal": {"AWS": "arn:aws:iam::111122223333:root"},
+                             "Action": "secretsmanager:GetSecretValue"}]}) == "no"
+    assert p({"Statement": [{"Effect": "Allow", "Principal": "*",
+                             "Action": "secretsmanager:GetSecretValue",
+                             "Condition": {"StringEquals": {"aws:PrincipalOrgID": "o-1"}}}]}) == "check"
+    assert p({"Statement": [{"Effect": "Allow", "NotPrincipal": {"AWS": "arn:x"},
+                             "Action": "secretsmanager:*"}]}) == "check"
+    assert p("{not json") == "check" and p(["odd"]) == "check"
+    # A conditional statement does not hide an unconditional one after it.
+    assert p({"Statement": [
+        {"Effect": "Allow", "Principal": "*", "Action": "*", "Condition": {"x": {}}},
+        {"Effect": "Allow", "Principal": "*", "Action": "*"}]}) == "yes"
+
+
+def test_gcp_policy_verdicts():
+    p = csd.gcp_policy_public
+    assert p({}) == "no" and p(None) == "no"
+    assert p({"bindings": [{"role": "roles/secretmanager.secretAccessor",
+                            "members": ["allUsers"]}]}) == "yes"
+    assert p({"bindings": [{"role": "roles/owner",
+                            "members": ["allAuthenticatedUsers"]}]}) == "yes"
+    assert p({"bindings": [{"role": "roles/secretmanager.viewer",
+                            "members": ["allUsers"]}]}) == "no"     # metadata, not value
+    assert p({"bindings": [{"role": "roles/secretmanager.secretAccessor",
+                            "members": ["user:a@example.com"]}]}) == "no"
+    assert p({"bindings": [{"role": "roles/secretmanager.secretAccessor",
+                            "members": ["allUsers"], "condition": {"expression": "x"}}]}) == "check"
+    assert p({"bindings": [{"role": "projects/p/roles/custom",
+                            "members": ["allUsers"]}]}) == "check"
+
+
+def test_aws_listing_reads_policies_and_reports_them():
+    client = _SecretsManager([{"SecretList": [_secret("open", accessed=1),
+                                              _secret("closed", accessed=1),
+                                              _secret("gone", accessed=1, deleted=1)]}],
+                             policies={"open": _OPEN})
+    out = csd.list_aws_secrets_sync(client, "us-east-1", NOW)
+    rows = {r["name"]: r["public"] for r in out["secrets"]}
+    assert rows == {"open": "yes", "closed": "no", "gone": None}
+    assert len(client.policy_reads) == 2                 # not for one being deleted
+    assert {f["id"]: f["count"] for f in out["findings"]}["public"] == 1
+    assert out["detail"] == ""
+
+
+def test_a_refused_policy_read_stops_reading_and_says_so():
+    client = _SecretsManager([{"SecretList": [_secret("a", accessed=1), _secret("b", accessed=1)]}],
+                             policy_fail=_Denied("AccessDeniedException"))
+    out = csd.list_aws_secrets_sync(client, "us-east-1", NOW)
+    assert out["state"] == "ok" and out["count"] == 2
+    assert all(r["public"] is None for r in out["secrets"])
+    assert len(client.policy_reads) == 1
+    assert "secretsmanager:GetResourcePolicy" in out["detail"]
+    assert "public" not in {f["id"] for f in out["findings"]}
+    client = _SecretsManager([{"SecretList": [_secret("a", accessed=1)]}],
+                             policy_fail=_Denied("InternalServiceError"))
+    out = csd.list_aws_secrets_sync(client, "us-east-1", NOW)
+    assert "1 policy reads failed" in out["detail"]
+    client = _SecretsManager([{"SecretList": [_secret("a", accessed=1)]}],
+                             policy_fail=RuntimeError("socket"))
+    try:
+        csd.list_aws_secrets_sync(client, "us-east-1", NOW)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("an unrecognised failure must not be swallowed")
+
+
+def test_the_policy_cap_is_said():
+    saved = csd.MAX_POLICY_READS
+    csd.MAX_POLICY_READS = 1
+    try:
+        client = _SecretsManager([{"SecretList": [_secret("a", accessed=1),
+                                                  _secret("b", accessed=1)]}])
+        out = csd.list_aws_secrets_sync(client, "us-east-1", NOW)
+    finally:
+        csd.MAX_POLICY_READS = saved
+    assert len(client.policy_reads) == 1 and "first 1 only" in out["detail"]
+
+
+def test_gcp_listing_reads_iam_policies():
+    g = _GCP()
+    g.iam = {"db": {"bindings": [{"role": "roles/secretmanager.secretAccessor",
+                                  "members": ["allUsers"]}]}}
+    out, _ = _gcp(g)
+    rows = {r["name"]: r["public"] for r in out["secrets"]}
+    assert rows == {"db": "yes", "stale": "no", "empty": "no"}
+    g = _GCP()
+    g.iam_status = 403
+    out, _ = _gcp(g)
+    assert all(r["public"] is None for r in out["secrets"])
+    assert "secretmanager.secrets.getIamPolicy" in out["detail"]
+
+
+def test_key_vault_rows_never_claim_a_public_answer():
+    out, _ = _azure()
+    assert all(r["public"] is None for r in out["secrets"])
+    assert "rotation_off" not in {f["id"] for f in out["findings"]}
+
+
+def test_findings_count_live_secrets_only():
+    out, _ = _list(_secret("old-a", created=800, accessed=2),
+                   _secret("old-b", created=900, accessed=2, rotation=True),
+                   _secret("old-gone", created=900, accessed=2, deleted=1),
+                   _secret("fresh", created=10, accessed=1),
+                   policies={"fresh": _json.dumps({"Statement": [
+                       {"Effect": "Allow", "Principal": "*", "Action": "*",
+                        "Condition": {"Bool": {"aws:SecureTransport": "true"}}}]})})
+    f = {x["id"]: x for x in out["findings"]}
+    assert f["unrotated"]["count"] == 2
+    assert f["unrotated"]["examples"] == ["us-east-1/old-b", "us-east-1/old-a"]
+    assert f["rotation_off"]["count"] == 2                   # old-a and fresh, not the deleted one
+    assert f["public_check"]["count"] == 1 and "public" not in f
+    saved = csd._EXAMPLES
+    csd._EXAMPLES = 1
+    try:
+        assert len(csd.findings(out["secrets"])[0]["examples"]) == 1
+    finally:
+        csd._EXAMPLES = saved
+
+
+def test_ref_keys_for_each_backend():
+    k = lambda raw, hosts=None, default="": csd.ref_keys(  # noqa: E731
+        raw, vault_hosts=hosts or {}, default_kv_host=default)
+    assert k("aws_sm://dashboard/aws_secret") == [("aws", "", "dashboard/aws_secret")]
+    arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:prod/db-AbCdEf"
+    assert k("aws_sm://" + arn) == [("aws", "", arn), ("aws", "", "prod/db")]
+    assert set(k("aws_sm://v1/prod/db", {"v1": ""})) == {("aws", "", "v1/prod/db"),
+                                                         ("aws", "", "prod/db")}
+    assert k("azure_kv://db-pass", default="https://kv-prod.vault.azure.net") == [
+        ("azure", "kv-prod", "db-pass")]
+    assert k("azure_kv://kvid/Db-Pass", {"kvid": "https://kv-dev.vault.azure.net"}) == [
+        ("azure", "kv-dev", "db-pass")]
+    assert k("azure_kv://db-pass") == []                   # no vault known: no match
+    assert k("gcp_sm://api-key") == [("gcp", "", "api-key")]
+    assert k("gcp_sm://projects/p/secrets/api-key/versions/latest") == [("gcp", "", "api-key")]
+    assert k("gcp_sm://g1/api-key", {"g1": ""}) == [("gcp", "", "api-key")]
+    assert k("bt_safe://x/y") == [] and k("plain-value") == [] and k("") == []
+
+
+def test_mark_referenced_sets_managed_on_matches_only():
+    out, _ = _list(_secret("prod/db", accessed=1), _secret("other", accessed=1))
+    marked = csd.mark_referenced(out, {("aws", "", "prod/db")})
+    assert {r["name"]: r["managed"] for r in marked["secrets"]} == {"prod/db": True,
+                                                                    "other": False}
+    assert marked["findings"] == out["findings"]
+    assert {r["name"]: r["managed"] for r in out["secrets"]} == {"prod/db": False,
+                                                                 "other": False}
+    az, _ = _azure()
+    marked = csd.mark_referenced(az, {("azure", "kv-prod", "db-password")})
+    assert [r["name"] for r in marked["secrets"] if r["managed"]] == ["db-password"]
+
+
+def test_referenced_secrets_reads_the_credential_settings():
+    from web_dashboard.services import config_service as cs
+    saved = cs.get_raw, cs.get
+    raw = {"aws_secret_access_key": "aws_sm://dashboard/aws_secret",
+           "azure_client_secret": "azure_kv://sp-secret",
+           "gcp_service_account_json": "gcp_sm://sa-key",
+           "vault_token": "plain"}
+    cs.get_raw = lambda key, *a, **k: raw.get(key, "")
+    cs.get = lambda key, default="", *a, **k: (
+        "https://kv-prod.vault.azure.net/" if key == "secrets_azure_kv_url" else default)
+    try:
+        refs = csd.referenced_secrets()
+    finally:
+        cs.get_raw, cs.get = saved
+    assert refs == {("aws", "", "dashboard/aws_secret"), ("azure", "kv-prod", "sp-secret"),
+                    ("gcp", "", "sa-key")}
+
+
+def test_referenced_secrets_uses_registered_vaults_and_skips_unreadable_settings():
+    from web_dashboard.database import SecretVault, SessionLocal
+    from web_dashboard.services import config_service as cs
+    db = SessionLocal()
+    db.add(SecretVault(id="kv-eu", backend="azure_kv",
+                       endpoint="https://kv-eu.vault.azure.net/"))
+    db.add(SecretVault(id="sm-1", backend="aws_sm", endpoint="us-east-1"))
+    db.commit()
+    db.close()
+    saved = cs.get_raw, cs.get
+
+    def get_raw(key, *a, **k):
+        if key == "azure_client_secret":
+            return "azure_kv://kv-eu/sp-secret"
+        if key == "aws_secret_access_key":
+            return "aws_sm://sm-1/prod/key"
+        if key == "vault_token":
+            raise RuntimeError("cannot decrypt")
+        return ""
+    cs.get_raw = get_raw
+    cs.get = lambda key, default="", *a, **k: default
+    try:
+        refs = csd.referenced_secrets()
+    finally:
+        cs.get_raw, cs.get = saved
+        db = SessionLocal()
+        db.query(SecretVault).delete()
+        db.commit()
+        db.close()
+    assert ("azure", "kv-eu", "sp-secret") in refs
+    assert ("aws", "", "prod/key") in refs and ("aws", "", "sm-1/prod/key") in refs
+
+
+def test_policy_helpers_on_odd_shapes():
+    assert csd._as_list(None) == [] and csd._as_list("a") == ["a"]
+    assert csd._wildcard_principal(["*"]) is False
+    assert csd._wildcard_principal({"Service": "*"}) is False
+
+
+def test_with_references_survives_an_unreadable_config():
+    out, _ = _list(_secret("x", accessed=1))
+    saved = csd.referenced_secrets
+
+    def boom():
+        raise RuntimeError("db down")
+    csd.referenced_secrets = boom
+    try:
+        assert csd.with_references(out) == out
+    finally:
+        csd.referenced_secrets = saved
+    csd.referenced_secrets = lambda: {("aws", "", "x")}
+    try:
+        assert csd.with_references(out)["secrets"][0]["managed"] is True
+    finally:
+        csd.referenced_secrets = saved
 
 
 # ── the service wrapper and the route ────────────────────────────────────────
@@ -537,10 +808,12 @@ def _read(*parts):
 
 
 def test_nothing_reads_a_value_or_changes_a_secret():
-    banned = re.compile(r"get_secret_value|GetSecretValue|batch_get_secret_value|"
-                        r"put_secret_value|update_secret|delete_secret|rotate_secret|"
-                        r"restore_secret|put_resource_policy|create_secret|"
-                        r":access|set_secret|purge|\.post\(|\.put\(|\.delete\(", re.I)
+    # Calls, not names: the policy checker has to match the GetSecretValue action string.
+    banned = re.compile(r"\.(get_secret_value|batch_get_secret_value|put_secret_value|"
+                        r"update_secret|delete_secret|rotate_secret|restore_secret|"
+                        r"put_resource_policy|delete_resource_policy|create_secret|"
+                        r"set_secret|purge_deleted_secret|post|put|delete|patch)\(|"
+                        r":access|/versions/[^?]", re.I)
     src = _read("web_dashboard", "services", "cloud_secret_discovery.py")
     code = re.sub(r'"""[\s\S]*?"""|#.*', "", src)
     assert not banned.search(code), banned.search(code).group(0)
@@ -563,6 +836,7 @@ def test_the_routes_are_get_only_admin_gated_and_registered():
         src = _read("web_dashboard", "api", f"{cloud}.py")
         block = src.split('@router.get("/secrets"', 1)[1].split("@router.get(", 1)[0]
         assert "Depends(require_admin)" in block and "status_code=404" in block, cloud
+        assert "csd.with_references(result)" in block, cloud
         assert not re.search(r"@router\.(post|put|patch|delete)\(\"/secrets", src), cloud
 
 
@@ -588,8 +862,15 @@ def _route(module, fn_name, svc, fetch_name, error_cls, cloud):
         async def good():
             return csd.listing([])
         setattr(svc, fetch_name, good)
-        out = _run(route(None))
-        assert out["state"] == "ok" and out["cloud"] == cloud
+        joined = []
+        real_join = csd.with_references
+        csd.with_references = lambda r: joined.append(cloud) or {**r, "joined": True}
+        try:
+            out = _run(route(None))
+        finally:
+            csd.with_references = real_join
+        assert out["state"] == "ok" and out["cloud"] == cloud and out["joined"]
+        assert joined == [cloud]
 
         async def bad():
             raise error_cls("boom")

@@ -870,6 +870,10 @@ async def azure_secrets(_: User = Depends(require_admin)) -> dict:
     except AzureError as exc:
         logger.warning("Key Vault inventory failed: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc))
+    # The join runs on each request rather than in the cache, so a reference added in
+    # Settings shows as managed at once.
+    from ..services import cloud_secret_discovery as csd
+    result = csd.with_references(result)
     return {**result, "cached_at": cached_at, "cloud": "azure"}
 
 
