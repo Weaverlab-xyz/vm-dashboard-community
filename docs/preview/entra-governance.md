@@ -1,0 +1,76 @@
+# Entra privileged access (preview)
+
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you want to see who holds an Entra ID directory role, who can activate one through Privileged Identity Management (PIM), and what each Conditional Access policy covers, for an Entra directory you have registered.
+
+**Preview.** Off by default (`entra_governance_enabled`). Turn it on under Settings → Preview
+features → *Entra privileged access*. Administrators then get **Entra privileged access** in
+the Preview menu, at `/entra-governance`. With the flag off, the page and its routes answer
+404.
+
+It reads each **Entra ID directory registered under Directories** (see
+[Directories](directories.md)), with that directory's own Graph sign-in: its app
+registration's client secret, or the dashboard's Azure identity. Register the directory
+first. Nothing on this page, or behind it, changes a role or a policy: every Graph call is a
+`GET`.
+
+## What it lists
+
+For each registered Entra directory, three sections:
+
+- **Active role assignments.** Who holds a directory role now: the role (marked
+  **privileged** when Entra classifies it so), the user, group or service principal, how
+  they hold it (*Assigned* or *Activated* through PIM, directly or through a group), the
+  scope (the tenant, or an administrative unit), and when it ends. **Permanent** means the
+  assignment has no end date.
+- **Eligible role assignments (PIM).** Who may activate a role through PIM, with the same
+  columns.
+- **Conditional Access policies.** Each policy's name, state (**On**, **Report-only** or
+  **Off**), the users and apps it includes and excludes, its other conditions (client apps,
+  platforms, locations, risk levels), and what it requires (MFA, a compliant device, an
+  authentication strength, a block) and any session controls.
+
+Privileged roles come first, and permanent assignments come first among them. Policies that
+are on come first, then report-only, then off.
+
+The users and groups a policy names are shown by display name, looked up one at a time up to
+100. Past that, or when a lookup fails, the id is shown and the section says so.
+
+## Permissions
+
+Grant these Graph **application** permissions to the directory's app registration (or to
+the dashboard's Azure identity, for a directory using it), and grant admin consent:
+
+| Permission | For | Why this one |
+|---|---|---|
+| `RoleManagement.Read.Directory` | Role names, active and eligible assignments | The least-privileged permission that reads role definitions. The narrower `RoleAssignmentSchedule.Read.Directory` and `RoleEligibilitySchedule.Read.Directory` read the schedules but not the role names, so this one covers all three. Read-only. |
+| `Policy.Read.All` | Conditional Access policies | The only application permission that lists Conditional Access policies. Read-only, and it also reads the tenant's other policies. |
+
+A registered directory already has `User.Read.All` and `Group.Read.All`, which the name
+lookups use. Do **not** grant `RoleManagement.ReadWrite.Directory`,
+`Policy.ReadWrite.ConditionalAccess` or `Directory.ReadWrite.All` for this page: it never
+writes.
+
+## When a section is empty or refused
+
+Each section has its own state, and a refusal is never shown as an empty list:
+
+| Shown | Means |
+|---|---|
+| **None.** | Graph answered and there is nothing to list. |
+| **Not permitted.** | Graph refused with HTTP 403. The message names the permission to grant. |
+| **Not licensed.** | The tenant has no licence for the feature. PIM needs Entra ID P2 (or ID Governance); Conditional Access needs Entra ID P1. |
+| **Read failed.** | Anything else, with Graph's own short message. |
+
+If the role definitions are refused, both role sections show that refusal and the schedules
+are not read. The policies are still read. If the directory's sign-in itself fails (a
+rejected secret, an expired consent), its card shows **Read failed** and the other
+directories still load.
+
+## Limits
+
+- At most 2,000 rows per section. A section past that shows `(capped)`.
+- Group membership is not expanded: a role held through a group shows the group.
+- A policy's named locations, authentication contexts and applications are shown by id.
+- Results are cached for two minutes. **Reload** reads them again after that.
+- This page lists. Findings, such as permanent privileged roles, report-only policies and
+  exclusions that name a break-glass account, are not on it yet.

@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}Entra privileged access{% endblock %}
+
+{# Entra ID privileged access (preview). Read-only: backed by /api/entra-governance, which is
+   administrator-only and gated on entra_governance_enabled. For each registered Entra
+   directory: active and eligible directory-role assignments (PIM) and Conditional Access
+   policies. There is no action on this page and none in the API. Each section has its own
+   state, and a refused or unlicensed read is never shown as an empty list. Design:
+   docs/design/identity-and-platform-gaps.md §3.6. Every call goes through window.API. #}
+
+{% block content %}
+<div class="max-w-6xl mx-auto py-8 px-4" x-data="entraGovernancePage()">
+
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3 sm:mb-1">
+    <h1 class="text-2xl font-bold text-gray-800">Entra privileged access</h1>
+    <button @click="load()" :disabled="loading"
+            class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+      <span x-text="loading ? 'Loading…' : 'Reload'"></span>
+    </button>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    Who holds an Entra directory role, who may activate one through PIM, and what each
+    Conditional Access policy covers. Read-only: this page never changes a role or a policy.
+  </p>
+
+  <p x-show="loading && !loaded" class="text-sm text-gray-500">Loading…</p>
+  <div x-show="loaded && error" x-cloak
+       class="mb-6 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium">Read failed.</span> <span x-text="error"></span>
+  </div>
+  <div x-show="loaded && !error && !dirs.length" x-cloak
+       class="mb-6 bg-white border border-gray-200 rounded-lg px-4 py-3 text-sm text-gray-600">
+    No Entra ID directory is registered. Register one under
+    <a href="/directories" class="text-blue-600 hover:text-blue-800 underline">Directories</a>
+    (a Preview feature), then come back.
+  </div>
+
+  <template x-for="d in dirs" :key="d.id">
+    <div class="mb-10">
+      <div class="flex items-baseline justify-between gap-3 mb-1">
+        <h2 class="text-lg font-semibold text-gray-800" x-text="d.name"></h2>
+        <span class="text-xs text-gray-400" x-show="d.read && d.read.cached_at" x-cloak
+              x-text="'Read ' + (d.read ? d.read.cached_at : '')"></span>
+      </div>
+      <p class="text-xs text-gray-500 mb-3 font-mono break-all" x-text="'Tenant ' + d.tenant_id"></p>
+
+      <p x-show="d.loading" class="text-sm text-gray-500">Loading…</p>
+      <div x-show="d.error" x-cloak
+           class="mb-4 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+        <span class="font-medium">Read failed.</span> <span x-text="d.error"></span>
+      </div>
+
+      <template x-if="d.read">
+        <div>
+          <template x-for="sec in sections" :key="sec.key">
+            <section class="bg-white border border-gray-200 rounded-lg mb-6">
+              <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+                <h3 class="text-sm font-semibold text-gray-800" x-text="sec.title"></h3>
+                <span x-show="d.read[sec.key].state === 'ok'" class="text-xs text-gray-500"
+                      x-text="d.read[sec.key].items.length + (d.read[sec.key].truncated ? '+ (capped)' : '')"></span>
+              </div>
+              <div x-show="d.read[sec.key].state === 'no_permission'"
+                   class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+                <span class="font-medium">Not permitted.</span> <span x-text="d.read[sec.key].detail"></span>
+              </div>
+              <div x-show="d.read[sec.key].state === 'unlicensed'"
+                   class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+                <span class="font-medium">Not licensed.</span> <span x-text="d.read[sec.key].detail"></span>
+              </div>
+              <div x-show="d.read[sec.key].state === 'error'"
+                   class="m-4 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+                <span class="font-medium">Read failed.</span> <span x-text="d.read[sec.key].detail"></span>
+              </div>
+              <p x-show="d.read[sec.key].state === 'ok' && d.read[sec.key].detail"
+                 class="px-4 pt-3 text-xs text-gray-500" x-text="d.read[sec.key].detail"></p>
+              <p x-show="d.read[sec.key].state === 'ok' && !d.read[sec.key].items.length"
+                 class="px-4 py-4 text-sm text-gray-500">None.</p>
+
+              <template x-if="sec.key !== 'policies' && d.read[sec.key].state === 'ok' && d.read[sec.key].items.length">
+              <div class="overflow-x-auto">
+                <table class="min-w-full text-sm">
+                  <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                    <tr>
+                      <th class="text-left px-4 py-2">Role</th>
+                      <th class="text-left px-4 py-2">Principal</th>
+                      <th class="text-left px-4 py-2">How</th>
+                      <th class="text-left px-4 py-2">Scope</th>
+                      <th class="text-left px-4 py-2">Ends</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <template x-for="a in d.read[sec.key].items"
+                              :key="a.role_id + a.principal_id + a.scope + a.start">
+                      <tr>
+                        <td class="px-4 py-2">
+                          <span x-text="a.role"></span>
+                          <span x-show="a.privileged === true"
+                                class="ml-1 text-[11px] bg-red-50 text-red-700 border border-red-200 rounded px-1">privileged</span>
+                        </td>
+                        <td class="px-4 py-2">
+                          <span x-text="a.principal"></span>
+                          <span class="block text-xs text-gray-400" x-text="a.principal_type + (a.principal_login ? ' · ' + a.principal_login : '')"></span>
+                        </td>
+                        <td class="px-4 py-2 text-gray-600" x-text="howText(a)"></td>
+                        <td class="px-4 py-2 font-mono text-xs text-gray-600" x-text="a.scope === '/' ? 'tenant' : a.scope"></td>
+                        <td class="px-4 py-2" :class="a.permanent ? 'text-amber-700 font-medium' : 'text-gray-600'"
+                            x-text="a.permanent ? 'Permanent' : a.end.slice(0, 10)"></td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+              </template>
+
+              <template x-if="sec.key === 'policies' && d.read.policies.state === 'ok' && d.read.policies.items.length">
+              <div class="overflow-x-auto">
+                <table class="min-w-full text-sm">
+                  <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                    <tr>
+                      <th class="text-left px-4 py-2">Policy</th>
+                      <th class="text-left px-4 py-2">State</th>
+                      <th class="text-left px-4 py-2">Users</th>
+                      <th class="text-left px-4 py-2">Apps</th>
+                      <th class="text-left px-4 py-2">Requires</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <template x-for="p in d.read.policies.items" :key="p.id">
+                      <tr>
+                        <td class="px-4 py-2">
+                          <span x-text="p.name"></span>
+                          <span x-show="p.conditions" class="block text-xs text-gray-400" x-text="p.conditions"></span>
+                        </td>
+                        <td class="px-4 py-2" :class="stateClass(p.state)" x-text="stateText(p.state)"></td>
+                        <td class="px-4 py-2 text-gray-600" x-text="p.users"></td>
+                        <td class="px-4 py-2 text-gray-600" x-text="p.apps"></td>
+                        <td class="px-4 py-2 text-gray-600">
+                          <span x-text="p.grant || '—'"></span>
+                          <span x-show="p.session" class="block text-xs text-gray-400" x-text="p.session"></span>
+                        </td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+              </template>
+            </section>
+          </template>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>
+
+<script>
+function entraGovernancePage() {
+  return {
+    loading: false, loaded: false, error: '', dirs: [],
+    sections: [
+      { key: 'active', title: 'Active role assignments' },
+      { key: 'eligible', title: 'Eligible role assignments (PIM)' },
+      { key: 'policies', title: 'Conditional Access policies' },
+    ],
+
+    init() { this.load(); },
+
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        const body = (await API.get('/api/entra-governance')) || { directories: [] };
+        this.dirs = body.directories.map(d => ({ ...d, loading: true, error: '', read: null }));
+      } catch (e) {
+        this.error = e.message || 'The request failed.';
+        this.dirs = [];
+      }
+      this.loading = false; this.loaded = true;
+      // One directory failing (no consent, a rejected secret) leaves the others shown.
+      await Promise.all(this.dirs.map(d => this.loadOne(d)));
+    },
+
+    async loadOne(d) {
+      try {
+        d.read = await API.get('/api/entra-governance/' + encodeURIComponent(d.id));
+      } catch (e) {
+        d.error = e.message || 'The request failed.';
+      }
+      d.loading = false;
+    },
+
+    howText(a) {
+      const via = a.member_type === 'Group' ? 'through a group'
+        : a.member_type === 'Inherited' ? 'inherited' : 'direct';
+      if (a.kind === 'eligible') return 'Eligible, ' + via;
+      return (a.assignment_type === 'Activated' ? 'Activated' : 'Assigned') + ', ' + via;
+    },
+
+    stateText(s) {
+      return { on: 'On', off: 'Off', report_only: 'Report-only' }[s] || s;
+    },
+
+    stateClass(s) {
+      return s === 'on' ? 'text-green-700' : s === 'report_only' ? 'text-amber-700' : 'text-gray-500';
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -123,6 +123,7 @@ _FLAG_LABELS = {
     "epmw_enabled": "EPM for Windows",
     "pipeline_trust_enabled": "CI/CD workload identity",
     "identity_center_enabled": "IAM Identity Center",
+    "entra_governance_enabled": "Entra privileged access",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",

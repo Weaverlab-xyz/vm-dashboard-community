@@ -1529,6 +1529,15 @@ except ImportError as exc:
     logger.warning("API router 'identity_center' not loaded: %s", exc)
 
 try:
+    # Entra ID privileged access (preview): PIM role assignments and Conditional Access
+    # policies of each registered Entra directory. Read-only, administrators only.
+    from .api import entra_governance as entra_governance_api  # noqa: E402
+    app.include_router(entra_governance_api.router,
+                       dependencies=[_feature_gate("entra_governance_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'entra_governance' not loaded: %s", exc)
+
+try:
     # The Demo hub's API. The estate profile's page group, as /demo is -- on a POV
     # instance it 404s naming the profile. Every route on it is `demo:read`.
     from .api import demo as demo_api  # noqa: E402
@@ -2009,6 +2018,14 @@ async def identity_center_page(request: Request):
     """AWS IAM Identity Center (preview): who can sign in to which account, read-only.
     Administrator-only, enforced by the API the page reads."""
     return templates.TemplateResponse(request, "identity_center/index.html", {"request": request})
+
+
+@app.get("/entra-governance", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("entra_governance_enabled")])
+async def entra_governance_page(request: Request):
+    """Entra ID privileged access (preview): PIM and Conditional Access, read-only.
+    Administrator-only, enforced by the API the page reads."""
+    return templates.TemplateResponse(request, "entra_governance/index.html", {"request": request})
 
 
 @app.get("/identities", response_class=HTMLResponse, include_in_schema=False,

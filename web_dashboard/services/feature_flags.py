@@ -275,6 +275,8 @@ def flags() -> dict:
                                           settings.pipeline_trust_enabled),
         "identity_center_enabled": enabled("identity_center_enabled",
                                            settings.identity_center_enabled),
+        "entra_governance_enabled": enabled("entra_governance_enabled",
+                                            settings.entra_governance_enabled),
         # Derived from the three above -- see _DERIVED. Gates the nav link and
         # /workload-lab.
         "workload_lab_enabled": enabled("workload_lab_enabled"),
@@ -457,6 +459,7 @@ def feature_map() -> dict:
         "vault":          raw["vault_enabled"],
         "pipeline_trust": raw["pipeline_trust_enabled"],
         "identity_center": raw["identity_center_enabled"],
+        "entra_governance": raw["entra_governance_enabled"],
         "resource_expiry": raw["resource_expiry_enabled"],
         "remote_agents": raw["remote_agents_enabled"],
         "cloud_unmanaged_discovery": raw["cloud_unmanaged_discovery_enabled"],
