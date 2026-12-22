@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from .auth import require_admin
 from ..database import User
-from ..services import gcp_service, cache_service
+from ..services import gcp_service, cache_service, entitle_privileged
 from ..services.gcp_service import GCPError
 
 logger = logging.getLogger(__name__)
@@ -36,4 +36,10 @@ async def read(_: User = Depends(require_admin)) -> dict:
     except GCPError as exc:
         logger.warning("GCP privileged access read failed: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc))
+    # Entitle may have granted some of this admin; ask it, as the Entra section does. Its
+    # own failure is reported in the body and never fails the read.
+    async def fetch_entitle():
+        return await entitle_privileged.live("gcp")
+    entitle, _at = await cache_service.get_or_refresh("entitle_live:gcp", _TTL, fetch_entitle)
+    body = entitle_privileged.annotate_gcp(body, entitle)
     return {**body, "cached_at": cached_at}

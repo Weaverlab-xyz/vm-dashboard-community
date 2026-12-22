@@ -1,18 +1,21 @@
 {% extends "base.html" %}
 {% block title %}Privileged access{% endblock %}
 
-{# Privileged access (preview). Read-only, two sections, each behind its own flag:
+{# Privileged access (preview). Read-only, four sections, each behind its own flag:
 
    * Entra ID (entra_governance_enabled): for each registered Entra directory, active and
      eligible directory-role assignments (PIM) and Conditional Access policies, from
      /api/entra-governance.
    * AWS (aws_privileged_access_enabled): admin-equivalent IAM roles, who their trust
      policies let assume them, and IAM users holding admin, from /api/aws-privileged-access.
+   * Entitle (entitle_privileged_enabled): what can be requested through Entitle on AWS,
+     Azure and GCP, and what its policies grant automatically, from /api/entitle-privileged.
+     The AWS and GCP sections also label what Entitle granted, as the Entra one does.
    * GCP (gcp_privileged_access_enabled): privileged roles on the project, admin service
      accounts and who can act as them, PAM entitlements, from /api/gcp-privileged-access.
 
-   The page is served when any is on (the derived privileged_access_enabled). Both APIs
-   are administrator-only. There is no action on this page and none in either API. A
+   The page is served when any is on (the derived privileged_access_enabled). Every API
+   is administrator-only. There is no action on this page and none in any of the APIs. A
    refused or unlicensed read is never shown as an empty list. Design:
    docs/design/identity-and-platform-gaps.md §3.6. Every call goes through window.API. #}
 
@@ -197,9 +200,26 @@
 {% if gcp_privileged_access_enabled %}
 {% include "privileged_access/_gcp.html" %}
 {% endif %}
+
+{% if entitle_privileged_enabled %}
+{% include "privileged_access/_entitle.html" %}
+{% endif %}
 </div>
 
 <script>
+// The AWS and GCP sections' line about Entitle: how many grants it made, or why it was not
+// asked. An unchecked Entitle is said, never read as "Entitle granted none".
+function entitleNote(e, noun, counted) {
+  const from = (e.integrations || []).length ? ' (' + e.integrations.join(', ') + ')' : '';
+  if (e.state === 'ok') {
+    return 'Entitle' + from + ': ' + e.matched + ' ' + noun + (e.matched === 1 ? '' : 's')
+      + ' granted by Entitle, labelled via Entitle and not ' + counted + '.'
+      + (e.truncated ? ' Entitle\'s list was capped, so some may be missed.' : '');
+  }
+  return 'Entitle' + from + ' not checked: ' + e.detail
+    + ' Anything Entitle granted is ' + counted + ' until it is.';
+}
+
 function entraGovernancePage() {
   return {
     loading: false, loaded: false, error: '', dirs: [],

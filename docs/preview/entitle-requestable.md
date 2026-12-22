@@ -1,0 +1,87 @@
+# Entitle requestable access (preview)
+
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you use Entitle for just-in-time access to AWS, Azure or GCP and want to see which privileged roles can be requested, who approves each, and what Entitle grants without a request.
+
+**Preview.** Off by default (`entitle_privileged_enabled`). Turn it on under Settings →
+Preview features → *Entitle requestable access*. Administrators then get **Privileged access**
+in the Preview menu, at `/privileged-access`, with a **Requestable through Entitle** section
+below the [Entra](entra-governance.md), [AWS](aws-privileged-access.md) and
+[GCP](gcp-privileged-access.md) ones when theirs are on.
+
+It reads Entitle's public API with the dashboard's Entitle connection (Settings →
+Integrations → Entitle). Nothing on the page, or behind it, makes a request, approves one,
+changes a policy or revokes a grant.
+
+## Where it fits
+
+| Entra PIM | Entitle | Shown here as |
+|---|---|---|
+| An eligible assignment | A requestable role, approved by a workflow | **Roles**, with the workflow |
+| A permanent active assignment | A role an Entitle **policy** grants to a group, with no request | **Granted automatically, by policy** |
+| An activated assignment | A grant Entitle made on request | **Held now**, and **via Entitle** on the cloud's own section |
+
+## What it lists
+
+- **Cloud integrations.** Each Entitle integration whose application is AWS, Azure (Entra or
+  Microsoft 365) or GCP. Others, such as GitHub or a database, are not read.
+- **Roles.** For each integration, its roles with their resource, whether they can be
+  requested, the **workflow** that approves a request (the role's own, or else the
+  integration's), and how many people hold each now. *Privileged only* is on by default.
+- **Granted automatically, by policy.** Each Entitle policy that grants a cloud role: the
+  groups it grants to, the roles, and any bundles.
+
+## Labels on the other sections
+
+When Entitle is configured, the AWS and GCP sections also ask Entitle which grants it made
+there, as the [Entra section does](entra-governance.md):
+
+- **GCP.** A privileged project grant made by Entitle (same person by email, same role by id
+  or title) shows **via Entitle**, ends *When the Entitle grant ends*, and is not counted as
+  standing.
+- **AWS.** An admin IAM user whose admin Entitle granted (same user, and a role named as one
+  of the user's groups or admin policies) shows **via Entitle** and is not counted. The match
+  is narrow on purpose: an unmatched user stays a finding.
+
+Each section says how many it labelled, or why Entitle was not checked. An unchecked Entitle
+leaves the counts as they were.
+
+## Findings
+
+| Finding | Counted when | Severity |
+|---|---|---|
+| **Privileged roles that can be requested with an auto-approving workflow** | A privileged, requestable role's workflow is named as auto-approving | High |
+| **Privileged roles Entitle grants automatically, by policy** | A policy grants a privileged cloud role | High |
+| **Privileged roles that can be requested** | A privileged role can be requested | Info |
+
+If the policies are not read, their card is listed as **not checked**, and the rest stays.
+
+## Two judgements by name
+
+Entitle's API does not say which roles are privileged, and does not return a workflow's
+steps. So:
+
+- **Privileged** means the role's external id is a known admin role (AWS
+  `AdministratorAccess` or `IAMFullAccess`; GCP Owner, Editor, Project IAM Admin or Security
+  Admin; Entra Global Administrator or Privileged Role Administrator), or its name contains
+  *admin*, *owner*, *superuser* or *root*, or is *Editor*.
+- **Auto-approving** means the workflow's name says *auto-approve*, *no approval*,
+  *automatic* or *self-approve*.
+
+Every name is on the page, so a person can judge both. A workflow that auto-approves under
+another name is not caught: check it in Entitle.
+
+## Permissions
+
+An Entitle API token belonging to an **administrator**: Entitle documents the integrations,
+roles, permissions and policies lists as admin-only. All calls are `GET`.
+
+## Limits
+
+- Who may **request** a role is not shown: the roles list names the workflow, not who is
+  eligible.
+- Up to 2,000 roles per integration and 50 policies are read; a larger tenant says the lists
+  were capped.
+- Nothing has run against a real Entitle tenant. The calls follow Entitle's API reference and
+  are tested against fakes; how Entitle's AWS and GCP grants appear in the cloud is checked in
+  the [validation checklist](validation.md#privileged-access-entitle).
+- Results are cached for five minutes; the labels on AWS and GCP for two.

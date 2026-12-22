@@ -97,6 +97,32 @@ where you can. Nothing here asks for an identity that can read a secret's value.
 - **Write down** what Entitle returned as `account.euid` and `role.externalId` (the docs do not say).
 - **Broken if:** the Microsoft 365 integration is not among those checked (its application name did not match), or the grant is still counted.
 
+## Privileged access: Entitle
+
+**Turn on:** *Entitle requestable access*, at `/privileged-access`. **Doc:** [Entitle requestable access](entitle-requestable.md).
+
+- **Grant:** an Entitle API token belonging to an **administrator**.
+- **Set up:** in Entitle, with an AWS, an Azure and a GCP integration:
+  - a privileged role on each, requestable through a workflow with an approver;
+  - one privileged role through a workflow **named** "Auto-approve";
+  - a policy granting a privileged role to a test group.
+- **Expect:**
+  - the three integrations named on their cloud, and no other kind of integration read;
+  - each role with its workflow (its own, or *from the integration*);
+  - the auto-approve role counted under its card, and the policy under its own card with the
+    group named.
+- **Then, AWS and GCP labels:** request and approve, through Entitle, a privileged GCP role for
+  a user with none, and AWS admin for an IAM user. Reload.
+  - GCP: the grant shows **via Entitle**, and is not counted as standing. Write down whether
+    the binding also has a time condition, and its exact form.
+  - AWS: write down **what Entitle created**: an IAM user policy, a group membership, a role
+    or an IAM Identity Center assignment. Only the first two can be labelled on this section.
+  - Both sections' Entitle line counts the grant, and *Held now* goes up by one.
+- **Then:** revoke the token's admin rights. The section says **Not read**, not empty, and the
+  AWS and GCP sections say Entitle was not checked.
+- **Broken if:** an integration is missing because its application name did not match (write
+  down the name Entitle returned), or a grant Entitle made is still counted.
+
 ## Privileged access: AWS
 
 **Turn on:** *AWS privileged access*, at `/privileged-access`. **Doc:** [AWS privileged access](aws-privileged-access.md).

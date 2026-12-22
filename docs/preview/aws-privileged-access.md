@@ -26,6 +26,10 @@ Permission sets assigned through IAM Identity Center are on the
 pipelines sign in to are on [CI/CD workload identity](pipeline-trust.md). A pipeline role
 that is also admin is listed here too, with a link there.
 
+If Entitle grants AWS access, the roles it can grant are under **Requestable through
+Entitle**, and an admin IAM user whose admin Entitle granted is labelled **via Entitle** here
+and not counted ([Entitle requestable access](entitle-requestable.md#labels-on-the-other-sections)).
+
 ## What it lists
 
 - **Admin-equivalent roles.** A role is admin-equivalent when one of its policies is:

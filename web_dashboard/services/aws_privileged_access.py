@@ -321,7 +321,8 @@ def _label(e: dict) -> str:
 
 def _hits(fid: str, body: dict) -> list:
     if fid == "standing_admin_user":
-        return [f"{u['name']} — {u['admin'][0]}" for u in body["users"]]
+        return [f"{u['name']} — {u['admin'][0]}" for u in body["users"]
+                if not u.get("entitle")]
     out = []
     for r in body["roles"]:
         if fid == "admin_role_external":

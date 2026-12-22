@@ -302,7 +302,7 @@ FINDINGS = (
 
 def _hits(fid: str, body: dict) -> list:
     if fid == "standing_admin_member":
-        return [f"{r['member']} — {', '.join(sorted({g['why'] for g in r['grants'] if not g['until']}))}"
+        return [f"{r['member']} — {', '.join(sorted({g['why'] for g in r['grants'] if not g['until'] and not g.get('entitle')}))}"
                 + (" (conditional)" if any(g["conditional"] for g in r["grants"]) else "")
                 for r in body["members"]["items"]
                 if r["standing"] and r["kind"] in (KIND_PERSON, KIND_DOMAIN, KIND_ANYONE)]

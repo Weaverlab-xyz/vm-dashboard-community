@@ -340,8 +340,15 @@ def test_the_route_serves_through_the_cache_and_maps_gcp_errors_to_503():
     from web_dashboard.services import cache_service
     from web_dashboard.services.gcp_service import GCPError
 
+    seen = []
+
     async def ok(key, ttl, fetch):
-        assert key == "gcp_privileged_access" and ttl == api._TTL
+        seen.append(key)
+        assert ttl == api._TTL
+        if key == "entitle_live:gcp":
+            return {"state": "not_configured", "detail": "off", "integrations": [],
+                     "permissions": [], "truncated": False, "matched": 0}, ""
+        assert key == "gcp_privileged_access"
         return {"state": "ok"}, "2026-12-22T00:00:00"
 
     async def boom(key, ttl, fetch):
@@ -349,7 +356,11 @@ def test_the_route_serves_through_the_cache_and_maps_gcp_errors_to_503():
     saved = cache_service.get_or_refresh
     try:
         cache_service.get_or_refresh = ok
-        assert asyncio.run(api.read(_=None)) == {"state": "ok", "cached_at": "2026-12-22T00:00:00"}
+        got = asyncio.run(api.read(_=None))
+        assert seen == ["gcp_privileged_access", "entitle_live:gcp"]
+        assert got["state"] == "ok" and got["cached_at"] == "2026-12-22T00:00:00"
+        # Entitle's state rides along, and its grant list does not.
+        assert got["entitle"]["state"] == "not_configured" and "permissions" not in got["entitle"]
         cache_service.get_or_refresh = boom
         try:
             asyncio.run(api.read(_=None))

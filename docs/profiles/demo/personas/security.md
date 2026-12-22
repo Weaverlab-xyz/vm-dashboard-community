@@ -163,6 +163,19 @@ and default service accounts with Editor or Owner. Read-only. Needs
 
 **Guide:** [GCP privileged access (preview)](../../../preview/gcp-privileged-access.md)
 
+### See what cloud admin can be requested through Entitle
+
+Open **Preview → Privileged access**. Its **Requestable through Entitle** section lists, for
+each Entitle integration on AWS, Azure or GCP, the roles people can request, the workflow
+that approves each and how many hold it now, and the Entitle policies that grant cloud roles
+with no request. Three cards sit above the lists: privileged roles with an auto-approving
+workflow, privileged roles a policy grants automatically, and every privileged role that can
+be requested. Privileged and auto-approving are judged by name, and the section says so. The
+AWS and GCP sections also label what Entitle granted. Read-only. Needs an administrator
+Entitle API token.
+
+**Guide:** [Entitle requestable access (preview)](../../../preview/entitle-requestable.md)
+
 ## What to enable
 
 **Notifications**, **Admission control** and the **Auto-delete timer** — all three default off,

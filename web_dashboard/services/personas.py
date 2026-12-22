@@ -126,6 +126,7 @@ _FLAG_LABELS = {
     "entra_governance_enabled": "Entra privileged access",
     "aws_privileged_access_enabled": "AWS privileged access",
     "gcp_privileged_access_enabled": "GCP privileged access",
+    "entitle_privileged_enabled": "Entitle requestable access",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",
@@ -1041,6 +1042,17 @@ _SECURITY = Persona(
             docs="preview/gcp-privileged-access",
             requires_flags=("gcp_privileged_access_enabled",),
             requires_clouds=("gcp",),
+        ),
+        UseCase(
+            id="security-entitle-requestable",
+            title="See what cloud admin can be requested through Entitle",
+            summary="List the AWS, Azure and GCP roles people can request through Entitle, "
+                    "the workflow approving each, and what Entitle's policies grant without "
+                    "a request, read-only.",
+            target="/privileged-access",
+            minutes=5,
+            docs="preview/entitle-requestable",
+            requires_flags=("entitle_privileged_enabled",),
         ),
     ),
 )

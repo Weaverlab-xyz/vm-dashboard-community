@@ -21,8 +21,10 @@ entitlement.
 | An eligible assignment | A PAM entitlement | **Eligible through Privileged Access Manager** |
 | Assuming a role | Acting as a service account that holds admin | **Admin service accounts, and who can act as them** |
 
-A PAM grant is in the IAM policy with its end, so unlike [Entitle on Entra](entra-governance.md),
-no cross-check is needed to keep it out of the standing count.
+A PAM grant is in the IAM policy with its end, so no cross-check is needed to keep it out of
+the standing count. A grant **Entitle** made may have no end in the policy: when Entitle is
+configured, the section asks it, and labels those **via Entitle**
+([Entitle requestable access](entitle-requestable.md#labels-on-the-other-sections)).
 
 ## What it lists
 

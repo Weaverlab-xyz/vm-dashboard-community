@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from .auth import require_admin
 from ..database import User
-from ..services import aws_service, cache_service
+from ..services import aws_service, cache_service, entitle_privileged
 from ..services.aws_service import AWSError
 
 logger = logging.getLogger(__name__)
@@ -35,4 +35,10 @@ async def read(_: User = Depends(require_admin)) -> dict:
     except AWSError as exc:
         logger.warning("AWS privileged access read failed: %s", exc)
         raise HTTPException(status_code=503, detail=str(exc))
+    # Entitle may have granted some of this admin; ask it, as the Entra section does. Its
+    # own failure is reported in the body and never fails the read.
+    async def fetch_entitle():
+        return await entitle_privileged.live("aws")
+    entitle, _at = await cache_service.get_or_refresh("entitle_live:aws", _TTL, fetch_entitle)
+    body = entitle_privileged.annotate_aws(body, entitle)
     return {**body, "cached_at": cached_at}
