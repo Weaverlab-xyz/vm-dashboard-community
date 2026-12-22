@@ -161,7 +161,7 @@
 
 {# Desktops is admin-only; with it the only preview page switched on, a non-admin would
    otherwise see a Preview heading over nothing. #}
-{% if vdesktops_enabled or directories_enabled or workload_lab_enabled or insights_enabled or epmw_enabled or pipeline_trust_enabled or identity_center_enabled %}
+{% if vdesktops_enabled or directories_enabled or workload_lab_enabled or insights_enabled or epmw_enabled or pipeline_trust_enabled or identity_center_enabled or entra_governance_enabled %}
 <details class="nav-group" data-nav-group="preview"{% if not (directories_enabled or workload_lab_enabled) %} x-show="$store.auth.isAdmin"{% endif %}>
 <summary class="nav-group-label flex items-center justify-between px-2 py-2 rounded-md text-xs font-semibold uppercase tracking-wider cursor-pointer select-none {{ nav_hover }}">Preview<svg class="nav-group-chevron h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg></summary>
 {% if vdesktops_enabled %}
@@ -188,6 +188,11 @@
 <a x-show="$store.auth.isAdmin" data-nav="identity_center" href="/identity-center"
    class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
    {% if request.url.path.startswith('/identity-center') %}{{ nav_active }}{% endif %}">IAM Identity Center</a>
+{% endif %}
+{% if entra_governance_enabled %}
+<a x-show="$store.auth.isAdmin" data-nav="entra_governance" href="/entra-governance"
+   class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
+   {% if request.url.path.startswith('/entra-governance') %}{{ nav_active }}{% endif %}">Entra privileged access</a>
 {% endif %}
 {% if directories_enabled %}
 <a data-nav="directories" href="/directories"

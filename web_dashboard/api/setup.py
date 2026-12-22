@@ -3398,6 +3398,17 @@ _PREVIEW_FLAGS = {
         "groups, flagging administrator-equivalent permission sets. Read-only, "
         "administrators only. Identity Center is read from the management account or a "
         "delegated administrator; from anywhere else the page says so."),
+    # Preview because no read has run against a real tenant: the Graph PIM and Conditional
+    # Access calls follow Microsoft's documentation and are tested on fakes. Off means no
+    # route exists and nothing else changes. Read-only.
+    "entra_governance_enabled": (
+        "Entra privileged access",
+        "Preview. For each registered Entra ID directory, list who holds a directory role "
+        "now and who is eligible to activate one through PIM, with each assignment's end "
+        "date, and the tenant's Conditional Access policies: on, off or report-only, who "
+        "and what each covers, and what it requires. Read-only, administrators only. Needs "
+        "the Graph application permissions RoleManagement.Read.Directory and "
+        "Policy.Read.All on the directory's app."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "

@@ -234,3 +234,10 @@ async def remove_member(conn, header, gid, uid) -> dict:
             return {"changed": False}
         raise
     return {"changed": True}
+
+
+async def governance(conn, header) -> dict:
+    """PIM role assignments and Conditional Access, read-only (``entra_governance``).
+    Here so ``directory_idp.call`` gives it the cached header and the one re-sign-in."""
+    from .. import entra_governance
+    return await entra_governance.read(header)
