@@ -18,6 +18,27 @@ with the flag off the page and its routes answer 404. The routes are administrat
 It reads **this install's own** cloud credentials, so it is meant for an estate instance; unlike
 most estate-only features the flag is not masked on a POV instance.
 
+## Least privilege: no access to any value
+
+Discovery needs to **list** credentials and secrets, never to read one. Every permission
+below returns names, dates and policies only, so an identity holding just these cannot
+read a secret's value or a key's private half even if asked to; the cloud refuses it.
+
+| Cloud | Grant | Do not grant for discovery |
+|---|---|---|
+| AWS | `iam:ListUsers`, `iam:ListAccessKeys`, `iam:GetAccessKeyLastUsed`, `iam:ListUserTags` (optional), `secretsmanager:ListSecrets`, `secretsmanager:GetResourcePolicy` (optional) | `secretsmanager:GetSecretValue`, `secretsmanager:BatchGetSecretValue`, `kms:Decrypt` |
+| Azure | Graph `Application.Read.All` (application permission); **Reader** on the subscription; **Key Vault Reader** on each vault, or the *List* secret permission on access-policy vaults | **Key Vault Secrets User**, **Key Vault Secrets Officer**, **Key Vault Administrator**, or the *Get* secret permission: each can read values |
+| GCP | `roles/iam.securityReviewer`; `roles/secretmanager.viewer` | `roles/secretmanager.secretAccessor`, `roles/secretmanager.admin`, `iam.serviceAccountKeys.create` |
+
+The *optional* permissions only add a column: without `GetResourcePolicy` (or the GCP
+viewer's `getIamPolicy`) **Anyone can read** reads `—`, and the rest still lists.
+
+Discovery uses the dashboard's own cloud identity. If the same install also uses AWS Secrets
+Manager, Key Vault or Secret Manager as **its secrets backend** (Settings → Secrets), that
+feature does read values, but only the dashboard's own: scope that grant to them (the
+`secrets_aws_prefix` path in AWS, one vault in Azure, the dashboard's secrets in GCP) rather
+than to the whole store. Discovery needs nothing more than the table above.
+
 ## What each cloud lists
 
 | Cloud | Lists | The dashboard's identity needs |
@@ -57,7 +78,7 @@ by mistake. A refusal is **Not permitted**, naming what to grant, as for credent
 | Store | Lists | Calls | The dashboard's identity needs |
 |---|---|---|---|
 | AWS Secrets Manager | Secrets in the configured AWS region | `ListSecrets` and `GetResourcePolicy`, never `GetSecretValue` | `secretsmanager:ListSecrets`; `secretsmanager:GetResourcePolicy` for **Anyone can read** |
-| Azure Key Vault | Secrets in every key vault in the configured subscription (up to 50 vaults) | ARM's vault list, then each vault's `GET /secrets`, which returns ids and attributes; never `GET /secrets/{name}` | `Microsoft.KeyVault/vaults/read` (Reader), and on each vault **Key Vault Secrets User** or **Key Vault Reader** (RBAC vaults) or a *List* permission on secrets (access-policy vaults) |
+| Azure Key Vault | Secrets in every key vault in the configured subscription (up to 50 vaults) | ARM's vault list, then each vault's `GET /secrets`, which returns ids and attributes; never `GET /secrets/{name}` | `Microsoft.KeyVault/vaults/read` (Reader), and on each vault **Key Vault Reader** (RBAC vaults) or the *List* permission on secrets, without *Get* (access-policy vaults) |
 | GCP Secret Manager | Secrets in the configured project (`gcp_project_id`) | `secrets.list`, `versions.list` for the newest enabled version's date, and `getIamPolicy`; never `versions:access` | `secretmanager.secrets.list`, `secretmanager.versions.list` and `secretmanager.secrets.getIamPolicy` (`roles/secretmanager.viewer` has all three) |
 
 Key Vault's permission is per vault. A vault that refuses (no role, or a firewall that does
