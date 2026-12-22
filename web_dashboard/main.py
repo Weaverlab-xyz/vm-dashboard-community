@@ -1565,6 +1565,15 @@ except ImportError as exc:
     logger.warning("API router 'entitle_privileged' not loaded: %s", exc)
 
 try:
+    # Insights on Privileged access (preview): Insights' paths to each section's rows, and
+    # its AI explanation of one on request. Read-only but for that explanation.
+    from .api import insights_privileged as insights_privileged_api  # noqa: E402
+    app.include_router(insights_privileged_api.router,
+                       dependencies=[_feature_gate("insights_privileged_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'insights_privileged' not loaded: %s", exc)
+
+try:
     # The Demo hub's API. The estate profile's page group, as /demo is -- on a POV
     # instance it 404s naming the profile. Every route on it is `demo:read`.
     from .api import demo as demo_api  # noqa: E402

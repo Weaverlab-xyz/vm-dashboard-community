@@ -45,6 +45,9 @@ resource's allowlist. Filters are `name[op]=value` (`status[in]=open,in_progress
 - AI explanations need the `insights_ai` feature on the site; without it, or on an
   Embedded Insights site, the answer is a 403 that names the reason.
 
+Its paths to privilege are also shown on the Privileged access page, beside the rows they
+lead to: see [Insights on Privileged access](insights-privileged.md).
+
 Not built, deliberately: changing the status of findings (the API takes up to 100 per
 request). It is a write against your own findings and needs its own permission decision
 first. Also not built: a detail route for one path (`/v1/paths/{id}`), and any use of the

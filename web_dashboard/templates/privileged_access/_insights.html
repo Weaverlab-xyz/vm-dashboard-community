@@ -1,0 +1,134 @@
+{# Insights on the Privileged access page. Imported with context by privileged_access/
+   index.html and its section partials; everything renders only when
+   insights_privileged_enabled is on. Reads /api/insights-privileged.
+
+   badge(name_expr, ins): on a row, "Insights: N" for its paths, opening the drawer.
+   note(ins): under a section, how many rows matched, and why not, or why Insights was
+   not checked. `ins` names where the section component holds the answer. #}
+
+{% macro badge(name_expr, ins='ins') -%}
+{% if insights_privileged_enabled %}
+<template x-if="{{ ins }} && {{ ins }}.state === 'ok' && ({{ ins }}.rows[InsightsPA.key({{ name_expr }})] || {}).count">
+  <button type="button" @click="$dispatch('insights-open', { name: {{ name_expr }}, row: {{ ins }}.rows[InsightsPA.key({{ name_expr }})] })"
+          class="ml-1 text-[11px] rounded px-1 border"
+          :class="{{ ins }}.rows[InsightsPA.key({{ name_expr }})].escalation ? 'bg-red-50 text-red-700 border-red-200' : 'bg-gray-100 text-gray-700 border-gray-300'"
+          :title="'Paths to privilege Insights found to this. Matched by name.'"
+          x-text="'Insights: ' + {{ ins }}.rows[InsightsPA.key({{ name_expr }})].count + ({{ ins }}.rows[InsightsPA.key({{ name_expr }})].escalation ? ' · escalation' : '')"></button>
+</template>
+{% endif %}
+{%- endmacro %}
+
+{% macro note(ins='ins') -%}
+{% if insights_privileged_enabled %}
+<p x-show="{{ ins }}" x-cloak class="mb-4 text-xs text-gray-500" x-text="InsightsPA.note({{ ins }})"></p>
+{% endif %}
+{%- endmacro %}
+
+{% macro drawer() -%}
+{% if insights_privileged_enabled %}
+<div x-data="insightsDrawer()" @insights-open.window="open($event.detail)" @keydown.escape.window="close()"
+     x-show="shown" x-cloak class="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-6 overflow-y-auto">
+  <div class="bg-white rounded-xl shadow-xl w-full max-w-3xl p-6" @click.outside="close()">
+    <div class="flex items-baseline justify-between gap-3 mb-1">
+      <h2 class="text-lg font-semibold text-gray-800" x-text="'Paths to ' + name"></h2>
+      <button type="button" @click="close()" class="text-sm text-gray-500 hover:text-gray-700">Close</button>
+    </div>
+    <p class="text-xs text-gray-500 mb-4">
+      From Identity Security Insights, matched to this row by name
+      <span x-text="row.node ? '(Insights node ' + row.node + ')' : ''"></span>.
+      <span x-show="row.true_privilege != null" x-text="'True privilege ' + row.true_privilege + '.'"></span>
+      <span x-show="row.risk_score != null" x-text="'Risk score ' + row.risk_score + '.'"></span>
+      <span x-show="row.count > (row.paths || []).length" x-text="'Showing the ' + (row.paths || []).length + ' highest of ' + row.count + '.'"></span>
+    </p>
+    <p x-show="!(row.paths || []).length" class="text-sm text-gray-500">Insights found no path to this.</p>
+    <div class="space-y-3">
+      <template x-for="p in (row.paths || [])" :key="p.id">
+        <div class="border border-gray-200 rounded-lg px-4 py-3 text-sm">
+          <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              <span class="font-medium" x-text="p.source || 'Unknown source'"></span>
+              <span class="text-gray-500" x-text="'· privilege ' + (p.privilege == null ? '—' : p.privilege)"></span>
+              <span x-show="p.escalation" class="ml-1 text-[11px] bg-red-50 text-red-700 border border-red-200 rounded px-1">escalation</span>
+              <span x-show="p.lateral" class="ml-1 text-[11px] bg-gray-100 text-gray-700 border border-gray-300 rounded px-1">lateral</span>
+              <span x-show="p.cross_provider" class="ml-1 text-[11px] bg-gray-100 text-gray-700 border border-gray-300 rounded px-1">cross-provider</span>
+            </span>
+            <button type="button" @click="explain(p)" :disabled="ex[p.id] && ex[p.id].loading"
+                    class="self-start text-blue-600 hover:text-blue-800 text-sm disabled:opacity-50"
+                    x-text="ex[p.id] && ex[p.id].loading ? 'Explaining…' : (ex[p.id] && ex[p.id].text ? 'Explained' : 'Explain')"></button>
+          </div>
+          <ol class="mt-2 text-xs text-gray-600 list-decimal pl-5">
+            <template x-for="(s, i) in p.steps" :key="i">
+              <li>
+                <span x-text="(s.from || '?') + ' → ' + (s.to || '?') + ': ' + s.edge"></span>
+                <span x-show="s.role" x-text="' (role ' + s.role + ')'"></span>
+                <span x-show="s.crosses_boundary" class="text-red-700"> · crosses a security boundary</span>
+                <span x-show="s.permissions.length" class="block font-mono text-gray-400 break-all" x-text="s.permissions.join(', ')"></span>
+              </li>
+            </template>
+            <li x-show="p.more_steps" class="text-gray-400" x-text="'and ' + p.more_steps + ' more steps'"></li>
+          </ol>
+          <p x-show="p.truncated" class="mt-1 text-xs text-gray-400">Insights kept only the shortest ways here.</p>
+          <template x-if="ex[p.id] && (ex[p.id].text || ex[p.id].error)">
+            <div class="mt-3 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+              <p class="text-[11px] uppercase tracking-wider text-gray-500 mb-1">
+                AI explanation from Insights<span x-show="ex[p.id].cached"> · saved earlier</span>
+              </p>
+              <p x-show="ex[p.id].error" class="text-sm text-red-700" x-text="ex[p.id].error"></p>
+              <p x-show="ex[p.id].text" class="text-sm text-gray-700 whitespace-pre-wrap" x-text="ex[p.id].text"></p>
+              <p x-show="ex[p.id].cut" class="text-xs text-gray-500 mt-1">Insights stopped the explanation at its length limit.</p>
+              <p class="text-xs text-gray-400 mt-1">Check it against the steps above: they are what Insights found.</p>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+  </div>
+</div>
+
+<script>
+// One place the sections ask Insights through. An answer that is not "ok" is shown as
+// such: an unchecked Insights is never "no paths".
+window.InsightsPA = {
+  key(name) { return String(name || '').trim().replace(/^(user|group|serviceaccount|domain|principal):/i, '').toLowerCase(); },
+  async load(section, scope, names) {
+    const p = new URLSearchParams({ section, scope: scope || '' });
+    [...new Set(names.filter(Boolean))].slice(0, 300).forEach(n => p.append('name', n));
+    try {
+      return await API.get('/api/insights-privileged?' + p.toString());
+    } catch (e) {
+      return { state: 'error', detail: e.message || 'The request failed.', rows: {} };
+    }
+  },
+  note(ins) {
+    if (!ins) return '';
+    if (ins.state !== 'ok') return 'Insights not checked: ' + ins.detail;
+    let s = 'Insights: ' + ins.matched + ' of ' + ins.asked + ' rows matched by name.';
+    if (ins.unmatched.length) s += ' Not found in Insights: ' + ins.unmatched.length + '.';
+    if (ins.ambiguous.length) s += ' More than one Insights node of that name: ' + ins.ambiguous.join(', ') + '.';
+    if (ins.capped) s += ' Insights\' lists were capped, so some paths may be missed.';
+    return s;
+  },
+};
+
+function insightsDrawer() {
+  return {
+    shown: false, name: '', row: {}, ex: {},
+    open(d) { this.name = d.name; this.row = d.row || {}; this.shown = true; },
+    close() { this.shown = false; },
+    // On request only: each explanation spends the user's Insights AI budget. The server
+    // keeps it by the path's version, so asking again costs nothing until the path changes.
+    async explain(p) {
+      if (this.ex[p.id] && (this.ex[p.id].loading || this.ex[p.id].text)) return;
+      this.ex[p.id] = { loading: true, text: '', error: '', cut: false, cached: false };
+      try {
+        const r = await API.post('/api/insights-privileged/explain', { path_id: p.id, version: p.version });
+        this.ex[p.id] = { loading: false, text: r.text, error: '', cut: r.cut, cached: r.cached };
+      } catch (e) {
+        this.ex[p.id] = { loading: false, text: '', error: e.message || 'The explanation failed.', cut: false, cached: false };
+      }
+    },
+  };
+}
+</script>
+{% endif %}
+{%- endmacro %}

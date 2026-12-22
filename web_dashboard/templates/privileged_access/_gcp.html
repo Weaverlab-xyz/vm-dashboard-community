@@ -1,5 +1,6 @@
 {# The GCP section of the Privileged access page. Included by privileged_access/index.html
    when gcp_privileged_access_enabled is on; reads /api/gcp-privileged-access. #}
+{% from "privileged_access/_insights.html" import badge, note with context %}
 <section class="mb-10" x-data="gcpPrivilegedAccess()">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
     <h2 class="text-xl font-semibold text-gray-800">GCP</h2>
@@ -56,6 +57,7 @@
 
       <p x-show="data.entitle && data.entitle.state !== 'not_configured'" class="mb-4 text-xs text-gray-500"
          x-text="entitleNote(data.entitle, 'privileged grant', 'counted as standing')"></p>
+      {{ note() }}
 
       <section class="bg-white border border-gray-200 rounded-lg mb-6">
         <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
@@ -77,7 +79,7 @@
                 <template x-for="g in m.grants" :key="m.member + g.role + g.until">
                   <tr>
                     <td class="px-4 py-2">
-                      <span class="font-mono text-xs break-all" x-text="m.member"></span>
+                      <span class="font-mono text-xs break-all" x-text="m.member"></span>{{ badge("m.member") }}
                       <span class="block text-xs text-gray-400" x-text="kindText(m.kind)"></span>
                     </td>
                     <td class="px-4 py-2 text-gray-600">
@@ -117,7 +119,7 @@
               <template x-for="a in data.accounts.items" :key="a.email">
                 <tr>
                   <td class="px-4 py-2">
-                    <span class="font-mono text-xs break-all" x-text="a.email"></span>
+                    <span class="font-mono text-xs break-all" x-text="a.email"></span>{{ badge("a.email") }}
                     <span x-show="a.default" class="ml-1 text-[11px] bg-amber-50 text-amber-700 border border-amber-200 rounded px-1">default</span>
                     <span x-show="a.disabled" class="ml-1 text-[11px] text-gray-500">disabled</span>
                   </td>
@@ -186,6 +188,7 @@ function gcpPrivilegedAccess() {
     data: { state: '', detail: '', project: '', findings: [], unchecked: [],
             members: { state: '', items: [] }, accounts: { state: '', items: [] },
             entitlements: { state: '', items: [] } },
+    ins: null,
 
     init() { this.load(); },
 
@@ -198,6 +201,12 @@ function gcpPrivilegedAccess() {
         this.error = e.message || 'The request failed.';
       }
       this.loading = false; this.loaded = true;
+      {% if insights_privileged_enabled %}
+      if (!this.error && this.data.state === 'ok') {
+        this.ins = await InsightsPA.load('gcp', this.data.project,
+          [...this.data.members.items.map(m => m.member), ...this.data.accounts.items.map(a => a.email)]);
+      }
+      {% endif %}
     },
 
     kindText(k) {

@@ -174,6 +174,27 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   (its condition is in another form); or a group that the console shows can impersonate the
   account is missing.
 
+## Insights on Privileged access
+
+**Turn on:** *Insights on Privileged access*, with at least one of the Entra, AWS or GCP sections. **Doc:** [Insights on Privileged access](insights-privileged.md).
+
+- **Grant:** Insights configured, with the `insights_ai` feature on the site for Explain.
+- **Set up:** in the AWS account, an IAM user with `iam:UpdateAssumeRolePolicy` on an admin
+  role, and no trust in that role. Wait for Insights to scan.
+- **Expect:**
+  - the section's Insights line: most rows matched by name, and the rest listed;
+  - the admin role shows *Insights: N · escalation*, and opening it lists a path from that
+    user, with a step naming the permission.
+- **Then:** press **Explain**. The explanation appears under the path. Press it again after
+  a reload: it says *saved earlier* (no budget spent).
+- **Write down**, for one node of each cloud, the `properties` keys Insights returns
+  (`GET /v1/nodes/{id}`): which holds the ARN, the GCP member and the Entra object id.
+  That lets rows match by id instead of by name.
+- **Then:** turn off the site's `insights_ai`. Explain says why, and the paths still show.
+- **Broken if:** a row Insights has under the same name is *not found* (write down both
+  names), or its cloud's provider is not found (write down the ids `/v1/node-providers`
+  returns).
+
 ## Recording a result
 
 One line per check, kept with the PR that changes the preview or in the issue tracker:

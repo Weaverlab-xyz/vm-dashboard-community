@@ -1180,6 +1180,10 @@ class Settings(BaseSettings):
     # automatically, read-only (services/entitle_privileged). Shares the Privileged access
     # page. Off by default.
     entitle_privileged_enabled: bool = False
+    # Insights on Privileged access (preview) -- Identity Security Insights' paths to
+    # privilege for each section's rows, and its AI explanation of a path on request
+    # (services/insights_privileged). Needs Insights configured. Off by default.
+    insights_privileged_enabled: bool = False
     # Creating a narrow IAM role for one pipeline (services/pipeline_role_service). Off by
     # default and separate from the flag above: the page reads with it off, and writes to
     # the account's IAM only with it on.
