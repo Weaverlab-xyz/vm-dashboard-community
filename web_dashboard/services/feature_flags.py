@@ -289,6 +289,9 @@ def flags() -> dict:
                                                  settings.gcp_privileged_access_enabled),
         "entitle_privileged_enabled": enabled("entitle_privileged_enabled",
                                               settings.entitle_privileged_enabled),
+        # Adds to the sections above; not one of its own, so not in _DERIVED.
+        "insights_privileged_enabled": enabled("insights_privileged_enabled",
+                                               settings.insights_privileged_enabled),
         # Derived from the four above -- see _DERIVED. Gates the nav link and
         # /privileged-access.
         "privileged_access_enabled": enabled("privileged_access_enabled"),
@@ -478,6 +481,7 @@ def feature_map() -> dict:
         "aws_privileged_access": raw["aws_privileged_access_enabled"],
         "gcp_privileged_access": raw["gcp_privileged_access_enabled"],
         "entitle_privileged": raw["entitle_privileged_enabled"],
+        "insights_privileged": raw["insights_privileged_enabled"],
         "resource_expiry": raw["resource_expiry_enabled"],
         "remote_agents": raw["remote_agents_enabled"],
         "cloud_unmanaged_discovery": raw["cloud_unmanaged_discovery_enabled"],

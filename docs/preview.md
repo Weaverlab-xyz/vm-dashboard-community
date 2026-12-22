@@ -17,6 +17,7 @@ ones that are on.
 | [IAM Identity Center](preview/identity-center.md) | you want to see who can sign in to which AWS account through IAM Identity Center, and with which permission set |
 | [AWS privileged access](preview/aws-privileged-access.md) | you want to see which IAM roles grant admin, who can assume each and whether MFA is required, and which IAM users hold admin all the time |
 | [Entitle requestable access](preview/entitle-requestable.md) | you use Entitle for just-in-time access to AWS, Azure or GCP and want to see which privileged roles can be requested, who approves each, and what Entitle grants without a request |
+| [Insights on Privileged access](preview/insights-privileged.md) | you use Identity Security Insights and want the paths to privilege it found shown beside each Privileged access row, explained on request |
 | [GCP privileged access](preview/gcp-privileged-access.md) | you want to see who holds admin on the GCP project all the time, which admin service accounts can be acted as and by whom, and what Privileged Access Manager makes eligible |
 | [Entra privileged access](preview/entra-governance.md) | you want to see who holds or can activate an Entra ID directory role, and what each Conditional Access policy covers, for a directory registered under Directories |
 | [Trying the identity previews against a real account](preview/validation.md) | you have a real tenant, account or project and want to check an identity preview against it before relying on it |

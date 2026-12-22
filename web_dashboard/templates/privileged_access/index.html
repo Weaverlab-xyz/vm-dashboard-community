@@ -11,6 +11,9 @@
    * Entitle (entitle_privileged_enabled): what can be requested through Entitle on AWS,
      Azure and GCP, and what its policies grant automatically, from /api/entitle-privileged.
      The AWS and GCP sections also label what Entitle granted, as the Entra one does.
+   * Insights (insights_privileged_enabled) adds to the Entra, AWS and GCP sections: the
+     paths to privilege Insights found to each row, explained on request, from
+     /api/insights-privileged. Macros and the drawer are in _insights.html.
    * GCP (gcp_privileged_access_enabled): privileged roles on the project, admin service
      accounts and who can act as them, PAM entitlements, from /api/gcp-privileged-access.
 
@@ -20,6 +23,7 @@
    docs/design/identity-and-platform-gaps.md §3.6. Every call goes through window.API. #}
 
 {% block content %}
+{% from "privileged_access/_insights.html" import badge, note, drawer with context %}
 <div class="max-w-6xl mx-auto py-8 px-4">
   <h1 class="text-2xl font-bold text-gray-800 mb-1">Privileged access</h1>
   <p class="text-sm text-gray-500 mb-8">
@@ -88,6 +92,7 @@
           <p x-show="(d.read.findings || []).length === 0 && (d.read.unchecked || []).length === 0"
              class="mb-4 text-sm text-green-700">No findings: no permanent privileged role outside break-glass accounts, no report-only policy, and no enforced policy excluding a break-glass account.</p>
           <p x-show="d.read.entitle" class="mb-4 text-xs text-gray-500" x-text="entitleText(d.read.entitle)"></p>
+          {{ note("d.ins") }}
           <p x-show="(d.read.unchecked || []).length" class="mb-4 text-xs text-gray-500"
              x-text="'Not checked, because its section was not read: ' + (d.read.unchecked || []).map(u => u.label).join('; ') + '.'"></p>
           <template x-for="sec in sections" :key="sec.key">
@@ -138,7 +143,7 @@
                                 class="ml-1 text-[11px] bg-blue-50 text-blue-700 border border-blue-200 rounded px-1">via Entitle</span>
                         </td>
                         <td class="px-4 py-2">
-                          <span x-text="a.principal"></span>
+                          <span x-text="a.principal"></span>{{ badge("a.principal", "d.ins") }}
                           <span class="block text-xs text-gray-400" x-text="a.principal_type + (a.principal_login ? ' · ' + a.principal_login : '')"></span>
                         </td>
                         <td class="px-4 py-2 text-gray-600" x-text="howText(a)"></td>
@@ -206,6 +211,8 @@
 {% endif %}
 </div>
 
+{{ drawer() }}
+
 <script>
 // The AWS and GCP sections' line about Entitle: how many grants it made, or why it was not
 // asked. An unchecked Entitle is said, never read as "Entitle granted none".
@@ -235,7 +242,7 @@ function entraGovernancePage() {
       this.loading = true; this.error = '';
       try {
         const body = (await API.get('/api/entra-governance')) || { directories: [] };
-        this.dirs = body.directories.map(d => ({ ...d, loading: true, error: '', read: null }));
+        this.dirs = body.directories.map(d => ({ ...d, loading: true, error: '', read: null, ins: null }));
       } catch (e) {
         this.error = e.message || 'The request failed.';
         this.dirs = [];
@@ -252,6 +259,16 @@ function entraGovernancePage() {
         d.error = e.message || 'The request failed.';
       }
       d.loading = false;
+      {% if insights_privileged_enabled %}
+      if (d.read) {
+        const names = [];
+        for (const sec of this.sections) {
+          const part = d.read[sec.key];
+          if (sec.key !== 'policies' && part && part.state === 'ok') names.push(...part.items.map(a => a.principal));
+        }
+        d.ins = await InsightsPA.load('entra', d.tenant_id, names);
+      }
+      {% endif %}
     },
 
     howText(a) {

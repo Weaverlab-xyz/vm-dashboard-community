@@ -1,5 +1,6 @@
 {# The AWS section of the Privileged access page. Included by privileged_access/index.html
    when aws_privileged_access_enabled is on; reads /api/aws-privileged-access. #}
+{% from "privileged_access/_insights.html" import badge, note with context %}
 <section class="mb-10" x-data="awsPrivilegedAccess()">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
     <h2 class="text-xl font-semibold text-gray-800">AWS</h2>
@@ -53,6 +54,7 @@
          x-text="'Examined ' + data.examined.roles + ' roles and ' + data.examined.users + ' users. Service-linked roles are left out. Can assume is what each trust policy allows; the caller\'s own policy is not evaluated.'"></p>
       <p x-show="data.entitle && data.entitle.state !== 'not_configured'" class="mb-4 text-xs text-gray-500"
          x-text="entitleNote(data.entitle, 'admin IAM user', 'counted as holding admin all the time')"></p>
+      {{ note() }}
 
       <section class="bg-white border border-gray-200 rounded-lg mb-6">
         <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
@@ -74,7 +76,7 @@
               <template x-for="r in data.roles" :key="r.arn">
                 <tr>
                   <td class="px-4 py-2">
-                    <span x-text="r.name"></span>
+                    <span x-text="r.name"></span>{{ badge("r.name") }}
                     <span class="block text-xs text-gray-400 font-mono break-all" x-text="r.arn"></span>
                   </td>
                   <td class="px-4 py-2 text-gray-600">
@@ -121,7 +123,7 @@
               <template x-for="u in data.users" :key="u.arn">
                 <tr>
                   <td class="px-4 py-2">
-                    <span x-text="u.name"></span>
+                    <span x-text="u.name"></span>{{ badge("u.name") }}
                     <span x-show="u.entitle" :title="'Entitle: ' + (u.entitle || []).join(', ')"
                           class="ml-1 text-[11px] bg-blue-50 text-blue-700 border border-blue-200 rounded px-1">via Entitle</span>
                   </td>
@@ -145,6 +147,7 @@ function awsPrivilegedAccess() {
     loading: false, loaded: false, error: '',
     data: { state: '', detail: '', account: '', truncated: false, roles: [], users: [],
             examined: { roles: 0, users: 0 }, findings: [], unchecked: [] },
+    ins: null,
 
     init() { this.load(); },
 
@@ -157,6 +160,12 @@ function awsPrivilegedAccess() {
         this.error = e.message || 'The request failed.';
       }
       this.loading = false; this.loaded = true;
+      {% if insights_privileged_enabled %}
+      if (!this.error && this.data.state === 'ok') {
+        this.ins = await InsightsPA.load('aws', this.data.account,
+          [...this.data.roles.map(r => r.name), ...this.data.users.map(u => u.name)]);
+      }
+      {% endif %}
     },
 
     kindText(k) {

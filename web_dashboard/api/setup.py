@@ -3437,6 +3437,15 @@ _PREVIEW_FLAGS = {
         "the Entitle policies that grant cloud roles automatically. Read-only, administrators "
         "only. Needs the Entitle integration (Settings → Integrations → Entitle) with an "
         "administrator API token."),
+    # Preview because no read has run against a real Insights site, and rows match Insights
+    # nodes by name until the id properties are known. Off means no route exists.
+    "insights_privileged_enabled": (
+        "Insights on Privileged access",
+        "Preview. On the Privileged access page, show for each row the paths to privilege "
+        "Identity Security Insights found to it, with their steps, and Insights' AI "
+        "explanation of a path when you ask for one. Rows match Insights by name. Needs "
+        "Insights configured (Settings → Integrations → Insights); an explanation spends "
+        "your Insights AI budget."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "

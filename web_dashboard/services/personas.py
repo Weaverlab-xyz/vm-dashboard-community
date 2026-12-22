@@ -127,6 +127,7 @@ _FLAG_LABELS = {
     "aws_privileged_access_enabled": "AWS privileged access",
     "gcp_privileged_access_enabled": "GCP privileged access",
     "entitle_privileged_enabled": "Entitle requestable access",
+    "insights_privileged_enabled": "Insights on Privileged access",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",
