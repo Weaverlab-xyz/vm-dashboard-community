@@ -82,6 +82,7 @@
           </div>
           <p x-show="(d.read.findings || []).length === 0 && (d.read.unchecked || []).length === 0"
              class="mb-4 text-sm text-green-700">No findings: no permanent privileged role outside break-glass accounts, no report-only policy, and no enforced policy excluding a break-glass account.</p>
+          <p x-show="d.read.entitle" class="mb-4 text-xs text-gray-500" x-text="entitleText(d.read.entitle)"></p>
           <p x-show="(d.read.unchecked || []).length" class="mb-4 text-xs text-gray-500"
              x-text="'Not checked, because its section was not read: ' + (d.read.unchecked || []).map(u => u.label).join('; ') + '.'"></p>
           <template x-for="sec in sections" :key="sec.key">
@@ -128,6 +129,8 @@
                           <span x-text="a.role"></span>
                           <span x-show="a.privileged === true"
                                 class="ml-1 text-[11px] bg-red-50 text-red-700 border border-red-200 rounded px-1">privileged</span>
+                          <span x-show="a.entitle" :title="'Entitle: ' + (a.entitle || []).join(', ')"
+                                class="ml-1 text-[11px] bg-blue-50 text-blue-700 border border-blue-200 rounded px-1">via Entitle</span>
                         </td>
                         <td class="px-4 py-2">
                           <span x-text="a.principal"></span>
@@ -135,8 +138,8 @@
                         </td>
                         <td class="px-4 py-2 text-gray-600" x-text="howText(a)"></td>
                         <td class="px-4 py-2 font-mono text-xs text-gray-600" x-text="a.scope === '/' ? 'tenant' : a.scope"></td>
-                        <td class="px-4 py-2" :class="a.permanent ? 'text-amber-700 font-medium' : 'text-gray-600'"
-                            x-text="a.permanent ? 'Permanent' : a.end.slice(0, 10)"></td>
+                        <td class="px-4 py-2" :class="a.permanent && !a.entitle ? 'text-amber-700 font-medium' : 'text-gray-600'"
+                            x-text="a.entitle ? 'When the Entitle grant ends' : a.permanent ? 'Permanent' : a.end.slice(0, 10)"></td>
                       </tr>
                     </template>
                   </tbody>
@@ -230,6 +233,18 @@ function entraGovernancePage() {
         : a.member_type === 'Inherited' ? 'inherited' : 'direct';
       if (a.kind === 'eligible') return 'Eligible, ' + via;
       return (a.assignment_type === 'Activated' ? 'Activated' : 'Assigned') + ', ' + via;
+    },
+
+    entitleText(e) {
+      const from = (e.integrations || []).length ? ' (' + e.integrations.join(', ') + ')' : '';
+      if (e.state === 'ok') {
+        return 'Entitle' + from + ': ' + e.matched + ' active assignment' + (e.matched === 1 ? '' : 's')
+          + ' granted by Entitle, labelled via Entitle and not counted as permanent.'
+          + (e.truncated ? ' Entitle\'s list was capped, so some may be missed.' : '');
+      }
+      if (e.state === 'not_linked') return e.detail;
+      return 'Entitle' + from + ' not checked: ' + e.detail
+        + ' A role Entitle granted is counted as permanent until it is.';
     },
 
     findingClass(sev) {

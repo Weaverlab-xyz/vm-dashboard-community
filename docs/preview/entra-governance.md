@@ -58,9 +58,27 @@ Name yours to match, or they will show up as permanent privileged roles.
 integration (see [Entra administrative roles through Entitle](../beyondtrust/entitle/entra-admin-roles.md))
 assigns the role directly when a request is approved and removes it when the grant ends. Graph
 shows that as an *Assigned* role with no end date, because the end date is known only to
-Entitle. So while a grant is live, it is counted as a permanent privileged role. Between
-grants there is nothing to count, which is the point. The page does not check Entitle's
-grants yet.
+Entitle.
+
+So the page asks Entitle, when the directory is **linked to its Entitle integration** (the
+pin on [Directories](directories.md#linking-a-directory-to-its-entitle-integration)) and
+Entitle's API is set up under Settings → Integrations → Entitle:
+
+- It reads `GET /public/v1/permissions` for the pinned integration and for any other
+  integration whose application looks like Entra ID or Microsoft 365 (at most five). The
+  *Microsoft 365 admin center* integration is the one that assigns the roles. Entitle
+  documents the permissions list as administrator-only, so the dashboard's Entitle token or
+  identity needs that.
+- An active assignment is **Entitle's** when Entitle has a permission for the same person
+  (Entra object id or user principal name) and the same role (role id or name) of type
+  `jit` (an approved request) or `policy` (an automatic policy). Type `external` alone means
+  Entitle only synced what Entra already has, so it is not counted as Entitle's.
+- An Entitle assignment is labelled **via Entitle**. Its end shows as *When the Entitle
+  grant ends*, because Entitle's permission carries no end date. It is not counted in
+  *Privileged roles held permanently*.
+- A line under the directory says which integrations were checked and how many assignments
+  matched. If the directory is not linked, Entitle is not set up, or Entitle refuses, the
+  line says so and nothing is taken out of the finding.
 
 A finding is worked out only from a section that was read. If the role or policy read is
 refused or unlicensed, the page says which findings were **not checked** instead of showing

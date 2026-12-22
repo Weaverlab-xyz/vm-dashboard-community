@@ -374,9 +374,10 @@ FINDINGS = (
     ("permanent_privileged", "active", "high",
      "Privileged roles held permanently, not through PIM",
      "Make each an eligible assignment, so the role is activated when needed and expires. "
-     "Break-glass accounts are left out of this count. If Entitle grants Entra roles in "
-     "this tenant, a live Entitle grant is counted here too until Entitle removes it: "
-     "Entitle assigns the role directly, and the end date is known only to Entitle."),
+     "Break-glass accounts are left out of this count, and so is a role Entitle granted "
+     "when the directory is linked to its Entitle integration. Unlinked, a live Entitle "
+     "grant is counted here until Entitle removes it, because Entitle assigns the role "
+     "directly."),
     ("report_only", "policies", "medium",
      "Conditional Access policies in report-only mode",
      "Report-only logs what the policy would do and enforces nothing. Turn it on, or "
@@ -396,7 +397,7 @@ def _hits(fid: str, body: dict) -> list:
     if fid == "permanent_privileged":
         return [f"{r['role']} — {r['principal']}" for r in body["active"]["items"]
                 if r["privileged"] is True and r["permanent"]
-                and r["assignment_type"] != "Activated"
+                and r["assignment_type"] != "Activated" and not r.get("entitle")
                 and not is_break_glass(r["principal"], r["principal_login"])]
     if fid == "report_only":
         return [p["name"] for p in body["policies"]["items"] if p["state"] == "report_only"]
