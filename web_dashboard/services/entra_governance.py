@@ -259,7 +259,7 @@ def summarize(policy: dict, names: dict, roles: dict) -> dict:
             when.append(f"{label}: " + ", ".join(c[key]))
 
     g = policy.get("grantControls") or {}
-    grants = [_GRANTS.get(x, x) for x in g.get("builtInControls") or []]
+    grants: list = [str(_GRANTS.get(x, x)) for x in g.get("builtInControls") or []]
     strength = (g.get("authenticationStrength") or {}).get("displayName")
     if strength:
         grants.append(f"Require authentication strength: {strength}")
