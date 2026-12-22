@@ -400,6 +400,85 @@ def test_the_module_only_sends_gets():
     assert not re.search(r'request\([^)]*"(POST|PUT|PATCH|DELETE)"', src)
 
 
+# ── findings ───────────────────────────────────────────────────────────────────
+
+def _by_id(out):
+    return {f["id"]: f for f in out["findings"]}
+
+
+def test_findings_name_standing_admin_report_only_and_break_glass_exclusions():
+    out = _run(_Graph())
+    f = _by_id(out)
+    assert out["unchecked"] == []
+    # Alice holds Global Administrator with no end; the activated bot and the
+    # non-privileged reader do not count.
+    assert f["permanent_privileged"]["count"] == 1
+    assert f["permanent_privileged"]["examples"] == ["Global Administrator — Alice"]
+    assert f["permanent_privileged"]["severity"] == "high"
+    assert f["report_only"]["examples"] == ["Try block legacy"]
+    assert f["report_only"]["severity"] == "medium"
+    bg = f["break_glass_excluded"]
+    assert bg["severity"] == "info" and bg["examples"] == ["Admins need MFA: Break glass"]
+    assert [x["id"] for x in out["findings"]] == ["permanent_privileged", "report_only",
+                                                  "break_glass_excluded"]
+
+
+def test_a_break_glass_account_holding_global_admin_is_not_a_finding():
+    rows = _active()
+    rows[1]["principal"] = _user(BREAK, "Break Glass 1", "breakglass1@example.test")
+    rows.append(dict(rows[1], principal=_user("e-2", "ops", "emergency-access@example.test")))
+    out = _run(_Graph(data={"roleAssignmentScheduleInstances": rows}))
+    assert "permanent_privileged" not in _by_id(out)
+
+
+def test_a_pim_activation_with_no_end_is_not_standing_privilege():
+    rows = _active()
+    rows[1]["assignmentType"] = "Activated"     # Alice activated it through PIM
+    out = _run(_Graph(data={"roleAssignmentScheduleInstances": rows}))
+    assert "permanent_privileged" not in _by_id(out)
+
+
+def test_a_disabled_policy_excluding_break_glass_is_not_a_finding():
+    pols = _policies()
+    pols[1]["state"] = "disabled"
+    out = _run(_Graph(data={"policies": pols}))
+    assert "break_glass_excluded" not in _by_id(out)
+
+
+def test_an_unread_part_makes_its_findings_unchecked_not_zero():
+    g = _Graph(status={"policies": (403, {"code": "AccessDenied", "message": "nope"})})
+    out = _run(g)
+    assert set(_by_id(out)) == {"permanent_privileged"}
+    assert {u["id"]: u["state"] for u in out["unchecked"]} == {
+        "report_only": "no_permission", "break_glass_excluded": "no_permission"}
+    g = _Graph(status={"roleDefinitions": (400, {"code": "x", "message": "needs a licence"})})
+    out = _run(g)
+    assert {u["id"] for u in out["unchecked"]} == {"permanent_privileged"}
+
+
+def test_examples_are_capped_and_the_count_is_not():
+    rows = [dict(_active()[1], principal=_user(f"u{i}", f"Admin {i}", "")) for i in range(8)]
+    f = _by_id(_run(_Graph(data={"roleAssignmentScheduleInstances": rows})))
+    assert f["permanent_privileged"]["count"] == 8
+    assert len(f["permanent_privileged"]["examples"]) == eg._EXAMPLES
+
+
+def test_break_glass_names():
+    for name in ("Break Glass 1", "breakglass@contoso.test", "break-glass-admins",
+                 "Emergency Access", "EmergencyAdmin", "emergency_account_2"):
+        assert eg.is_break_glass(name), name
+    for name in ("glass breaker", "bg-admin", "Emergency Room", "", None):
+        assert not eg.is_break_glass(name), name
+
+
+def test_the_security_persona_card_links_to_the_page_behind_both_flags():
+    from web_dashboard.services import personas
+    card = next(c for c in personas._SECURITY.use_cases
+                if c.id == "security-entra-standing-privilege")
+    assert card.target == "/entra-governance" and card.docs == "preview/entra-governance"
+    assert card.requires_flags == ("entra_governance_enabled", "directories_enabled")
+
+
 # ── the provider hook, the route, the flag ────────────────────────────────────
 
 def test_the_entra_provider_exposes_governance_for_directory_idp_call():
@@ -409,7 +488,7 @@ def test_the_entra_provider_exposes_governance_for_directory_idp_call():
         out = asyncio.run(entra.governance(None, HEADER))
     finally:
         base.transport = None
-    assert set(out) == {"active", "eligible", "policies", "counts"}
+    assert set(out) == {"active", "eligible", "policies", "counts", "findings", "unchecked"}
 
 
 class _Row:
@@ -502,6 +581,7 @@ def test_the_page_reads_through_the_api_helper_and_has_no_action():
     page = _read("web_dashboard", "templates", "entra_governance", "index.html")
     assert "API.get('/api/entra-governance')" in page
     assert "API.get('/api/entra-governance/' + encodeURIComponent(d.id))" in page
+    assert "d.read.findings" in page and "d.read.unchecked" in page
     for state in ("no_permission", "unlicensed", "error"):
         assert f"=== '{state}'" in page, state
     for verb in ("API.post", "API.put", "API.patch", "API.delete", "fetch("):

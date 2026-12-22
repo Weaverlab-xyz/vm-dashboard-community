@@ -52,6 +52,25 @@
 
       <template x-if="d.read">
         <div>
+          <div x-show="(d.read.findings || []).length" class="grid gap-3 sm:grid-cols-3 mb-4">
+            <template x-for="f in (d.read.findings || [])" :key="f.id">
+              <div class="border rounded-lg px-4 py-3 text-sm" :class="findingClass(f.severity)">
+                <div class="flex items-baseline justify-between gap-2">
+                  <span class="font-medium" x-text="f.label"></span>
+                  <span class="text-lg font-semibold" x-text="f.count"></span>
+                </div>
+                <p class="text-xs mt-1" x-text="f.hint"></p>
+                <ul class="text-xs mt-2 list-disc pl-5">
+                  <template x-for="e in f.examples" :key="e"><li x-text="e"></li></template>
+                  <li x-show="f.count > f.examples.length" x-text="'and ' + (f.count - f.examples.length) + ' more'"></li>
+                </ul>
+              </div>
+            </template>
+          </div>
+          <p x-show="(d.read.findings || []).length === 0 && (d.read.unchecked || []).length === 0"
+             class="mb-4 text-sm text-green-700">No findings: no permanent privileged role outside break-glass accounts, no report-only policy, and no enforced policy excluding a break-glass account.</p>
+          <p x-show="(d.read.unchecked || []).length" class="mb-4 text-xs text-gray-500"
+             x-text="'Not checked, because its section was not read: ' + (d.read.unchecked || []).map(u => u.label).join('; ') + '.'"></p>
           <template x-for="sec in sections" :key="sec.key">
             <section class="bg-white border border-gray-200 rounded-lg mb-6">
               <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
@@ -192,6 +211,12 @@ function entraGovernancePage() {
         : a.member_type === 'Inherited' ? 'inherited' : 'direct';
       if (a.kind === 'eligible') return 'Eligible, ' + via;
       return (a.assignment_type === 'Activated' ? 'Activated' : 'Assigned') + ', ' + via;
+    },
+
+    findingClass(sev) {
+      return sev === 'high' ? 'bg-red-50 border-red-200 text-red-800'
+        : sev === 'medium' ? 'bg-amber-50 border-amber-200 text-amber-800'
+        : 'bg-blue-50 border-blue-200 text-blue-800';
     },
 
     stateText(s) {

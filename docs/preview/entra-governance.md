@@ -35,6 +35,27 @@ are on come first, then report-only, then off.
 The users and groups a policy names are shown by display name, looked up one at a time up to
 100. Past that, or when a lookup fails, the id is shown and the section says so.
 
+## Findings
+
+Above each directory's lists, a card for each finding that has at least one hit:
+
+| Finding | Counted when | Severity |
+|---|---|---|
+| **Privileged roles held permanently, not through PIM** | An active assignment of a role Entra marks privileged, *Assigned* (not activated through PIM) and with no end date | High |
+| **Conditional Access policies in report-only mode** | A policy's state is report-only: it logs and enforces nothing | Medium |
+| **Enforced policies that exclude a break-glass account** | A policy that is on excludes a user or group whose name looks like an emergency account | Info |
+
+**Break-glass accounts** are recognised by name, because Entra has no property for them:
+*break glass* (with or without a space, hyphen or underscore) or *emergency access*, *admin*
+or *account*. Microsoft's guidance is that these hold Global Administrator permanently and
+are excluded from Conditional Access, so they are **not** counted as permanent privileged
+roles, and an exclusion of one is listed for you to confirm rather than flagged as a fault.
+Name yours to match, or they will show up as permanent privileged roles.
+
+A finding is worked out only from a section that was read. If the role or policy read is
+refused or unlicensed, the page says which findings were **not checked** instead of showing
+none. The security persona's card *Find the standing admin rights in Entra* opens this page.
+
 ## Permissions
 
 Grant these Graph **application** permissions to the directory's app registration (or to
@@ -72,5 +93,3 @@ directories still load.
 - Group membership is not expanded: a role held through a group shows the group.
 - A policy's named locations, authentication contexts and applications are shown by id.
 - Results are cached for two minutes. **Reload** reads them again after that.
-- This page lists. Findings, such as permanent privileged roles, report-only policies and
-  exclusions that name a break-glass account, are not on it yet.
