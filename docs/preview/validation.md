@@ -115,6 +115,39 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   - service-linked roles absent.
 - **Broken if:** a role or user the IAM console shows as admin is missing, or the account id is wrong (the page then calls this account's own principals *another account*).
 
+## Privileged access: GCP
+
+**Turn on:** *GCP privileged access*, at `/privileged-access`. **Doc:** [GCP privileged access](gcp-privileged-access.md).
+
+- **Grant:** `roles/iam.securityReviewer` on the project (`gcp_project_id`). For the
+  entitlements, also `roles/privilegedaccessmanager.viewer`.
+- **Set up:**
+  - a user with Owner on the project, and a group with Editor;
+  - a service account with Owner, one user-managed key, and Token Creator for a group;
+  - `allUsers` given Service Account User on that account. Use a test project, and remove it
+    straight after;
+  - the Compute Engine default service account left with Editor (it has it when the API is
+    first enabled);
+  - Privileged Access Manager enabled, and one entitlement for Project IAM Admin with an
+    approver.
+- **Expect:**
+  - the user and the group listed as *Standing*, and counted under *People and groups holding
+    admin*;
+  - the admin service account listed with the group and `allUsers` as able to act as it,
+    `1 downloaded` key, and counted under both service-account cards;
+  - the default account marked *default* and counted;
+  - the entitlement listed with its role, who may request it, its longest grant and
+    *Approval: Required*.
+- **Then, the load-bearing check:** request the entitlement and have it approved. Reload. The
+  grant must appear under *Privileged roles on the project* **with its end time**, and not be
+  counted as standing. In the console, write down the binding's condition **exactly**: the
+  page assumes it is `request.time < timestamp("…")`.
+- **Then:** disable the Privileged Access Manager API. The entitlements part must say it is
+  not enabled, not *Not permitted* and not empty.
+- **Broken if:** a binding the console shows is missing; a PAM grant is counted as standing
+  (its condition is in another form); or a group that the console shows can impersonate the
+  account is missing.
+
 ## Recording a result
 
 One line per check, kept with the PR that changes the preview or in the issue tracker:
