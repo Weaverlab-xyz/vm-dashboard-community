@@ -47,7 +47,7 @@ def _run(args):
     """(exit code, output, the mutating calls, backup files) or None without PowerShell."""
     pwsh = os.environ.get("PWSH") or shutil.which("pwsh")
     if not pwsh:
-        print("skip: pwsh is not installed")
+        print("SKIP: pwsh is not installed")
         return None
     with tempfile.TemporaryDirectory() as tmp:
         log, wrapper = os.path.join(tmp, "calls"), os.path.join(tmp, "run.ps1")
