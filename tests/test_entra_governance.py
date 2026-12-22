@@ -509,7 +509,8 @@ def test_the_routes_list_entra_rows_only_and_read_through_the_cache():
     seen = {}
 
     async def cached(key, ttl, fetch):
-        seen["key"], seen["ttl"] = key, ttl
+        seen.setdefault("keys", []).append(key)
+        seen["ttl"] = ttl
         return await fetch(), "2026-12-22T00:00:00"
 
     async def idp_call(row, fn):
@@ -525,7 +526,10 @@ def test_the_routes_list_entra_rows_only_and_read_through_the_cache():
         assert api.directories(db=None, _=None) == {"directories": [
             {"id": "d1", "name": "Contoso", "tenant_id": "t-1", "auth_mode": "client_secret"}]}
         out = asyncio.run(api.read("d1", db=None, _=None))
-        assert seen == {"key": "entra_governance:d1", "ttl": api._TTL, "fn": ("d1", "governance")}
+        assert seen == {"keys": ["entra_governance:d1", "entra_entitle:d1:"], "ttl": api._TTL,
+                        "fn": ("d1", "governance")}
+        # Not linked to Entitle: said so, and nothing else changes.
+        assert out["entitle"]["state"] == "not_linked"
         assert out["directory"] == {"id": "d1", "name": "Contoso", "tenant_id": "t-1"}
         assert out["cached_at"] == "2026-12-22T00:00:00"
         for rid in ("d2", "nope"):

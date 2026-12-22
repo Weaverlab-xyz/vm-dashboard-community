@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from .auth import require_admin
 from ..database import User, get_db
-from ..services import cache_service, directory_service
+from ..services import cache_service, directory_service, entra_entitle
 from ..services.directory_service import DirectoryError
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,17 @@ async def read(directory_id: str, db: Session = Depends(get_db),
     except DirectoryError as exc:
         logger.warning("Entra privileged access read failed for %s: %s", row.id, exc)
         raise HTTPException(status_code=502, detail=str(exc))
+
+    # Entitle assigns Entra roles directly, so ask it which of these it granted. Its own
+    # failure is reported in the body and never fails the read.
+    integration = getattr(row, "entitle_integration_id", None) or ""
+
+    async def fetch_entitle():
+        return await entra_entitle.read(integration,
+                                        getattr(row, "entitle_integration_name", None) or "")
+    entitle, _at = await cache_service.get_or_refresh(
+        f"entra_entitle:{row.id}:{integration}", _TTL, fetch_entitle)
+    body = entra_entitle.annotate(body, entitle)
     return {**body, "directory": {"id": row.id, "name": row.name,
                                   "tenant_id": row.tenant_id or ""},
             "cached_at": cached_at}

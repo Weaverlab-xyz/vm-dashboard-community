@@ -130,7 +130,8 @@ Open **Preview → Privileged access**. In its Entra ID section, for each Entra 
 registered under Directories, three cards sit above the lists: privileged roles held permanently rather than
 through PIM, Conditional Access policies that only report, and enforced policies that leave
 out a break-glass account. Break-glass accounts holding Global Administrator are expected and
-not counted. A section the directory's app cannot read is shown as not checked, never as
+not counted. If the directory is linked to Entitle, a role Entitle granted is labelled
+*via Entitle* and not counted either. A section the directory's app cannot read is shown as not checked, never as
 zero. Read-only. Needs the Graph permissions `RoleManagement.Read.Directory` and
 `Policy.Read.All` on the directory's app.
 
