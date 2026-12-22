@@ -555,9 +555,9 @@ def list_azure_secrets_sync(arm_get, vault_get, subscription: str, now: datetime
     if vaults and len(refused) == len(vaults):
         return _azure_denied(
             "Every key vault refused its secret listing. The dashboard's identity needs to "
-            "list secrets on each vault: the Key Vault Secrets User or Key Vault Reader role "
-            "(RBAC vaults), or a List permission on secrets (access-policy vaults). A vault "
-            "behind a firewall also refuses.")
+            "list secrets on each vault: the Key Vault Reader role (RBAC vaults), or the "
+            "List permission on secrets and not Get (access-policy vaults). Neither can read "
+            "a secret's value. A vault behind a firewall also refuses.")
     notes = []
     if refused:
         notes.append("Not permitted to list secrets in: " + ", ".join(refused) + ".")

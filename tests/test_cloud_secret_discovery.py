@@ -308,7 +308,10 @@ def test_every_vault_refusing_is_no_permission():
     az.kv_status = {"kv-prod": 403, "kv-dev": 401}
     out, _ = _azure(az)
     assert out["state"] == csd.STATE_NO_PERMISSION and out["secrets"] == []
-    assert "Key Vault Secrets User" in out["detail"]
+    assert "Key Vault Reader" in out["detail"]
+    # Never advise a role that can read a value.
+    for role in ("Secrets User", "Secrets Officer", "Administrator"):
+        assert role not in out["detail"], out["detail"]
 
 
 def test_arm_refusal_error_and_no_subscription():
@@ -952,6 +955,18 @@ def test_the_gcp_wrapper_lists_the_configured_project():
     finally:
         gcp_service._authed_session, gcp_service._gcp_project = saved
     assert out["state"] == "ok" and out["secrets"] == []
+
+
+def test_the_docs_advise_only_roles_that_cannot_read_a_value():
+    doc = _read("docs", "clouds", "cloud-credentials.md")
+    rows = [line for line in doc.splitlines() if line.startswith("| Azure Key Vault |")]
+    assert rows and "Key Vault Reader" in rows[0] and "Secrets User" not in rows[0]
+    least = doc.split("## Least privilege", 1)[1].split("\n## ", 1)[0]
+    for line in least.splitlines():
+        if line.startswith("| AWS |") or line.startswith("| Azure |") or line.startswith("| GCP |"):
+            grant = line.split("|")[2]
+            assert not re.search(r"GetSecretValue|Secrets User|Secrets Officer|secretAccessor|"
+                                 r"secretmanager\.admin|Key Vault Administrator", grant), line
 
 
 def test_the_page_reads_the_secrets_route_and_never_a_value():
