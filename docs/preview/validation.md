@@ -195,6 +195,12 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   names), or its cloud's provider is not found (write down the ids `/v1/node-providers`
   returns).
 
+## BeyondTrust products on the platform identity
+
+Not a preview, but the same kind of check: which BeyondTrust products accept the
+dashboard's workload identity on a real Pathfinder site. The steps and the table to fill
+in are in [Which products accept it](../beyondtrust/platform-identity.md#which-products-accept-it-still-to-check).
+
 ## Recording a result
 
 One line per check, kept with the PR that changes the preview or in the issue tracker:
