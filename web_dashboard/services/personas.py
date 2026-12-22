@@ -125,6 +125,7 @@ _FLAG_LABELS = {
     "identity_center_enabled": "IAM Identity Center",
     "entra_governance_enabled": "Entra privileged access",
     "aws_privileged_access_enabled": "AWS privileged access",
+    "gcp_privileged_access_enabled": "GCP privileged access",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",
@@ -1027,6 +1028,19 @@ _SECURITY = Persona(
             docs="preview/aws-privileged-access",
             requires_flags=("aws_privileged_access_enabled",),
             requires_clouds=("aws",),
+        ),
+        UseCase(
+            id="security-gcp-standing-admin",
+            title="Find who can become a GCP project administrator",
+            summary="List who holds Owner, Editor or an IAM admin role on the dashboard's "
+                    "GCP project all the time, which admin service accounts can be acted "
+                    "as and by whom, and what Privileged Access Manager makes eligible, "
+                    "read-only.",
+            target="/privileged-access",
+            minutes=6,
+            docs="preview/gcp-privileged-access",
+            requires_flags=("gcp_privileged_access_enabled",),
+            requires_clouds=("gcp",),
         ),
     ),
 )

@@ -1,0 +1,212 @@
+{# The GCP section of the Privileged access page. Included by privileged_access/index.html
+   when gcp_privileged_access_enabled is on; reads /api/gcp-privileged-access. #}
+<section class="mb-10" x-data="gcpPrivilegedAccess()">
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
+    <h2 class="text-xl font-semibold text-gray-800">GCP</h2>
+    <button @click="load()" :disabled="loading"
+            class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+      <span x-text="loading ? 'Loading…' : 'Reload'"></span>
+    </button>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    Who holds admin on the project all the time and who only for a while, which admin service
+    accounts can be acted as, and what Privileged Access Manager makes eligible.
+    <span x-show="data.project" x-cloak x-text="'Project ' + data.project + '.'"></span>
+  </p>
+
+  <p x-show="loading && !loaded" class="text-sm text-gray-500">Loading…</p>
+  <div x-show="loaded && error" x-cloak
+       class="mb-6 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium">Read failed.</span> <span x-text="error"></span>
+  </div>
+  <div x-show="loaded && !error && data.state && data.state !== 'ok'" x-cloak
+       class="mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium" x-text="data.state === 'no_permission' ? 'Not permitted.' : 'Not read.'"></span>
+    <span x-text="data.detail"></span>
+  </div>
+
+  <template x-if="loaded && data.state === 'ok'">
+    <div>
+      <div x-show="data.findings.length" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 mb-4">
+        <template x-for="f in data.findings" :key="f.id">
+          <div class="border rounded-lg px-4 py-3 text-sm" :class="findingClass(f.severity)">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="font-medium" x-text="f.label"></span>
+              <span class="text-lg font-semibold" x-text="f.count"></span>
+            </div>
+            <p class="text-xs mt-1" x-text="f.hint"></p>
+            <ul class="text-xs mt-2 list-disc pl-5">
+              <template x-for="e in f.examples" :key="e"><li class="break-all" x-text="e"></li></template>
+              <li x-show="f.count > f.examples.length" x-text="'and ' + (f.count - f.examples.length) + ' more'"></li>
+            </ul>
+          </div>
+        </template>
+      </div>
+      <p x-show="!data.findings.length && !data.unchecked.length" class="mb-4 text-sm text-green-700">
+        No findings: no person or group holds admin all the time, and no admin service account
+        is open to anyone, has a downloaded key, or is a default account with Editor.
+      </p>
+      <p x-show="data.unchecked.length" class="mb-4 text-xs text-gray-500"
+         x-text="'Not checked, because its part was not read: ' + data.unchecked.map(u => u.label).join('; ') + '.'"></p>
+      <p class="mb-4 text-xs text-gray-500">
+        The project's own policy only: admin granted on a parent folder or the organisation is
+        not read. A grant with a time condition (how Privileged Access Manager grants) is shown
+        with its end and not counted.
+      </p>
+
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+          <h3 class="text-sm font-semibold text-gray-800">Privileged roles on the project</h3>
+          <span class="text-xs text-gray-500" x-text="data.members.items.length"></span>
+        </div>
+        <p x-show="!data.members.items.length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+        <div x-show="data.members.items.length" class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+              <tr>
+                <th class="text-left px-4 py-2">Principal</th>
+                <th class="text-left px-4 py-2">Role</th>
+                <th class="text-left px-4 py-2">Ends</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <template x-for="m in data.members.items" :key="m.member">
+                <template x-for="g in m.grants" :key="m.member + g.role + g.until">
+                  <tr>
+                    <td class="px-4 py-2">
+                      <span class="font-mono text-xs break-all" x-text="m.member"></span>
+                      <span class="block text-xs text-gray-400" x-text="kindText(m.kind)"></span>
+                    </td>
+                    <td class="px-4 py-2 text-gray-600">
+                      <span x-text="g.why"></span>
+                      <span x-show="g.conditional" class="text-xs text-gray-500">· conditional</span>
+                    </td>
+                    <td class="px-4 py-2" :class="g.until ? 'text-gray-600' : 'text-amber-700 font-medium'"
+                        x-text="g.until ? g.until.slice(0, 16).replace('T', ' ') : 'Standing'"></td>
+                  </tr>
+                </template>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+          <h3 class="text-sm font-semibold text-gray-800">Admin service accounts, and who can act as them</h3>
+          <span class="text-xs text-gray-500" x-text="data.accounts.items.length"></span>
+        </div>
+        <p x-show="data.accounts.state !== 'ok'" class="px-4 py-4 text-sm text-amber-800" x-text="data.accounts.detail"></p>
+        <p x-show="data.accounts.state === 'ok' && !data.accounts.items.length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+        <div x-show="data.accounts.items.length" class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+              <tr>
+                <th class="text-left px-4 py-2">Service account</th>
+                <th class="text-left px-4 py-2">Why admin</th>
+                <th class="text-left px-4 py-2">Who can act as it</th>
+                <th class="text-left px-4 py-2">Keys</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <template x-for="a in data.accounts.items" :key="a.email">
+                <tr>
+                  <td class="px-4 py-2">
+                    <span class="font-mono text-xs break-all" x-text="a.email"></span>
+                    <span x-show="a.default" class="ml-1 text-[11px] bg-amber-50 text-amber-700 border border-amber-200 rounded px-1">default</span>
+                    <span x-show="a.disabled" class="ml-1 text-[11px] text-gray-500">disabled</span>
+                  </td>
+                  <td class="px-4 py-2 text-gray-600">
+                    <template x-for="g in a.grants" :key="g.role + g.until"><span class="block" x-text="g.why"></span></template>
+                  </td>
+                  <td class="px-4 py-2">
+                    <p x-show="!a.impersonators.length" class="text-gray-400">No one is granted it (an Owner still can).</p>
+                    <template x-for="i in a.impersonators" :key="i.member + i.role + i.scope">
+                      <span class="block" :class="(i.kind === 'anyone' || i.kind === 'domain') ? 'text-red-700' : 'text-gray-700'">
+                        <span class="font-mono text-xs break-all" x-text="i.member"></span>
+                        <span class="text-xs" x-text="'· ' + i.role + (i.scope === 'project' ? ', on the project' : '')"></span>
+                        <span x-show="i.conditional" class="text-xs text-gray-500">· conditional</span>
+                      </span>
+                    </template>
+                  </td>
+                  <td class="px-4 py-2" :class="a.user_keys ? 'text-amber-700 font-medium' : 'text-gray-600'"
+                      x-text="a.user_keys ? a.user_keys + ' downloaded' : 'None'"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+          <h3 class="text-sm font-semibold text-gray-800">Eligible through Privileged Access Manager</h3>
+          <span class="text-xs text-gray-500" x-text="data.entitlements.items.length"></span>
+        </div>
+        <p x-show="data.entitlements.state !== 'ok'" class="px-4 py-4 text-sm text-gray-600" x-text="data.entitlements.detail"></p>
+        <p x-show="data.entitlements.state === 'ok' && !data.entitlements.items.length" class="px-4 py-4 text-sm text-gray-500">No entitlements.</p>
+        <div x-show="data.entitlements.items.length" class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+              <tr>
+                <th class="text-left px-4 py-2">Entitlement</th>
+                <th class="text-left px-4 py-2">Roles</th>
+                <th class="text-left px-4 py-2">Who may request it</th>
+                <th class="text-left px-4 py-2">Longest grant</th>
+                <th class="text-left px-4 py-2">Approval</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <template x-for="e in data.entitlements.items" :key="e.name">
+                <tr>
+                  <td class="px-4 py-2" x-text="e.name"></td>
+                  <td class="px-4 py-2 text-gray-600 font-mono text-xs" x-text="e.roles.join(', ')"></td>
+                  <td class="px-4 py-2 text-gray-600 font-mono text-xs break-all" x-text="e.eligible.join(', ')"></td>
+                  <td class="px-4 py-2 text-gray-600" x-text="e.max_duration || '—'"></td>
+                  <td class="px-4 py-2 text-gray-600" x-text="e.approval ? 'Required' : 'None'"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </template>
+</section>
+
+<script>
+function gcpPrivilegedAccess() {
+  return {
+    loading: false, loaded: false, error: '',
+    data: { state: '', detail: '', project: '', findings: [], unchecked: [],
+            members: { state: '', items: [] }, accounts: { state: '', items: [] },
+            entitlements: { state: '', items: [] } },
+
+    init() { this.load(); },
+
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        this.data = (await API.get('/api/gcp-privileged-access')) || this.data;
+      } catch (e) {
+        // A transport failure is its own answer, never an empty project.
+        this.error = e.message || 'The request failed.';
+      }
+      this.loading = false; this.loaded = true;
+    },
+
+    kindText(k) {
+      return { anyone: 'Anyone', domain: 'A whole domain', person: 'Person or group',
+               service_account: 'Service account in this project',
+               other_project_sa: 'Service account in another project',
+               federated: 'Federated identity', other: 'Other' }[k] || k;
+    },
+
+    findingClass(sev) {
+      return sev === 'high' ? 'bg-red-50 border-red-200 text-red-800'
+        : sev === 'medium' ? 'bg-amber-50 border-amber-200 text-amber-800'
+        : 'bg-blue-50 border-blue-200 text-blue-800';
+    },
+  };
+}
+</script>

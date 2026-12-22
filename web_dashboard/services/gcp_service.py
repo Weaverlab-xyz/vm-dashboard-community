@@ -2390,6 +2390,35 @@ async def iam_call(fn, *args):
     return await _to_thread(_iam_call_sync, fn, *args)
 
 
+def _privileged_access_sync(project_id: str) -> dict:
+    from . import gcp_privileged_access as gpa
+    session = _authed_session()
+
+    def call(method, url, body=None):
+        resp = session.request(method, url, json=body, timeout=30)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return resp.status_code, data
+
+    try:
+        return gpa.read_sync(call, project_id)
+    except gpa.Failed as exc:
+        raise GCPError(f"GCP returned HTTP {exc.status} reading the project's IAM policy") from exc
+
+
+async def read_privileged_access() -> dict:
+    """Who holds admin on the configured project, who can act as its admin service
+    accounts, and PAM entitlements, as ``gcp_privileged_access.result`` output. Read-only."""
+    import google.auth.exceptions
+    import requests
+    try:
+        return await _to_thread(_privileged_access_sync, _gcp_project())
+    except (google.auth.exceptions.GoogleAuthError, requests.RequestException) as exc:
+        raise GCPError(f"GCP error: {exc}") from exc
+
+
 async def list_pipeline_trusts() -> dict:
     """Pipeline trusts in the configured project, as ``pipeline_trust.listing`` output."""
     return await _to_thread(_list_pipeline_trusts_sync, _gcp_project())

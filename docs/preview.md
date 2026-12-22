@@ -1,6 +1,6 @@
 # Preview
 
-> **Audience:** operator · **Profile:** `both` · **Read this when:** you are trying a feature the app lists under Preview: virtual desktops, directories, EPM for Windows, HashiCorp Vault, Identity Security Insights, CI/CD workload identity, IAM Identity Center, Privileged access (Entra and AWS) or the Workload Lab.
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you are trying a feature the app lists under Preview: virtual desktops, directories, EPM for Windows, HashiCorp Vault, Identity Security Insights, CI/CD workload identity, IAM Identity Center, Privileged access (Entra, AWS and GCP) or the Workload Lab.
 
 Features the app marks as preview: they work, and their shape may still change. Each is
 behind a flag in Settings → Preview features, and the app's **Preview** menu shows the
@@ -16,5 +16,6 @@ ones that are on.
 | [CI/CD workload identity](preview/pipeline-trust.md) | you want to see which GitHub Actions and GitLab pipelines can sign in to your AWS, Azure or GCP account with no stored key, and how broadly |
 | [IAM Identity Center](preview/identity-center.md) | you want to see who can sign in to which AWS account through IAM Identity Center, and with which permission set |
 | [AWS privileged access](preview/aws-privileged-access.md) | you want to see which IAM roles grant admin, who can assume each and whether MFA is required, and which IAM users hold admin all the time |
+| [GCP privileged access](preview/gcp-privileged-access.md) | you want to see who holds admin on the GCP project all the time, which admin service accounts can be acted as and by whom, and what Privileged Access Manager makes eligible |
 | [Entra privileged access](preview/entra-governance.md) | you want to see who holds or can activate an Entra ID directory role, and what each Conditional Access policy covers, for a directory registered under Directories |
 | [Workload Lab](preview/workload-lab.md) | something that is not a person needs a credential, and you want to pick the mechanism before reading any one guide |

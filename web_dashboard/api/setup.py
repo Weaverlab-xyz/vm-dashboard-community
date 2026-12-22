@@ -3419,6 +3419,15 @@ _PREVIEW_FLAGS = {
         "assume it (this account, another account, anyone, a pipeline, a service) and "
         "whether MFA is required, and the IAM users who hold admin all the time. "
         "Read-only, administrators only. Needs iam:GetAccountAuthorizationDetails."),
+    # Preview because no read has run against a real project: the IAM and PAM shapes follow
+    # Google's discovery documents and are tested on fakes. Off means no route exists.
+    "gcp_privileged_access_enabled": (
+        "GCP privileged access",
+        "Preview. On the Privileged access page, list who holds admin on the dashboard's GCP "
+        "project all the time and who only for a while, which admin service accounts can be "
+        "acted as and by whom, and the Privileged Access Manager entitlements that make "
+        "admin eligible. Read-only, administrators only. Needs roles/iam.securityReviewer, "
+        "and roles/privilegedaccessmanager.viewer for the entitlements."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "

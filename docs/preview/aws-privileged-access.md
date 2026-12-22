@@ -5,10 +5,10 @@
 **Preview.** Off by default (`aws_privileged_access_enabled`). Turn it on under Settings →
 Preview features → *AWS privileged access*. Administrators then get **Privileged access** in
 the Preview menu, at `/privileged-access`, with an **AWS** section. The page also carries the
-[Entra privileged access](entra-governance.md) section when that flag is on. With both off,
-the page and this section's route answer 404. The page itself is gated on
-`privileged_access_enabled`, which is not a toggle of its own: it is on when either section's
-flag is.
+[Entra privileged access](entra-governance.md) and [GCP privileged access](gcp-privileged-access.md)
+sections when their flags are on. With all three off, the page answers 404, and with this one
+off, its route does. The page itself is gated on `privileged_access_enabled`, which is not a
+toggle of its own: it is on when any section's flag is.
 
 It reads the **dashboard's own AWS account**, with the dashboard's AWS identity. Nothing on
 the page, or behind it, changes a role, a policy or a user.

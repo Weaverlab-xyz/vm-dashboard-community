@@ -1,0 +1,85 @@
+# GCP privileged access (preview)
+
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you want to see who holds admin on the dashboard's GCP project all the time and who only for a while, which admin service accounts can be acted as and by whom, and what Privileged Access Manager makes eligible.
+
+**Preview.** Off by default (`gcp_privileged_access_enabled`). Turn it on under Settings →
+Preview features → *GCP privileged access*. Administrators then get **Privileged access** in the
+Preview menu, at `/privileged-access`, with a **GCP** section beside the
+[Entra](entra-governance.md) and [AWS](aws-privileged-access.md) ones when theirs are on. With
+all three off, the page answers 404, and with this one off, its route does.
+
+It reads the **dashboard's own GCP project** (`gcp_project_id`) with the dashboard's GCP
+identity. Nothing on the page, or behind it, changes a binding, a service account or an
+entitlement.
+
+## How GCP maps to PIM
+
+| Entra PIM | GCP | Shown here as |
+|---|---|---|
+| A permanent active assignment | A project IAM binding of a privileged role with no time condition | **Standing** |
+| An activated assignment, with an end | The same binding with a `request.time < timestamp(...)` condition, which is how Privileged Access Manager (PAM) grants land | Its end date, not counted |
+| An eligible assignment | A PAM entitlement | **Eligible through Privileged Access Manager** |
+| Assuming a role | Acting as a service account that holds admin | **Admin service accounts, and who can act as them** |
+
+A PAM grant is in the IAM policy with its end, so unlike [Entitle on Entra](entra-governance.md),
+no cross-check is needed to keep it out of the standing count.
+
+## What it lists
+
+- **Privileged roles on the project.** Each principal holding one of these, with when it ends:
+
+  | Role | Why it counts |
+  |---|---|
+  | Owner | Everything, including granting itself anything |
+  | Editor | Changes nearly every resource and can act as most service accounts. Google calls the basic roles too broad for production |
+  | Project IAM Admin | Can grant any role on the project |
+  | Security Admin | Can grant any role it can see |
+
+  A binding with a condition other than an end time is marked *conditional*: read the
+  condition to see how far it narrows.
+- **Admin service accounts, and who can act as them.** Service accounts of this project that
+  hold one of those roles all the time. For each:
+  - who holds **Token Creator**, **Service Account User** or **Workload Identity User** on it,
+    or on the whole project (which covers every account in it);
+  - how many **downloaded keys** it has (user-managed keys; Cloud credentials lists them);
+  - whether it is a **default** account (Compute Engine or App Engine).
+
+  A project Owner can act as any account without a grant; the page says so where no one else
+  is granted.
+- **Eligible through Privileged Access Manager.** Each entitlement: the roles it grants, who
+  may request it, the longest grant and whether approval is required. If PAM is not enabled in
+  the project, the section says so.
+
+## Findings
+
+| Finding | Counted when | Severity |
+|---|---|---|
+| **People and groups holding admin on the project all the time** | A user, group or domain holds a privileged role with no end | High |
+| **Admin service accounts anyone, or a whole domain, can act as** | `allUsers`, `allAuthenticatedUsers` or `domain:` can act as an admin service account | High |
+| **Admin service accounts with a downloaded key** | An admin service account has a user-managed key | Medium |
+| **Default service accounts holding Editor or Owner** | The Compute Engine or App Engine default account holds Editor or Owner | Medium |
+
+If a part is refused, its findings are listed as **not checked**, never as zero.
+
+## Permissions
+
+| For | Permissions | Role that has them |
+|---|---|---|
+| The project's policy | `resourcemanager.projects.getIamPolicy` | `roles/iam.securityReviewer` |
+| Admin service accounts | `iam.serviceAccounts.list`, `iam.serviceAccounts.getIamPolicy`, `iam.serviceAccountKeys.list` | `roles/iam.securityReviewer` |
+| Entitlements (optional) | `privilegedaccessmanager.entitlements.list` | `roles/privilegedaccessmanager.viewer` |
+
+All are read-only. Listing keys returns their ids and dates, never key material. Without the
+project policy nothing is shown and the section says **Not permitted**; without the other two,
+only their part says so.
+
+## Limits
+
+- **The project only.** Admin granted on a parent folder or on the organisation is inherited
+  but not read. The section says so on every load.
+- Custom roles are not judged: only the four roles above count as privileged.
+- A conditional binding's condition is shown, not evaluated.
+- Up to 500 service accounts are listed; a larger project says the list was capped.
+- Nothing has run against a real project. The calls follow Google's discovery documents for
+  Resource Manager, IAM and Privileged Access Manager, and are tested against fakes.
+- Results are cached for two minutes.
