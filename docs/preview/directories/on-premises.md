@@ -78,7 +78,9 @@ these tasks:
 
 - AD users, groups and OUs; password resets; removing stale computer objects;
 - LDAP entries, attributes, group membership and passwords;
-- read-only audits: stale accounts, privileged group membership and stale computers.
+- read-only audits: stale accounts, privileged group membership and stale computers;
+- weak posture, reported and then [repaired](#repair-weak-posture);
+- a server [prepared for the Insights collector](#prepare-a-server-for-the-insights-collector).
 
 The agent's `policy.yaml` must list the directory's LDAP port, and 5986 for WinRM, under
 `ansible.targets`.
@@ -92,6 +94,70 @@ and the [delegation steps](../../beyondtrust/entitle/persona-bundles.md#delegati
 
 **Unregister** only forgets the row. It is refused while an AD Connector or DNS link
 extends the directory.
+
+## Repair weak posture
+
+`ad-harden-posture.yml` pairs with [Identity Security Insights](../insights.md): Insights
+finds the weakness, and this playbook fixes it. Run it over **WinRM** against the directory.
+
+1. **Run it with no variables.** It changes nothing. It reports:
+   - enabled admins with no recent logon, and disabled accounts that are still admins;
+   - service accounts that still allow RC4, and accounts without Kerberos pre-authentication;
+   - the machine account quota and the age of the `krbtgt` password.
+2. **Name the accounts to change** and run it again. It prints what it would do:
+
+   ```yaml
+   harden_disable_users: [old.admin]
+   harden_remove_admins: [old.admin]
+   harden_aes_users: [svc-app]
+   harden_require_preauth: [svc-app]
+   ```
+
+3. **Add `confirm: true`** to make the changes. The machine account quota is set to 0 as well,
+   unless you set `harden_machine_quota: false`.
+4. **Reset the password** of each account in `harden_aes_users`, or let Password Safe rotate
+   it, then check that its service still signs in.
+
+A finding never becomes a change by itself. The whole run is refused, before anything
+changes, if it names the built-in Administrator, `krbtgt`, the account the run signs in as or
+an account that does not exist, or if Domain Admins would be left with no enabled member. It
+does not rotate `krbtgt` or change permissions (ACLs).
+
+Insights collects directory changes every 2 hours by default, so a repaired finding does not
+clear at once.
+
+## Prepare a server for the Insights collector
+
+`ad-insights-collector-prep.yml` checks a domain-joined member server against the
+[collector's requirements](https://docs.beyondtrust.com/insights/docs/insights-collector) and
+sets up what it can. It does not install the collector.
+
+1. **Create the service account**, for example with `ad-user.yml`. Domain Users is enough.
+2. **Allow the server in the agent's `policy.yaml`**, beside the domain controller:
+
+   ```yaml
+   ansible:
+     enabled: true
+     directory_image: chrweav/ansible-cloud:latest
+     targets:
+       - cidr: 10.20.30.10/32      # domain controller
+         ports: [636, 5986]
+       - cidr: 10.20.30.20/32      # collector server
+         ports: [5986]
+   ```
+
+3. **Run it** with the directory chosen, **WinRM** selected and the server in the **WinRM
+   host** field. The directory's account must be a local administrator there. Set
+   `insights_region` (`us`, `eu`, `uk`, `ca` or `in`) and `insights_service_account`.
+4. **Read the checks**, then add `confirm: true`. This adds the service account to Event Log
+   Readers and Pre-Windows 2000 Compatible Access, installing the ActiveDirectory PowerShell
+   module on the server if it is missing.
+5. **Optionally set `insights_dc_firewall: true`** to enable the event log, WMI and COM+ rules
+   on every domain controller. A rule that was off is opened to this server only. This step
+   reaches the domain controllers over WinRM (5985) from the server.
+6. **Install the collector** with its key from Insights, then run its connection validator.
+
+Password auditing needs directory replication rights, which this playbook never grants.
 
 ## Connecting on-prem AD to the cloud
 

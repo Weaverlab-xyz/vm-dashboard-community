@@ -1,0 +1,224 @@
+# Report and repair weak Active Directory posture
+# Target: a domain controller (or a management host with the ActiveDirectory PowerShell
+# module) of an on-prem AD directory, run through its remote agent over WinRM.
+#
+# Without confirm: true it changes nothing: it prints what it found and what it would do.
+# Findings never turn into changes by themselves. You name the accounts to act on, after
+# reading the report; only the machine account quota is a domain-wide setting.
+#
+# HOW TO RUN: through the dashboard the domain credential is injected (dir_bind_dn /
+# dir_bind_password, the directory's Password Safe account, checked out per run).
+# Optional:
+#   harden_stale_days: 90                 # "stale" = no logon for this many days
+#   harden_machine_quota: true            # set ms-DS-MachineAccountQuota to 0
+#   harden_disable_users: [old.admin]     # disable these accounts
+#   harden_remove_admins: [old.admin]     # take these out of Domain, Enterprise and Schema
+#                                         # Admins and Administrators (direct membership)
+#   harden_aes_users: [svc-app]           # allow only AES Kerberos keys
+#   harden_require_preauth: [svc-app]     # require Kerberos pre-authentication
+#   confirm: true                         # make the changes
+#
+# Refused, for the whole run and before anything changes: a name that does not exist, the
+# built-in Administrator, krbtgt, the account this run signs in as, and any change that
+# would leave Domain Admins without an enabled member.
+#
+# After harden_aes_users, reset the account's password (or let Password Safe rotate it) so
+# it has AES keys, and check the service still authenticates.
+- name: Report and repair AD posture
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: winrm
+    harden_stale_days: 90
+    harden_machine_quota: true
+    harden_disable_users: []
+    harden_remove_admins: []
+    harden_aes_users: []
+    harden_require_preauth: []
+    confirm: false
+  tasks:
+    - name: Fail early on missing or bad vars
+      ansible.builtin.assert:
+        that:
+          - dir_host is defined and dir_host | length > 0
+          - dir_bind_dn is defined and dir_bind_dn | length > 0
+          - harden_stale_days | int > 0
+          - harden_disable_users is not string
+          - harden_remove_admins is not string
+          - harden_aes_users is not string
+          - harden_require_preauth is not string
+        fail_msg: >-
+          Run this through the dashboard so it has the directory credential. The harden_*
+          account vars must be lists, and harden_stale_days a positive number.
+
+    - name: Read the posture and apply the confirmed changes
+      ansible.windows.win_powershell:
+        parameters:
+          BindDn: "{{ dir_bind_dn }}"
+          BindPassword: "{{ dir_bind_password }}"
+          Server: "{{ dir_host }}"
+          # Encoded so that booleans and lists arrive with their types on every Ansible version.
+          Config: >-
+            {{ {'apply': confirm | bool, 'staleDays': harden_stale_days | int,
+                'quota': harden_machine_quota | bool, 'disable': harden_disable_users,
+                'removeAdmins': harden_remove_admins, 'aes': harden_aes_users,
+                'preauth': harden_require_preauth} | to_json | b64encode }}
+        script: |
+          [CmdletBinding(SupportsShouldProcess)]
+          param([string]$BindDn, [string]$BindPassword, [string]$Server, [string]$Config)
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $report = [ordered]@{ domain = ''; applied = $false; findings = [ordered]@{}
+                                planned = @(); done = @(); refused = @(); errors = @() }
+          function ConvertTo-LdapValue([string]$Value) {
+            $Value -replace '\\', '\5c' -replace '\*', '\2a' -replace '\(', '\28' -replace '\)', '\29'
+          }
+          try {
+            $cfg = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Config)) | ConvertFrom-Json
+            $apply = [bool]$cfg.apply -and -not $Ansible.CheckMode
+            $secure = ConvertTo-SecureString $BindPassword -AsPlainText -Force
+            $cred = New-Object System.Management.Automation.PSCredential($BindDn, $secure)
+            $env:ADPS_LoadDefaultDrive = 0     # no AD: drive; every call names the server
+            Import-Module ActiveDirectory
+            $ad = @{ Server = $Server; Credential = $cred }
+
+            $domain = Get-ADDomain @ad
+            $sid = [string]$domain.DomainSID
+            $report.domain = [string]$domain.DNSRoot
+            $props = 'adminCount', 'DoesNotRequirePreAuth', 'lastLogonTimestamp',
+                     'msDS-SupportedEncryptionTypes', 'primaryGroupID', 'PasswordLastSet',
+                     'ServicePrincipalName', 'userPrincipalName'
+            $cutoff = (Get-Date).AddDays(-[int]$cfg.staleDays).ToFileTime()
+
+            # By SID, because the names are localised. Enterprise and Schema Admins exist
+            # only in the forest root domain; a child domain simply skips them.
+            $groups = @()
+            foreach ($id in "$sid-512", "$sid-519", "$sid-518", 'S-1-5-32-544') {
+              $g = @(Get-ADGroup -LDAPFilter "(objectSid=$id)" @ad)
+              if ($g.Count) { $groups += $g[0] }
+            }
+            function Get-GroupUser([object]$Group) {
+              $rid = ([string]$Group.SID -split '-')[-1]
+              # Nested membership, plus accounts whose primary group this is.
+              $f = "(|(memberOf:1.2.840.113556.1.4.1941:=$(ConvertTo-LdapValue $Group.DistinguishedName))(primaryGroupID=$rid))"
+              @(Get-ADUser -LDAPFilter $f -Properties $props @ad)
+            }
+            $admins = @{}
+            foreach ($g in $groups) {
+              foreach ($m in Get-GroupUser $g) { $admins[[string]$m.SamAccountName] = $m }
+            }
+
+            # ── Findings: read-only ──────────────────────────────────────────────────
+            $quota = [int](Get-ADObject $domain.DistinguishedName -Properties 'ms-DS-MachineAccountQuota' @ad).'ms-DS-MachineAccountQuota'
+            $enabled = '(!(userAccountControl:1.2.840.113556.1.4.803:=2))'
+            $spn = @(Get-ADUser -LDAPFilter "(&(servicePrincipalName=*)$enabled)" -Properties $props @ad)
+            $noPreauth = @(Get-ADUser -LDAPFilter "(&(userAccountControl:1.2.840.113556.1.4.803:=4194304)$enabled)" -Properties $props @ad)
+            $krbtgt = Get-ADUser "$sid-502" -Properties PasswordLastSet @ad
+            $report.findings.machine_account_quota = $quota
+            $report.findings.privileged_users = @($admins.Keys | Sort-Object)
+            $report.findings.stale_enabled_admins = @($admins.Values | Where-Object {
+              $_.Enabled -and $_.lastLogonTimestamp -and $_.lastLogonTimestamp -le $cutoff } |
+              ForEach-Object { [string]$_.SamAccountName } | Sort-Object)
+            # Disabled but still privileged: re-enabling one is all it takes.
+            $report.findings.disabled_admins = @($admins.Values | Where-Object { -not $_.Enabled } |
+              ForEach-Object { [string]$_.SamAccountName } | Sort-Object)
+            $report.findings.service_accounts_not_aes_only = @($spn | Where-Object {
+              $t = [int]$_.'msDS-SupportedEncryptionTypes'; $t -eq 0 -or ($t -band 7) } |
+              ForEach-Object { [string]$_.SamAccountName } | Sort-Object)
+            $report.findings.no_preauthentication = @($noPreauth |
+              ForEach-Object { [string]$_.SamAccountName } | Sort-Object)
+            $report.findings.krbtgt_password_age_days = $(if ($krbtgt.PasswordLastSet) {
+              [int]((Get-Date) - $krbtgt.PasswordLastSet).TotalDays } else { $null })
+
+            # ── Resolve and check every named account before changing anything ────────
+            $bindName = ($BindDn -split '\\')[-1]
+            $users = @{}
+            $named = @(@($cfg.disable) + @($cfg.removeAdmins) + @($cfg.aes) + @($cfg.preauth) |
+                       Where-Object { $_ } | Sort-Object -Unique)
+            foreach ($n in $named) {
+              if ($n -notmatch '^[^"/\\\[\]:;|=,+*?<>()]{1,64}$') {
+                $report.refused += "$n is not a valid account name"; continue }
+              $u = @(Get-ADUser -LDAPFilter "(sAMAccountName=$n)" -Properties $props @ad)
+              if ($u.Count -ne 1) { $report.refused += "$n was not found"; continue }
+              $u = $u[0]
+              if ([string]$u.SID -in "$sid-500", "$sid-502") {
+                $report.refused += "$n is a built-in account"; continue }
+              if ($bindName -in [string]$u.SamAccountName, [string]$u.userPrincipalName, [string]$u.DistinguishedName -or
+                  ($bindName -split '@')[0] -eq [string]$u.SamAccountName) {
+                $report.refused += "$n is the account this run signs in as"; continue }
+              $users[$n] = $u
+            }
+            if (@($cfg.disable).Count -or @($cfg.removeAdmins).Count) {
+              $leaving = @(@($cfg.disable) + @($cfg.removeAdmins))
+              $da = $groups | Where-Object { [string]$_.SID -eq "$sid-512" }
+              $left = @(Get-GroupUser $da | Where-Object { $_.Enabled -and [string]$_.SamAccountName -notin $leaving })
+              if (-not $left.Count) { $report.refused += 'this would leave Domain Admins with no enabled member' }
+            }
+
+            # ── Plan ─────────────────────────────────────────────────────────────────
+            $plan = @()
+            if ($cfg.quota -and $quota -ne 0) {
+              $plan += @{ text = "set the machine account quota from $quota to 0"
+                          run = { Set-ADDomain $domain.DistinguishedName -Replace @{ 'ms-DS-MachineAccountQuota' = 0 } -Confirm:$false @ad } } }
+            foreach ($n in @($cfg.disable) | Where-Object { $_ -and $users[$_] -and $users[$_].Enabled }) {
+              $dn = $users[$n].DistinguishedName
+              $plan += @{ text = "disable $n"
+                          run = { Disable-ADAccount $dn -Confirm:$false @ad }.GetNewClosure() } }
+            foreach ($n in @($cfg.removeAdmins) | Where-Object { $_ -and $users[$_] }) {
+              $dn = $users[$n].DistinguishedName
+              foreach ($g in $groups) {
+                # Direct members only: nested membership is changed on the group in between.
+                if (@(Get-ADGroup -LDAPFilter "(&(objectSid=$($g.SID))(member=$(ConvertTo-LdapValue $dn)))" @ad).Count) {
+                  $gdn = $g.DistinguishedName
+                  $plan += @{ text = "remove $n from $($g.Name)"
+                              run = { Remove-ADGroupMember $gdn -Members $dn -Confirm:$false @ad }.GetNewClosure() } } } }
+            foreach ($n in @($cfg.aes) | Where-Object { $_ -and $users[$_] }) {
+              $t = [int]$users[$n].'msDS-SupportedEncryptionTypes'
+              if (($t -band 24) -eq 0 -or ($t -band 7)) {
+                $dn = $users[$n].DistinguishedName
+                $plan += @{ text = "allow only AES Kerberos keys for $n"
+                            run = { Set-ADUser $dn -KerberosEncryptionType AES128, AES256 -Confirm:$false @ad }.GetNewClosure() } } }
+            foreach ($n in @($cfg.preauth) | Where-Object { $_ -and $users[$_] -and $users[$_].DoesNotRequirePreAuth }) {
+              $dn = $users[$n].DistinguishedName
+              $plan += @{ text = "require Kerberos pre-authentication for $n"
+                          run = { Set-ADAccountControl $dn -DoesNotRequirePreAuth $false -Confirm:$false @ad }.GetNewClosure() } }
+            $report.planned = @($plan | ForEach-Object { $_.text })
+
+            # ── Apply ────────────────────────────────────────────────────────────────
+            if ($apply -and -not $report.refused.Count) {
+              $report.applied = $true
+              foreach ($step in $plan) {
+                try { & $step.run; $report.done += $step.text; $Ansible.Changed = $true }
+                catch { $report.errors += "$($step.text): $($_.Exception.Message)" }
+              }
+              foreach ($n in @($cfg.removeAdmins) | Where-Object { $_ -and $users[$_] }) {
+                foreach ($g in $groups) {
+                  if ([string]$users[$n].SamAccountName -in @(Get-GroupUser $g | ForEach-Object { [string]$_.SamAccountName })) {
+                    $report.errors += "$n is still in $($g.Name), through a nested group or as its primary group" } } }
+            }
+          } catch { $report.errors += $_.Exception.Message }
+          $Ansible.Result = $report
+      register: _harden
+      no_log: true              # module args carry the bind password
+
+    - name: Print the report
+      ansible.builtin.debug:
+        msg:
+          - "Domain: {{ _harden.result.domain }}"
+          - "Findings: {{ _harden.result.findings }}"
+          - "{{ 'Planned' if _harden.result.applied else 'Would change (set confirm: true to apply)' }}: {{ _harden.result.planned | join('; ') or 'nothing' }}"
+          - "Changed: {{ _harden.result.done | join('; ') or 'nothing' }}"
+          - "Refused: {{ _harden.result.refused | join('; ') or 'nothing' }}"
+          - "Errors: {{ _harden.result.errors | join('; ') or 'none' }}"
+
+    - name: Record the report as job stats
+      ansible.builtin.set_stats:
+        data:
+          ad_harden_posture: "{{ _harden.result }}"
+
+    - name: Fail if anything was refused or did not apply
+      ansible.builtin.assert:
+        that:
+          - _harden.result.refused | length == 0
+          - _harden.result.errors | length == 0
+        fail_msg: See Refused and Errors in the report above.

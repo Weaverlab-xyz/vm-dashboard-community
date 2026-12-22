@@ -581,6 +581,8 @@ To run these plays outside the dashboard, set the `dir_*` vars yourself, plus
 | `ad-reset-password.yml` | Reset a password, optionally forcing a change at next logon and unlocking the account | `ad_user_name`, `ad_new_password` or `ad_new_password_secret` |
 | `ad-remove-computer.yml` | Delete computer objects, for example those left behind by destroyed servers | `ad_computers`, `confirm: true` |
 | `ad-join-computer.yml` | Join a Windows server to the domain; WinRM logs on as the server's local administrator. The dashboard runs it after a GCE deploy that chose a GCP DNS link | `dir_domain`, `dir_bind_dn`, `dir_bind_password` (injected) |
+| `ad-harden-posture.yml` | Report weak posture (stale or disabled admins, service accounts that still allow RC4, accounts without pre-authentication, the machine account quota, `krbtgt` age) and, with `confirm: true`, repair it for the accounts you name | none to report; `confirm: true` to change |
+| `ad-insights-collector-prep.yml` | Check a member server against the BeyondTrust Insights collector's requirements and, with `confirm: true`, set up the collector account's groups and the domain controllers' firewall rules. Put the server in **WinRM host** | none to check; `confirm: true` to change |
 
 **Changes (any LDAP directory):**
 

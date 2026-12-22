@@ -54,7 +54,8 @@ def test_the_set_is_complete():
                 "ad-remove-computer.yml", "ldap-entry.yml", "ldap-attrs.yml",
                 "ldap-group-membership.yml", "ldap-password.yml", "ldap-search.yml",
                 "ad-audit-stale-accounts.yml", "ad-audit-privileged-groups.yml",
-                "ad-audit-stale-computers.yml"}
+                "ad-audit-stale-computers.yml", "ad-harden-posture.yml",
+                "ad-insights-collector-prep.yml"}
     assert expected <= names, expected - names
 
 
@@ -90,9 +91,23 @@ def test_every_play_asserts_before_it_changes_anything():
 
 
 def test_destructive_plays_need_confirm():
-    for name in ("ad-remove-computer.yml", "ldap-entry.yml"):
+    for name in ("ad-remove-computer.yml", "ldap-entry.yml", "ad-harden-posture.yml",
+                 "ad-insights-collector-prep.yml"):
         text = open(os.path.join(_DIR, name), encoding="utf-8").read()
         assert "confirm: false" in text and "confirm | bool" in text, name
+
+
+def test_report_first_plays_change_nothing_by_default():
+    """Both print a report without confirm, so nothing in them may name an account."""
+    for name in ("ad-harden-posture.yml", "ad-insights-collector-prep.yml"):
+        play, = _plays(os.path.join(_DIR, name))
+        assert play["vars"]["confirm"] is False, name
+        for key, value in play["vars"].items():
+            if key.startswith("harden_") and isinstance(value, list):
+                assert value == [], f"{name}: {key} names an account by default"
+        script = next(t["ansible.windows.win_powershell"]["script"] for t in play["tasks"]
+                      if "ansible.windows.win_powershell" in t)
+        assert "$apply = [bool]$cfg.apply -and -not $Ansible.CheckMode" in script, name
 
 
 def test_audits_change_nothing():

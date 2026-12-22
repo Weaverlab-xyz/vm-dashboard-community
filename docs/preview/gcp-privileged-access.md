@@ -75,6 +75,38 @@ All are read-only. Listing keys returns their ids and dates, never key material.
 project policy nothing is shown and the section says **Not permitted**; without the other two,
 only their part says so.
 
+## Repair what it finds
+
+The page never changes Google Cloud. `scripts/posture/Repair-GcpPosture.ps1` does, from your
+own machine. It needs PowerShell 7 and the gcloud CLI, and works on any one project your
+gcloud account reaches, not only the dashboard's.
+
+1. **Report.** This changes nothing:
+
+   ```powershell
+   ./scripts/posture/Repair-GcpPosture.ps1 -ProjectId my-demo-project
+   ```
+
+   It lists who holds an admin role with no end date, who can act as every service account,
+   service accounts that hold admin, and enabled downloaded keys with their age.
+2. **Name what to change.** It prints the changes without making them:
+
+   | Parameter | Does |
+   |---|---|
+   | `-DisableKey email:key-id` | Disables a downloaded service account key. You can enable it again |
+   | `-RemoveBinding role=member` | Removes a role from a member on the project. The old project policy is saved to a file first |
+
+3. **Add `-Apply`** to make them.
+
+Changes are refused to the identity the script signs in as, to service agents Google manages,
+to bindings with a condition, and when no user or group would be left as Owner. If any
+requested change is refused, none is made. Access the script's identity holds through a group
+is not recognised as its own, so check the groups you name.
+
+Give it a separate identity rather than widening the dashboard's own. The permissions it needs
+are listed at the top of the script. Config Management cannot run it: a Google Cloud project
+is not one of its targets. The script is tested against a fake gcloud, not a real project.
+
 ## Limits
 
 - **The project only.** Admin granted on a parent folder or on the organisation is inherited

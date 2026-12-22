@@ -1,0 +1,196 @@
+# Prepare a Windows server for the BeyondTrust Insights collector
+# Target: the domain-joined member server that will run the collector, over WinRM from the
+# directory's remote agent. On the run form pick the directory, choose WinRM, and put the
+# SERVER in "WinRM host" (blank would be the domain controller, which this play refuses:
+# the collector is not supported on one). The directory's account must be a local
+# administrator of that server.
+#
+# Without confirm: true it only checks: domain membership, memory, CPU, the outbound hosts
+# for your Insights region, and the domain controllers' LDAP port. With confirm: true it also
+#   - installs the ActiveDirectory PowerShell module on the server (needed for the next step);
+#   - adds the collector's service account to Event Log Readers and Pre-Windows 2000
+#     Compatible Access, the groups the collector's documentation asks for;
+#   - with insights_dc_firewall: true, enables the documented event log, WMI and COM+ rules
+#     on each domain controller. A rule that was off is enabled for this server's addresses
+#     only; a rule that is already on is left as it is.
+#
+# It does not install the collector or grant password auditing rights. Afterwards run the
+# installer with the key from Insights > Connectors, then the collector's connection
+# validator.
+#
+# Create the service account first, for example with ad-user.yml. An ordinary Domain User is
+# enough.
+# Optional:
+#   insights_region: us                   # us | eu | uk | ca | in
+#   insights_service_account: svc-insights
+#   insights_dc_firewall: false
+#   insights_ldap_port: 636
+#   confirm: true
+# Requirements: https://docs.beyondtrust.com/insights/docs/insights-collector
+- name: Prepare a server for the Insights collector
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: winrm
+    insights_region: us
+    insights_service_account: ""
+    insights_dc_firewall: false
+    insights_ldap_port: 636
+    confirm: false
+    _insights_hosts:
+      us: [ingest.beyondtrust.io, insights-collector-modules-bucket-us-east-1.s3.us-east-1.amazonaws.com]
+      eu: [ingest.eu-insights-01.beyondtrust.io, insights-collector-modules-bucket-eu-central-1.s3.eu-central-1.amazonaws.com]
+      uk: [ingest.uk-insights-01.beyondtrust.io, insights-collector-modules-bucket-eu-west-2.s3.eu-west-2.amazonaws.com]
+      ca: [ingest.ca-insights-01.beyondtrust.io, insights-collector-modules-bucket-ca-central-1.s3.ca-central-1.amazonaws.com]
+      in: [ingest.in-insights-01.beyondtrust.io, insights-collector-modules-bucket-ap-south-1.s3.ap-south-1.amazonaws.com]
+  tasks:
+    - name: Fail early on missing or bad vars
+      ansible.builtin.assert:
+        that:
+          - dir_host is defined and dir_host | length > 0
+          - dir_bind_dn is defined and dir_bind_dn | length > 0
+          - insights_region in _insights_hosts
+          - insights_ldap_port | int in [389, 636]
+        fail_msg: >-
+          Run this through the dashboard so it has the directory credential, with
+          insights_region one of us, eu, uk, ca or in, and insights_ldap_port 389 or 636.
+
+    - name: Check the server and apply the confirmed changes
+      ansible.windows.win_powershell:
+        parameters:
+          BindDn: "{{ dir_bind_dn }}"
+          BindPassword: "{{ dir_bind_password }}"
+          Server: "{{ dir_host }}"
+          # Encoded so that booleans and lists arrive with their types on every Ansible version.
+          Config: >-
+            {{ {'apply': confirm | bool, 'account': insights_service_account,
+                'dcFirewall': insights_dc_firewall | bool, 'ldapPort': insights_ldap_port | int,
+                'hosts': ['login.beyondtrust.io'] + _insights_hosts[insights_region]} | to_json | b64encode }}
+        script: |
+          [CmdletBinding(SupportsShouldProcess)]
+          param([string]$BindDn, [string]$BindPassword, [string]$Server, [string]$Config)
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $report = [ordered]@{ server = ''; domain = ''; passed = @(); problems = @()
+                                planned = @(); done = @(); errors = @() }
+          function ConvertTo-LdapValue([string]$Value) {
+            $Value -replace '\\', '\5c' -replace '\*', '\2a' -replace '\(', '\28' -replace '\)', '\29'
+          }
+          function Test-Port([string]$Name, [int]$Port) {
+            $tcp = New-Object Net.Sockets.TcpClient
+            try {
+              $wait = $tcp.BeginConnect($Name, $Port, $null, $null)
+              if (-not $wait.AsyncWaitHandle.WaitOne(5000)) { return $false }
+              $tcp.EndConnect($wait); return $true
+            } catch { return $false } finally { $tcp.Dispose() }
+          }
+          function Add-Check([bool]$Ok, [string]$Good, [string]$Bad) {
+            if ($Ok) { $report.passed += $Good } else { $report.problems += $Bad }
+          }
+          function Invoke-Step([string]$Text, [scriptblock]$Run) {
+            $report.planned += $Text
+            if (-not $apply) { return }
+            try { & $Run; $report.done += $Text; $Ansible.Changed = $true }
+            catch { $report.errors += "${Text}: $($_.Exception.Message)" }
+          }
+          try {
+            $cfg = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Config)) | ConvertFrom-Json
+            $apply = [bool]$cfg.apply -and -not $Ansible.CheckMode
+            $secure = ConvertTo-SecureString $BindPassword -AsPlainText -Force
+            $cred = New-Object System.Management.Automation.PSCredential($BindDn, $secure)
+
+            # ── Checks: read-only ────────────────────────────────────────────────────
+            $cs = Get-CimInstance Win32_ComputerSystem
+            $os = Get-CimInstance Win32_OperatingSystem
+            $report.server = [string]$cs.Name
+            $report.domain = [string]$cs.Domain
+            if ($os.ProductType -eq 2) { throw 'this is a domain controller; set "WinRM host" to the member server that will run the collector' }
+            if (-not $cs.PartOfDomain) { throw 'this server is not joined to a domain; join it first' }
+            $report.passed += "joined to $($cs.Domain)"
+            Add-Check ($os.ProductType -eq 3) 'runs Windows Server' 'does not run Windows Server'
+            $gb = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
+            # A 16 GB machine reports slightly less than 16.
+            Add-Check ($gb -ge 15.5) "has $gb GB of memory" "has $gb GB of memory; the collector needs 16"
+            Add-Check ($cs.NumberOfLogicalProcessors -ge 2) "has $($cs.NumberOfLogicalProcessors) CPUs" 'has one CPU; the collector needs two'
+            foreach ($h in $cfg.hosts) {
+              Add-Check (Test-Port $h 443) "reaches ${h}:443" "cannot connect directly to ${h}:443 (expected if it goes out through a proxy)" }
+            $context = New-Object DirectoryServices.ActiveDirectory.DirectoryContext('Domain', $cs.Domain, $cred.UserName, $BindPassword)
+            $dcs = @([DirectoryServices.ActiveDirectory.Domain]::GetDomain($context).DomainControllers | ForEach-Object { [string]$_.Name })
+            foreach ($dc in $dcs) {
+              Add-Check (Test-Port $dc $cfg.ldapPort) "reaches ${dc}:$($cfg.ldapPort)" "cannot connect to ${dc}:$($cfg.ldapPort)" }
+
+            # ── The service account's groups ─────────────────────────────────────────
+            if ($cfg.account) {
+              if (-not (Get-Module -ListAvailable ActiveDirectory)) {
+                Invoke-Step 'install the ActiveDirectory PowerShell module' {
+                  $r = Install-WindowsFeature RSAT-AD-PowerShell
+                  if (-not $r.Success) { throw 'Install-WindowsFeature did not succeed' } }
+              }
+              if (Get-Module -ListAvailable ActiveDirectory) {
+                $env:ADPS_LoadDefaultDrive = 0     # no AD: drive; every call names the server
+                Import-Module ActiveDirectory
+                $ad = @{ Server = $Server; Credential = $cred }
+                if ($cfg.account -notmatch '^[^"/\\\[\]:;|=,+*?<>()]{1,64}$') { throw 'insights_service_account is not a valid account name' }
+                $u = @(Get-ADUser -LDAPFilter "(sAMAccountName=$($cfg.account))" @ad)
+                if ($u.Count -ne 1) { throw "$($cfg.account) was not found; create it first" }
+                $dn = $u[0].DistinguishedName
+                # By SID, because the names are localised.
+                foreach ($id in 'S-1-5-32-573', 'S-1-5-32-554') {
+                  $g = @(Get-ADGroup -LDAPFilter "(objectSid=$id)" @ad)[0]
+                  if (@(Get-ADGroup -LDAPFilter "(&(objectSid=$id)(member=$(ConvertTo-LdapValue $dn)))" @ad).Count) {
+                    $report.passed += "$($cfg.account) is in $($g.Name)"
+                  } else {
+                    Invoke-Step "add $($cfg.account) to $($g.Name)" {
+                      Add-ADGroupMember $g.DistinguishedName -Members $dn -Confirm:$false @ad } }
+                }
+              } else { $report.planned += "add $($cfg.account) to Event Log Readers and Pre-Windows 2000 Compatible Access" }
+            }
+
+            # ── Firewall rules on the domain controllers ─────────────────────────────
+            if ($cfg.dcFirewall) {
+              $rules = 'RemoteEventLogSvc-In-TCP', 'RemoteEventLogSvc-NP-In-TCP', 'RemoteEventLogSvc-RPCSS-In-TCP',
+                       'WMI-RPCSS-In-TCP', 'WMI-WINMGMT-In-TCP', 'WMI-ASYNC-In-TCP', 'ComPlusNetworkAccess-DCOM-In'
+              $mine = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127|169\.254)\.' } |
+                        ForEach-Object { [string]$_.IPAddress })
+              if (-not $mine.Count) { throw 'found no IPv4 address on this server to allow on the domain controllers' }
+              foreach ($dc in $dcs) {
+                $session = $null
+                try {
+                  $session = New-CimSession -ComputerName $dc -Credential $cred -OperationTimeoutSec 20
+                  foreach ($name in $rules) {
+                    $rule = Get-NetFirewallRule -Name $name -CimSession $session -ErrorAction SilentlyContinue
+                    if (-not $rule) { $report.problems += "$dc has no firewall rule named $name"; continue }
+                    if ([string]$rule.Enabled -eq 'True') { $report.passed += "$dc already allows $name"; continue }
+                    Invoke-Step "enable $name on $dc for $($mine -join ', ')" {
+                      # Narrow the rule first, so it is never open to everyone.
+                      Set-NetFirewallRule -Name $name -CimSession $session -RemoteAddress $mine
+                      Enable-NetFirewallRule -Name $name -CimSession $session }
+                  }
+                } catch { $report.errors += "${dc}: $($_.Exception.Message)" }
+                finally { if ($session) { Remove-CimSession $session -WhatIf:$false } }
+              }
+            }
+          } catch { $report.errors += $_.Exception.Message }
+          $Ansible.Result = $report
+      register: _prep
+      no_log: true              # module args carry the bind password
+
+    - name: Print the report
+      ansible.builtin.debug:
+        msg:
+          - "Server: {{ _prep.result.server }} ({{ _prep.result.domain }})"
+          - "Passed: {{ _prep.result.passed | join('; ') or 'nothing' }}"
+          - "Problems: {{ _prep.result.problems | join('; ') or 'none' }}"
+          - "{{ 'Planned' if confirm | bool and not ansible_check_mode else 'Would change (set confirm: true to apply)' }}: {{ _prep.result.planned | join('; ') or 'nothing' }}"
+          - "Changed: {{ _prep.result.done | join('; ') or 'nothing' }}"
+          - "Errors: {{ _prep.result.errors | join('; ') or 'none' }}"
+
+    - name: Record the report as job stats
+      ansible.builtin.set_stats:
+        data:
+          ad_insights_collector_prep: "{{ _prep.result }}"
+
+    - name: Fail if a check could not run or a change did not apply
+      ansible.builtin.assert:
+        that: _prep.result.errors | length == 0
+        fail_msg: See Errors in the report above.

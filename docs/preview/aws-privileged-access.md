@@ -80,6 +80,39 @@ secret: no access key, password or secret value. It is one paged call in place o
 `sts:GetCallerIdentity`, which needs no permission, tells this account from others. If it
 fails, every account principal reads as *another account*.
 
+## Repair what it finds
+
+The page never changes AWS. `scripts/posture/Repair-AwsPosture.ps1` does, from your own
+machine. It needs PowerShell 7 and the AWS CLI v2, and works on any one account your AWS
+profile reaches, not only the dashboard's.
+
+1. **Report.** This changes nothing:
+
+   ```powershell
+   ./scripts/posture/Repair-AwsPosture.ps1 -ExpectedAccountId 111122223333 -AwsProfile demo
+   ```
+
+   It lists IAM users who hold admin or can grant themselves more access, active access keys
+   90 days old or more, and roles that GitHub Actions can assume too broadly.
+2. **Name what to change.** It prints the changes without making them:
+
+   | Parameter | Does |
+   |---|---|
+   | `-DisableAccessKey KEYID` | Makes an access key inactive. You can make it active again |
+   | `-DetachUserPolicy user:policy-arn` | Detaches a managed policy from a user |
+   | `-GitHubRole role -GitHubSubject repo:acme/app:ref:refs/heads/main` | Narrows the role's trust to one repository and one branch, tag or environment. The old trust policy is saved to a file first |
+
+3. **Add `-Apply`** to make them.
+
+Every run stops if the credentials are for an account other than `-ExpectedAccountId`. Changes
+are refused in the organization's **management account** and to the user the script signs in
+as. If any requested change is refused, none is made. Inline policies are reported, never
+deleted.
+
+Give it a separate identity rather than widening the dashboard's own. The permissions it needs
+are listed at the top of the script. Config Management cannot run it: an AWS account is not
+one of its targets.
+
 ## Limits
 
 - **Can assume** is what the trust policy allows. A principal in the same account usually
