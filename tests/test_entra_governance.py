@@ -415,6 +415,8 @@ def test_findings_name_standing_admin_report_only_and_break_glass_exclusions():
     assert f["permanent_privileged"]["count"] == 1
     assert f["permanent_privileged"]["examples"] == ["Global Administrator — Alice"]
     assert f["permanent_privileged"]["severity"] == "high"
+    # Entitle grants look permanent to Graph; the card says so rather than hiding it.
+    assert "Entitle" in f["permanent_privileged"]["hint"]
     assert f["report_only"]["examples"] == ["Try block legacy"]
     assert f["report_only"]["severity"] == "medium"
     bg = f["break_glass_excluded"]

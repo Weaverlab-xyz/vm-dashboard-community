@@ -374,7 +374,9 @@ FINDINGS = (
     ("permanent_privileged", "active", "high",
      "Privileged roles held permanently, not through PIM",
      "Make each an eligible assignment, so the role is activated when needed and expires. "
-     "Break-glass accounts are left out of this count."),
+     "Break-glass accounts are left out of this count. If Entitle grants Entra roles in "
+     "this tenant, a live Entitle grant is counted here too until Entitle removes it: "
+     "Entitle assigns the role directly, and the end date is known only to Entitle."),
     ("report_only", "policies", "medium",
      "Conditional Access policies in report-only mode",
      "Report-only logs what the policy would do and enforces nothing. Turn it on, or "

@@ -52,6 +52,14 @@ are excluded from Conditional Access, so they are **not** counted as permanent p
 roles, and an exclusion of one is listed for you to confirm rather than flagged as a fault.
 Name yours to match, or they will show up as permanent privileged roles.
 
+**If Entitle grants Entra roles instead of PIM.** Entitle's Microsoft 365 admin center
+integration (see [Entra administrative roles through Entitle](../beyondtrust/entitle/entra-admin-roles.md))
+assigns the role directly when a request is approved and removes it when the grant ends. Graph
+shows that as an *Assigned* role with no end date, because the end date is known only to
+Entitle. So while a grant is live, it is counted as a permanent privileged role. Between
+grants there is nothing to count, which is the point. The page does not check Entitle's
+grants yet.
+
 A finding is worked out only from a section that was read. If the role or policy read is
 refused or unlicensed, the page says which findings were **not checked** instead of showing
 none. The security persona's card *Find the standing admin rights in Entra* opens this page.
