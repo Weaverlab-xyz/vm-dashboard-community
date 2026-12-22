@@ -150,6 +150,19 @@ admin you have to assume. Read-only. Needs `iam:GetAccountAuthorizationDetails` 
 
 **Guide:** [AWS privileged access (preview)](../../../preview/aws-privileged-access.md)
 
+### Find who can become a GCP project administrator
+
+Open **Preview → Privileged access**. Its GCP section lists who holds Owner, Editor, Project
+IAM Admin or Security Admin on the dashboard's GCP project, all the time or until a set end
+(how Privileged Access Manager grants), which of the project's service accounts hold admin and
+who can act as each, and the Privileged Access Manager entitlements that make admin eligible.
+Four cards sit above the lists: people and groups holding admin all the time, admin service
+accounts anyone or a whole domain can act as, admin service accounts with a downloaded key,
+and default service accounts with Editor or Owner. Read-only. Needs
+`roles/iam.securityReviewer`, and `roles/privilegedaccessmanager.viewer` for the entitlements.
+
+**Guide:** [GCP privileged access (preview)](../../../preview/gcp-privileged-access.md)
+
 ## What to enable
 
 **Notifications**, **Admission control** and the **Auto-delete timer** — all three default off,

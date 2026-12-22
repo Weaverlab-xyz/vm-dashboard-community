@@ -1171,6 +1171,10 @@ class Settings(BaseSettings):
     # policies let assume them, and IAM users holding admin, read-only
     # (services/aws_privileged_access). Shares the Privileged access page. Off by default.
     aws_privileged_access_enabled: bool = False
+    # GCP privileged access (preview) -- who holds admin on the dashboard's GCP project,
+    # who can act as its admin service accounts, and PAM entitlements, read-only
+    # (services/gcp_privileged_access). Shares the Privileged access page. Off by default.
+    gcp_privileged_access_enabled: bool = False
     # Creating a narrow IAM role for one pipeline (services/pipeline_role_service). Off by
     # default and separate from the flag above: the page reads with it off, and writes to
     # the account's IAM only with it on.

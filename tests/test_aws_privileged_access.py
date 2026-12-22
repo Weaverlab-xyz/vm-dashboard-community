@@ -439,7 +439,8 @@ def test_the_flag_ships_off_and_turns_the_shared_page_on():
     assert "aws_privileged_access_enabled" not in _PREVIEW_FLAG_CONFIG
     assert "aws_privileged_access_enabled" in personas._FLAG_LABELS
     assert feature_flags._DERIVED["privileged_access_enabled"] == (
-        "entra_governance_enabled", "aws_privileged_access_enabled")
+        "entra_governance_enabled", "aws_privileged_access_enabled",
+        "gcp_privileged_access_enabled")
 
 
 def test_the_page_includes_the_aws_section_behind_its_flag_and_has_no_action():

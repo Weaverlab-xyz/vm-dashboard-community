@@ -8,8 +8,10 @@
      /api/entra-governance.
    * AWS (aws_privileged_access_enabled): admin-equivalent IAM roles, who their trust
      policies let assume them, and IAM users holding admin, from /api/aws-privileged-access.
+   * GCP (gcp_privileged_access_enabled): privileged roles on the project, admin service
+     accounts and who can act as them, PAM entitlements, from /api/gcp-privileged-access.
 
-   The page is served when either is on (the derived privileged_access_enabled). Both APIs
+   The page is served when any is on (the derived privileged_access_enabled). Both APIs
    are administrator-only. There is no action on this page and none in either API. A
    refused or unlicensed read is never shown as an empty list. Design:
    docs/design/identity-and-platform-gaps.md §3.6. Every call goes through window.API. #}
@@ -190,6 +192,10 @@
 
 {% if aws_privileged_access_enabled %}
 {% include "privileged_access/_aws.html" %}
+{% endif %}
+
+{% if gcp_privileged_access_enabled %}
+{% include "privileged_access/_gcp.html" %}
 {% endif %}
 </div>
 
