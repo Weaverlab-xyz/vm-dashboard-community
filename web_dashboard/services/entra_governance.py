@@ -29,6 +29,8 @@ every call is a GET.
 A 401 is not a state: it propagates so ``directory_idp.call`` signs in again once.
 Design: ``docs/design/identity-and-platform-gaps.md`` §3.6.
 """
+import re
+
 from .directory_idp.base import IdPError, checked_next, request
 
 GRAPH_V1 = "https://graph.microsoft.com/v1.0"
@@ -358,9 +360,74 @@ async def read_policies(header: str, roles: dict) -> dict:
     return part
 
 
+# ── findings ───────────────────────────────────────────────────────────────────
+
+# An emergency ("break-glass") account, by its name: there is no Graph property for it.
+# Microsoft's guidance is that these hold Global Administrator permanently and are left out
+# of Conditional Access, so the permanent-role finding skips them and the exclusion finding
+# lists them for a person to confirm, rather than counting them as a fault.
+BREAK_GLASS_RE = re.compile(r"break[\s_.-]*glass|emergency[\s_.-]*(access|admin|account)", re.I)
+_EXAMPLES = 5
+
+# (id, part it needs, severity, label, what to do)
+FINDINGS = (
+    ("permanent_privileged", "active", "high",
+     "Privileged roles held permanently, not through PIM",
+     "Make each an eligible assignment, so the role is activated when needed and expires. "
+     "Break-glass accounts are left out of this count. If Entitle grants Entra roles in "
+     "this tenant, a live Entitle grant is counted here too until Entitle removes it: "
+     "Entitle assigns the role directly, and the end date is known only to Entitle."),
+    ("report_only", "policies", "medium",
+     "Conditional Access policies in report-only mode",
+     "Report-only logs what the policy would do and enforces nothing. Turn it on, or "
+     "delete it if it is no longer wanted."),
+    ("break_glass_excluded", "policies", "info",
+     "Enforced policies that exclude a break-glass account",
+     "Expected for emergency access accounts. Confirm each is one, that it is monitored, "
+     "and that nothing else is excluded under the same name."),
+)
+
+
+def is_break_glass(*names) -> bool:
+    return any(BREAK_GLASS_RE.search(n or "") for n in names)
+
+
+def _hits(fid: str, body: dict) -> list:
+    if fid == "permanent_privileged":
+        return [f"{r['role']} — {r['principal']}" for r in body["active"]["items"]
+                if r["privileged"] is True and r["permanent"]
+                and r["assignment_type"] != "Activated"
+                and not is_break_glass(r["principal"], r["principal_login"])]
+    if fid == "report_only":
+        return [p["name"] for p in body["policies"]["items"] if p["state"] == "report_only"]
+    out = []
+    for p in body["policies"]["items"]:
+        named = [n for n in p["exclude_names"] if is_break_glass(n)]
+        if p["state"] == "on" and named:
+            out.append(f"{p['name']}: {', '.join(named)}")
+    return out
+
+
+def findings(body: dict) -> tuple:
+    """``(findings, unchecked)``. A finding is counted only when the part it reads was
+    listed; a refused or unlicensed part makes it *unchecked*, never zero."""
+    found, unchecked = [], []
+    for fid, part, severity, label, hint in FINDINGS:
+        if body[part]["state"] != "ok":
+            unchecked.append({"id": fid, "label": label, "state": body[part]["state"]})
+            continue
+        hit = _hits(fid, body)
+        if hit:
+            found.append({"id": fid, "label": label, "severity": severity, "hint": hint,
+                          "count": len(hit), "examples": hit[:_EXAMPLES]})
+    return found, unchecked
+
+
 async def read(header: str) -> dict:
     active, eligible, roles = await read_roles(header)
     policies = await read_policies(header, roles)
-    return {"active": active, "eligible": eligible, "policies": policies,
+    body = {"active": active, "eligible": eligible, "policies": policies,
             "counts": {"active": len(active["items"]), "eligible": len(eligible["items"]),
                        "policies": len(policies["items"])}}
+    body["findings"], body["unchecked"] = findings(body)
+    return body

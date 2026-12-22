@@ -1003,6 +1003,18 @@ _SECURITY = Persona(
             docs="preview/epmw",
             requires_flags=("epmw_enabled",),
         ),
+        UseCase(
+            id="security-entra-standing-privilege",
+            title="Find the standing admin rights in Entra",
+            summary="List who holds an Entra directory role permanently rather than "
+                    "through PIM, which Conditional Access policies only report, and "
+                    "which enforced policies leave out a break-glass account, read-only "
+                    "from a registered directory.",
+            target="/entra-governance",
+            minutes=6,
+            docs="preview/entra-governance",
+            requires_flags=("entra_governance_enabled", "directories_enabled"),
+        ),
     ),
 )
 

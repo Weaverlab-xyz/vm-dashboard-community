@@ -124,6 +124,18 @@ ID and assignable groups in the feature's settings.
 
 **Guide:** [EPM for Windows (preview)](../../../preview/epmw.md)
 
+### Find the standing admin rights in Entra
+
+Open **Preview → Entra privileged access**. For each Entra directory registered under
+Directories, three cards sit above the lists: privileged roles held permanently rather than
+through PIM, Conditional Access policies that only report, and enforced policies that leave
+out a break-glass account. Break-glass accounts holding Global Administrator are expected and
+not counted. A section the directory's app cannot read is shown as not checked, never as
+zero. Read-only. Needs the Graph permissions `RoleManagement.Read.Directory` and
+`Policy.Read.All` on the directory's app.
+
+**Guide:** [Entra privileged access (preview)](../../../preview/entra-governance.md)
+
 ## What to enable
 
 **Notifications**, **Admission control** and the **Auto-delete timer** — all three default off,
