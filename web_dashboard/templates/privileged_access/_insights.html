@@ -4,7 +4,9 @@
 
    badge(name_expr, ins): on a row, "Insights: N" for its paths, opening the drawer.
    note(ins): under a section, how many rows matched, and why not, or why Insights was
-   not checked. `ins` names where the section component holds the answer. #}
+   not checked. `ins` names where the section component holds the answer.
+   outside(ins): the card for Insights' paths into the section's scope that lead to
+   something not among its rows, opening the drawer on them. #}
 
 {% macro badge(name_expr, ins='ins') -%}
 {% if insights_privileged_enabled %}
@@ -24,13 +26,42 @@
 {% endif %}
 {%- endmacro %}
 
+{% macro outside(ins='ins') -%}
+{% if insights_privileged_enabled %}
+<template x-if="{{ ins }} && {{ ins }}.state === 'ok' && {{ ins }}.outside">
+  <div class="mb-4">
+    <div x-show="{{ ins }}.outside.state === 'ok' && {{ ins }}.outside.count"
+         class="border rounded-lg px-4 py-3 text-sm bg-red-50 border-red-200 text-red-800">
+      <div class="flex items-baseline justify-between gap-2">
+        <span class="font-medium">Escalation paths into admin (from Insights)</span>
+        <span class="text-lg font-semibold" x-text="{{ ins }}.outside.count"></span>
+      </div>
+      <p class="text-xs mt-1" x-text="'Paths of privilege ' + {{ ins }}.outside.min_privilege + ' or more that escalate, move laterally or cross providers, into this scope, to something not listed below. Open each to see how, and remove the step you do not expect.'"></p>
+      <ul class="text-xs mt-2 list-disc pl-5">
+        <template x-for="p in {{ ins }}.outside.items.slice(0, 5)" :key="p.id">
+          <li class="break-all" x-text="p.source + ' → ' + p.destination + ' (privilege ' + p.privilege + ')'"></li>
+        </template>
+      </ul>
+      <button type="button" class="mt-2 text-xs underline"
+              @click="$dispatch('insights-open', { name: 'this scope, outside the rows below', row: { outside: true, count: {{ ins }}.outside.count, paths: {{ ins }}.outside.items } })"
+              x-text="'Show ' + ({{ ins }}.outside.count > {{ ins }}.outside.items.length ? 'the first ' + {{ ins }}.outside.items.length : 'all')"></button>
+    </div>
+    <p x-show="{{ ins }}.outside.state !== 'ok'" class="text-xs text-gray-500"
+       x-text="'Insights\' paths into this scope not checked: ' + {{ ins }}.outside.detail"></p>
+    <p x-show="{{ ins }}.outside.state === 'ok' && ({{ ins }}.outside.unconfirmed || {{ ins }}.outside.capped)" class="text-xs text-gray-500 mt-1"
+       x-text="({{ ins }}.outside.unconfirmed ? {{ ins }}.outside.unconfirmed + ' more lead to nodes Insights puts in another scope, and are left out. ' : '') + ({{ ins }}.outside.capped ? 'Insights\' list was capped, so some may be missed.' : '')"></p>
+  </div>
+</template>
+{% endif %}
+{%- endmacro %}
+
 {% macro drawer() -%}
 {% if insights_privileged_enabled %}
 <div x-data="insightsDrawer()" @insights-open.window="open($event.detail)" @keydown.escape.window="close()"
      x-show="shown" x-cloak class="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-6 overflow-y-auto">
   <div class="bg-white rounded-xl shadow-xl w-full max-w-3xl p-6" @click.outside="close()">
     <div class="flex items-baseline justify-between gap-3 mb-1">
-      <h2 class="text-lg font-semibold text-gray-800" x-text="'Paths to ' + name"></h2>
+      <h2 class="text-lg font-semibold text-gray-800" x-text="(row.outside ? 'Paths into ' : 'Paths to ') + name"></h2>
       <button type="button" @click="close()" class="text-sm text-gray-500 hover:text-gray-700">Close</button>
     </div>
     <p class="text-xs text-gray-500 mb-4">
@@ -47,6 +78,7 @@
           <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
             <span>
               <span class="font-medium" x-text="p.source || 'Unknown source'"></span>
+              <span x-show="row.outside" class="text-gray-700" x-text="'→ ' + p.destination"></span>
               <span class="text-gray-500" x-text="'· privilege ' + (p.privilege == null ? '—' : p.privilege)"></span>
               <span x-show="p.escalation" class="ml-1 text-[11px] bg-red-50 text-red-700 border border-red-200 rounded px-1">escalation</span>
               <span x-show="p.lateral" class="ml-1 text-[11px] bg-gray-100 text-gray-700 border border-gray-300 rounded px-1">lateral</span>

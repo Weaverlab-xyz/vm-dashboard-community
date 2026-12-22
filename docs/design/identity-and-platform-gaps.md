@@ -385,6 +385,17 @@ What the Insights API gives, from its reference (read 2026-12-22, full pages):
   state on the section ("Insights not checked: …"), never zero paths, and never fails the
   section's own read.
 
+**Built** (#1577, then this). Behind `insights_privileged_enabled`, in
+`services/insights_privileged.py`. Slice 1 matches each row of the Entra, AWS and GCP sections
+to an Insights node by provider, scope and name. Several nodes of one name are narrowed by
+scope, or else reported as ambiguous. It then reads `destination_id[in]` in batches of 50.
+A row with paths shows *Insights: N*, and the drawer shows each path's steps and **Explain**.
+Explanations are cached by path id and version, and an error is never cached. Slice 2 reads
+paths of privilege 8 or more in the section's provider and `cross_domain`. It keeps those
+that escalate, move laterally or cross providers, into a node of the scope that is not a
+row, and shows them on the card. A part that fails is a state of its own. Nothing has run
+against a real Insights site. See [Insights on Privileged access](../preview/insights-privileged.md).
+
 ### 3.7 Cloud-native secrets, discovered
 
 The dashboard reads and writes these three stores as *backends*. It does not *inventory*
