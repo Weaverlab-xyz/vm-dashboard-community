@@ -6,6 +6,7 @@ not installed, only the text check runs.
 
 Run: python tests/test_aws_posture_script.py   (or under pytest)
 """
+import json
 import os
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _SCRIPT = os.path.join(_ROOT, "scripts", "posture", "Repair-AwsPosture.ps1")
 _ADMIN = "arn:aws:iam::aws:policy/AdministratorAccess"
 _KEY = "KEY-OLD"
+_ISSUER = "token.actions.githubusercontent.com"
 
 _FAKE = r"""
 $iss = 'token.actions.githubusercontent.com'
@@ -70,6 +72,12 @@ def _run(args, account="111122223333", master="999999999999"):
         return p.returncode, p.stdout + p.stderr, calls
 
 
+def _condition(calls):
+    """The condition of the one statement in the trust policy that was sent."""
+    statement, = json.loads(calls.splitlines()[-1])["Statement"]
+    return statement["Condition"]
+
+
 def test_apply_is_opt_in():
     text = open(_SCRIPT, encoding="utf-8").read()
     assert "[switch]$Apply" in text and "if (-not $Apply)" in text
@@ -105,11 +113,16 @@ def test_github_trust_is_narrowed_and_keeps_other_conditions():
         return
     code, out, calls = r
     assert code == 0, out
-    assert "repo:acme/app:ref:refs/heads/main" in calls and "repo:acme/*" not in calls, calls
-    assert "aws:RequestedRegion" in calls and "sts.amazonaws.com" in calls, calls
+    assert _condition(calls) == {"StringEquals": {
+        "aws:RequestedRegion": "us-east-1",
+        f"{_ISSUER}:aud": "sts.amazonaws.com",
+        f"{_ISSUER}:sub": "repo:acme/app:ref:refs/heads/main"}}, calls
     # A trust with no condition at all is the worst case, and has nothing to keep.
     code, out, calls = _run("-GitHubRole open -GitHubSubject repo:acme/app:environment:prod -Apply")
-    assert code == 0 and "repo:acme/app:environment:prod" in calls, (out, calls)
+    assert code == 0, out
+    assert _condition(calls) == {"StringEquals": {
+        f"{_ISSUER}:aud": "sts.amazonaws.com",
+        f"{_ISSUER}:sub": "repo:acme/app:environment:prod"}}, calls
 
 
 def test_unsafe_changes_are_refused_before_any_change():
