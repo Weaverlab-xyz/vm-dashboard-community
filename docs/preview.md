@@ -17,4 +17,5 @@ ones that are on.
 | [IAM Identity Center](preview/identity-center.md) | you want to see who can sign in to which AWS account through IAM Identity Center, and with which permission set |
 | [AWS privileged access](preview/aws-privileged-access.md) | you want to see which IAM roles grant admin, who can assume each and whether MFA is required, and which IAM users hold admin all the time |
 | [Entra privileged access](preview/entra-governance.md) | you want to see who holds or can activate an Entra ID directory role, and what each Conditional Access policy covers, for a directory registered under Directories |
+| [Trying the identity previews against a real account](preview/validation.md) | you have a real tenant, account or project and want to check an identity preview against it before relying on it |
 | [Workload Lab](preview/workload-lab.md) | something that is not a person needs a credential, and you want to pick the mechanism before reading any one guide |

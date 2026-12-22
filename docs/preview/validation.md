@@ -1,0 +1,140 @@
+# Trying the identity previews against a real account
+
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you have a real tenant, account or project to hand and want to check that an identity preview reads it correctly before relying on it, or before proposing it leaves preview.
+
+Every preview on this page was built from the vendor's API reference and tested against fakes.
+**None has read a real tenant, account or project yet.** This is the checklist for doing that
+once per preview, so that what the page shows is compared with what the vendor's own console
+shows. [HashiCorp Vault](vault.md) is not on it: its doc lists the checks that already ran
+against a real server.
+
+Each check is read-only unless it says otherwise. Use a test tenant or a non-production account
+where you can. Nothing here asks for an identity that can read a secret's value.
+
+## How to run a check
+
+1. Turn the preview on under **Settings → Preview features** (or the setting named).
+2. Grant the dashboard's identity **only** the permissions listed. A check that passes only
+   with more is a finding in itself.
+3. Make the account say something known (the *Set up* line), so there is an answer to compare.
+4. Open the page and compare it with the vendor's console.
+5. Then take one permission away and reload. The page must say **Not permitted** (or *no
+   permission*) and name what is missing. It must never show an empty list instead.
+6. Write down the result (see [Recording a result](#recording-a-result)).
+
+## Directories: Google Workspace and Keycloak
+
+**Turn on:** *Directories*. **Doc:** [Identity providers](directories/identity-providers.md).
+
+| | Google Workspace | Keycloak |
+|---|---|---|
+| Grant | Domain-wide delegation of `admin.directory.user.readonly` and `admin.directory.group.readonly`; the admin it acts as can read users and groups | The client's service account has `realm-management` `view-users` (and the `kc-admin-api` default scope on 26.8 or later) |
+| Set up | Two users, a group holding one of them | Two users, a group holding one of them, in a non-master realm |
+| Expect | Register the provider, **Test** passes, search finds both users, the group lists its one member | The same |
+| Then writes | Delegate `admin.directory.group.member`, turn writes on, add and remove the second user | Assign `manage-users`, turn writes on, add and remove the second user |
+| Broken if | Search misses a user the Admin console shows, or a refused scope reads as no results | The same, or **Test** passes on a client without `view-users` |
+
+## CI/CD workload identity
+
+**Turn on:** *CI/CD workload identity*, at `/pipeline-trust`. **Doc:** [CI/CD workload identity](pipeline-trust.md).
+
+- **Grant:** the read permissions in the doc's *What it lists* table for each cloud you try.
+- **Set up:** one GitHub Actions trust per cloud you have:
+  - AWS: a role trusting `token.actions.githubusercontent.com`, one narrow (`repo:org/repo:ref:refs/heads/main`), one wide (`repo:org/*`);
+  - Azure: a federated credential on an app registration;
+  - GCP: a pool provider with an attribute condition, and a service account the pool can impersonate.
+- **Expect:** each trust is listed with its repository and branch, the wide one is flagged, and the GCP service account is shown as reachable from the pool.
+- **Then writes (opt-in, `pipeline_trust_writes_enabled`):** create one narrow trust per cloud from the page, confirm it in the console, then delete it there.
+- **Broken if:** a trust the console shows is missing, the wide one is not flagged, or a created trust is wider than asked.
+
+## IAM Identity Center
+
+**Turn on:** *IAM Identity Center*, at `/identity-center`. **Doc:** [IAM Identity Center](identity-center.md).
+
+- **Grant:** the actions in the doc's *Permissions* table, on the **management account** (or a delegated administrator).
+- **Set up:** a permission set with `AdministratorAccess`, assigned to a group in one account, and one user in that group.
+- **Expect:** the instance, the permission set flagged as admin, the assignment, and the user and group.
+- **Then:** run the same from a **member** account. The page must say the instance is elsewhere and why, not show an empty list.
+- **As a directory:** register *AWS IAM Identity Center* under Directories. Search finds the user by exact name, and adding a member is refused because it is read-only.
+- **Broken if:** an assignment the console shows is missing, or the member-account case reads as empty.
+
+## Cloud credentials: secrets
+
+**Turn on:** *Discover cloud access keys* (Settings → Integrations), at `/identities`. **Doc:** [Cloud credentials → Secrets](../clouds/cloud-credentials.md#secrets).
+
+- **Grant:** the metadata-only permissions in the doc's [least-privilege table](../clouds/cloud-credentials.md#least-privilege-no-access-to-any-value). On Azure that is **Key Vault Reader**, never *Key Vault Secrets User*.
+- **Set up:** per cloud, one secret with rotation on, one without, and on AWS or GCP one whose policy lets `*` / `allUsers` read it. Point one dashboard setting at a secret by reference (`aws_sm://`, `azure_kv://` or `gcp_sm://`).
+- **Expect:** every secret listed with its dates. Rotation shows on and off correctly. The public one is counted under *Readable by anyone*. The referenced one is marked **managed**.
+- **Check the least privilege:** in the cloud's audit log (CloudTrail, Azure Activity log / Key Vault logs, GCP Data Access logs), the dashboard's identity made **no** `GetSecretValue`, `GET /secrets/{name}` or `versions:access` call.
+- **Broken if:** any value-reading call appears in the log, or a refusal reads as an empty store.
+
+## Privileged access: Entra ID
+
+**Turn on:** *Entra privileged access* and *Directories*, at `/privileged-access`. **Doc:** [Entra privileged access](entra-governance.md).
+
+- **Grant:** `RoleManagement.Read.Directory` and `Policy.Read.All` (application permissions, admin-consented) on the directory's app.
+- **Set up:**
+  - a user with a permanent Global Administrator assignment;
+  - a user eligible for one role through PIM, who then activates it;
+  - a break-glass account named as one;
+  - one Conditional Access policy in report-only mode, and one enforced that excludes the break-glass account.
+- **Expect:**
+  - the permanent assignment is counted under *Privileged roles held permanently*;
+  - the activation shows as *Activated* with its end, and is not counted;
+  - the break-glass account is not counted there, and is listed under the exclusion card;
+  - the report-only policy is counted.
+- **Then:** in a tenant without Entra ID P2, the role section must say **Unlicensed**.
+- **Broken if:** an assignment the Entra admin center shows is missing, or an activation is counted as permanent.
+
+### With Entitle
+
+- **Grant:** an Entitle API token belonging to an **administrator** (Entitle documents the permissions list as admin-only). Pin the directory to its Entitle integration under Directories.
+- **Set up:** through Entitle's *Microsoft 365 admin center* integration, request and approve a privileged role for a user with no standing one.
+- **Expect:**
+  - the line under the directory names the integrations checked, **including** the Microsoft 365 admin center one;
+  - the assignment shows **via Entitle** and is not counted as permanent;
+  - after the grant ends, it is gone.
+- **Write down** what Entitle returned as `account.euid` and `role.externalId` (the docs do not say).
+- **Broken if:** the Microsoft 365 integration is not among those checked (its application name did not match), or the grant is still counted.
+
+## Privileged access: AWS
+
+**Turn on:** *AWS privileged access*, at `/privileged-access`. **Doc:** [AWS privileged access](aws-privileged-access.md).
+
+- **Grant:** `iam:GetAccountAuthorizationDetails` (or the `SecurityAudit` managed policy).
+- **Set up:**
+  - an IAM user with `AdministratorAccess`, and one that gets `IAMFullAccess` through a group;
+  - an admin role trusting the account root with no MFA condition, and one requiring MFA;
+  - an admin role trusting another account with an external id;
+  - a role with a conditional `Allow *`.
+- **Expect:**
+  - both users under *IAM users holding admin*, the group one saying *through group*;
+  - the no-MFA role under *without MFA*, and the MFA one not;
+  - the cross-account role under *another account*, marked conditional;
+  - the conditional `Allow *` role not listed;
+  - service-linked roles absent.
+- **Broken if:** a role or user the IAM console shows as admin is missing, or the account id is wrong (the page then calls this account's own principals *another account*).
+
+## Recording a result
+
+One line per check, kept with the PR that changes the preview or in the issue tracker:
+
+```text
+<preview> | <date> | <vendor and version, region or edition> | pass / fail | <what differed>
+```
+
+Write down anything the vendor returned that the docs did not say: a field's real format, an
+error code, a licence message. Those are what the next change needs.
+
+## Taking a preview out of preview
+
+A preview is a candidate to leave preview when:
+
+- every check above for it passed on at least one real tenant, account or project;
+- the permission refusals each named what was missing;
+- what the vendor actually returned is written into its doc, replacing "follows the API
+  reference" and the *unconfirmed* notes;
+- nothing in its doc's *Limits* surprised the person who ran it.
+
+Leaving preview is a separate change: it moves the flag out of `_PREVIEW_FLAGS`, and it is a
+decision for the maintainers, not something this checklist makes.
