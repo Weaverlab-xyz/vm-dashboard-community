@@ -1167,6 +1167,10 @@ class Settings(BaseSettings):
     # policies of each registered Entra directory, read-only (services/entra_governance,
     # docs/design/identity-and-platform-gaps.md §3.6). Off by default.
     entra_governance_enabled: bool = False
+    # AWS privileged access (preview) -- admin-equivalent IAM roles, who their trust
+    # policies let assume them, and IAM users holding admin, read-only
+    # (services/aws_privileged_access). Shares the Privileged access page. Off by default.
+    aws_privileged_access_enabled: bool = False
     # Creating a narrow IAM role for one pipeline (services/pipeline_role_service). Off by
     # default and separate from the flag above: the page reads with it off, and writes to
     # the account's IAM only with it on.

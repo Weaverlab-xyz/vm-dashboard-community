@@ -1,0 +1,88 @@
+# AWS privileged access (preview)
+
+> **Audience:** operator · **Profile:** `both` · **Read this when:** you want to see which IAM roles in the dashboard's AWS account grant admin, who each role's trust policy lets assume it and whether MFA is required, and which IAM users hold admin all the time.
+
+**Preview.** Off by default (`aws_privileged_access_enabled`). Turn it on under Settings →
+Preview features → *AWS privileged access*. Administrators then get **Privileged access** in
+the Preview menu, at `/privileged-access`, with an **AWS** section. The page also carries the
+[Entra privileged access](entra-governance.md) section when that flag is on. With both off,
+the page and this section's route answer 404. The page itself is gated on
+`privileged_access_enabled`, which is not a toggle of its own: it is on when either section's
+flag is.
+
+It reads the **dashboard's own AWS account**, with the dashboard's AWS identity. Nothing on
+the page, or behind it, changes a role, a policy or a user.
+
+## AWS has no PIM: what this shows instead
+
+| Entra PIM | AWS | Shown here as |
+|---|---|---|
+| A permanent active assignment | An IAM user with an admin policy on it, or on a group it is in | **IAM users holding admin** |
+| An eligible assignment, activated when needed | An admin role someone can assume (`sts:AssumeRole`) | **Admin-equivalent roles**, with who can assume each |
+| Activation requires MFA | A trust policy condition on `aws:MultiFactorAuthPresent` or `aws:MultiFactorAuthAge` | *MFA required* or *no MFA condition* on each principal |
+
+Permission sets assigned through IAM Identity Center are on the
+[IAM Identity Center](identity-center.md) page, and roles that GitHub Actions or GitLab
+pipelines sign in to are on [CI/CD workload identity](pipeline-trust.md). A pipeline role
+that is also admin is listed here too, with a link there.
+
+## What it lists
+
+- **Admin-equivalent roles.** A role is admin-equivalent when one of its policies is:
+  - the AWS managed `AdministratorAccess` or `IAMFullAccess` (full IAM can grant itself
+    anything);
+  - a customer managed policy whose **default version** has an unconditional `Allow` of `*`
+    or `iam:*` on resource `*`;
+  - an inline policy with the same.
+
+  For each: why it is admin, who its trust policy lets assume it, and when it was last used.
+  Service-linked roles (path `/aws-service-role/`) are left out: no person can assume one.
+- **Who can assume it**, from the role's trust policy, widest first:
+
+  | Shown | Means |
+  |---|---|
+  | **Anyone** | Principal `*` |
+  | **Another account** | An account id or ARN of an account other than this one |
+  | **Check by hand** | `NotPrincipal`, or a principal type this does not judge |
+  | **This account** | The account root, or a user or role in this account |
+  | **A pipeline** | A GitHub Actions or gitlab.com OIDC provider |
+  | **Federated sign-in** | Another OIDC provider, or SAML |
+  | **An AWS service** | For example `ec2.amazonaws.com` |
+
+  *Conditional* means the statement has a condition besides MFA, such as an external id or
+  an organisation id: read the trust policy to see how far it narrows.
+- **IAM users holding admin**, through a policy on the user or on a group.
+
+## Findings
+
+| Finding | Counted when | Severity |
+|---|---|---|
+| **IAM users holding admin all the time** | An IAM user is admin-equivalent, directly or through a group | High |
+| **Admin roles another AWS account, or anyone, can assume** | An admin role trusts another account or `*` | High |
+| **Admin roles people in this account can assume without MFA** | An admin role trusts a principal in this account with no MFA condition | Medium |
+
+If the read is refused, the section says **Not permitted** and which findings were not
+checked. It never shows an empty account.
+
+## Permissions
+
+One read-only IAM permission on the dashboard's AWS identity:
+`iam:GetAccountAuthorizationDetails`. The AWS managed `SecurityAudit` policy includes it. It
+returns IAM configuration (roles, trust policies, users, groups and policy documents) and no
+secret: no access key, password or secret value. It is one paged call in place of
+`ListRoles`, `GetRole`, `ListAttachedRolePolicies`, `ListRolePolicies` / `GetRolePolicy`,
+`ListAttachedUserPolicies`, `ListGroupsForUser` and the group and policy reads.
+
+`sts:GetCallerIdentity`, which needs no permission, tells this account from others. If it
+fails, every account principal reads as *another account*.
+
+## Limits
+
+- **Can assume** is what the trust policy allows. A principal in the same account usually
+  also needs its own policy to allow `sts:AssumeRole`; that half is not evaluated.
+- Permission boundaries, SCPs and session policies are not applied: this lists what the
+  policies grant, not what AWS would allow after them. A conditional `Allow *` is not
+  counted as admin.
+- Only the dashboard's own account. Other accounts in the organisation are not read.
+- At most 50 pages. A larger account says the read was capped.
+- Results are cached for two minutes.

@@ -1,18 +1,31 @@
 {% extends "base.html" %}
-{% block title %}Entra privileged access{% endblock %}
+{% block title %}Privileged access{% endblock %}
 
-{# Entra ID privileged access (preview). Read-only: backed by /api/entra-governance, which is
-   administrator-only and gated on entra_governance_enabled. For each registered Entra
-   directory: active and eligible directory-role assignments (PIM) and Conditional Access
-   policies. There is no action on this page and none in the API. Each section has its own
-   state, and a refused or unlicensed read is never shown as an empty list. Design:
+{# Privileged access (preview). Read-only, two sections, each behind its own flag:
+
+   * Entra ID (entra_governance_enabled): for each registered Entra directory, active and
+     eligible directory-role assignments (PIM) and Conditional Access policies, from
+     /api/entra-governance.
+   * AWS (aws_privileged_access_enabled): admin-equivalent IAM roles, who their trust
+     policies let assume them, and IAM users holding admin, from /api/aws-privileged-access.
+
+   The page is served when either is on (the derived privileged_access_enabled). Both APIs
+   are administrator-only. There is no action on this page and none in either API. A
+   refused or unlicensed read is never shown as an empty list. Design:
    docs/design/identity-and-platform-gaps.md §3.6. Every call goes through window.API. #}
 
 {% block content %}
-<div class="max-w-6xl mx-auto py-8 px-4" x-data="entraGovernancePage()">
+<div class="max-w-6xl mx-auto py-8 px-4">
+  <h1 class="text-2xl font-bold text-gray-800 mb-1">Privileged access</h1>
+  <p class="text-sm text-gray-500 mb-8">
+    Who holds administrative rights all the time, and who can take them on when needed.
+    Read-only: this page never changes a role, a policy or a user.
+  </p>
 
-  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3 sm:mb-1">
-    <h1 class="text-2xl font-bold text-gray-800">Entra privileged access</h1>
+{% if entra_governance_enabled %}
+<section class="mb-10" x-data="entraGovernancePage()">
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
+    <h2 class="text-xl font-semibold text-gray-800">Entra ID</h2>
     <button @click="load()" :disabled="loading"
             class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
       <span x-text="loading ? 'Loading…' : 'Reload'"></span>
@@ -20,7 +33,7 @@
   </div>
   <p class="text-sm text-gray-500 mb-6">
     Who holds an Entra directory role, who may activate one through PIM, and what each
-    Conditional Access policy covers. Read-only: this page never changes a role or a policy.
+    Conditional Access policy covers.
   </p>
 
   <p x-show="loading && !loaded" class="text-sm text-gray-500">Loading…</p>
@@ -38,7 +51,7 @@
   <template x-for="d in dirs" :key="d.id">
     <div class="mb-10">
       <div class="flex items-baseline justify-between gap-3 mb-1">
-        <h2 class="text-lg font-semibold text-gray-800" x-text="d.name"></h2>
+        <h3 class="text-lg font-semibold text-gray-800" x-text="d.name"></h3>
         <span class="text-xs text-gray-400" x-show="d.read && d.read.cached_at" x-cloak
               x-text="'Read ' + (d.read ? d.read.cached_at : '')"></span>
       </div>
@@ -169,6 +182,12 @@
       </template>
     </div>
   </template>
+</section>
+{% endif %}
+
+{% if aws_privileged_access_enabled %}
+{% include "privileged_access/_aws.html" %}
+{% endif %}
 </div>
 
 <script>

@@ -213,6 +213,10 @@ _DERIVED = {
     # for the page.
     "workload_lab_enabled": ("cert_lab_enabled", "spire_lab_enabled",
                              "agentcell_enabled"),
+    # The Privileged access page carries the Entra and AWS sections, each behind its own
+    # preview toggle, so the nav link and the page turn on when either is on. Not a preview
+    # flag of its own, for the Workload Lab's reason above.
+    "privileged_access_enabled": ("entra_governance_enabled", "aws_privileged_access_enabled"),
 }
 
 
@@ -277,6 +281,11 @@ def flags() -> dict:
                                            settings.identity_center_enabled),
         "entra_governance_enabled": enabled("entra_governance_enabled",
                                             settings.entra_governance_enabled),
+        "aws_privileged_access_enabled": enabled("aws_privileged_access_enabled",
+                                                 settings.aws_privileged_access_enabled),
+        # Derived from the two above -- see _DERIVED. Gates the nav link and
+        # /privileged-access.
+        "privileged_access_enabled": enabled("privileged_access_enabled"),
         # Derived from the three above -- see _DERIVED. Gates the nav link and
         # /workload-lab.
         "workload_lab_enabled": enabled("workload_lab_enabled"),
@@ -460,6 +469,7 @@ def feature_map() -> dict:
         "pipeline_trust": raw["pipeline_trust_enabled"],
         "identity_center": raw["identity_center_enabled"],
         "entra_governance": raw["entra_governance_enabled"],
+        "aws_privileged_access": raw["aws_privileged_access_enabled"],
         "resource_expiry": raw["resource_expiry_enabled"],
         "remote_agents": raw["remote_agents_enabled"],
         "cloud_unmanaged_discovery": raw["cloud_unmanaged_discovery_enabled"],

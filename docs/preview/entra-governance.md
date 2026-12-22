@@ -3,9 +3,11 @@
 > **Audience:** operator · **Profile:** `both` · **Read this when:** you want to see who holds an Entra ID directory role, who can activate one through Privileged Identity Management (PIM), and what each Conditional Access policy covers, for an Entra directory you have registered.
 
 **Preview.** Off by default (`entra_governance_enabled`). Turn it on under Settings → Preview
-features → *Entra privileged access*. Administrators then get **Entra privileged access** in
-the Preview menu, at `/entra-governance`. With the flag off, the page and its routes answer
-404.
+features → *Entra privileged access*. Administrators then get **Privileged access** in the
+Preview menu, at `/privileged-access`, with an **Entra ID** section. The page also carries the
+[AWS privileged access](aws-privileged-access.md) section when that flag is on. The old address,
+`/entra-governance`, redirects there. With both flags off, the page answers 404, and with this
+one off, its routes do.
 
 It reads each **Entra ID directory registered under Directories** (see
 [Directories](directories.md)), with that directory's own Graph sign-in: its app

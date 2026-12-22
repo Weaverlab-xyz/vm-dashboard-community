@@ -665,6 +665,20 @@ async def read_identity_center() -> dict:
         raise AWSError(f"AWS error: {e}") from e
 
 
+async def read_privileged_access() -> dict:
+    """Admin-equivalent IAM roles with their trust policies, and IAM users holding admin,
+    as ``aws_privileged_access.result`` output. Read-only; IAM is global, so no region."""
+    from . import aws_privileged_access
+
+    try:
+        return await _to_thread(lambda: aws_privileged_access.read_sync(
+            aws_client("iam"), aws_client("sts")))
+    except ClientError as e:
+        raise AWSError(f"AWS error: {e}") from e
+    except (BotoCoreError, NoCredentialsError) as e:
+        raise AWSError(f"AWS error: {e}") from e
+
+
 async def list_pipeline_trusts() -> dict:
     """Every IAM role a GitHub Actions or GitLab OIDC provider can assume, as
     ``pipeline_trust.listing`` output. Read-only; IAM is global, so no region."""
