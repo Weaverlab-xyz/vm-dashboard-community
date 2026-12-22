@@ -332,6 +332,59 @@ calls follow each vendor's API reference and are tested against fakes. See
 [Entra privileged access](../preview/entra-governance.md) and
 [AWS privileged access](../preview/aws-privileged-access.md).
 
+**Next: Insights' paths to privilege on the same page.** Each section above sees one
+cloud's own grants: who a trust policy names, who holds a binding, who is assigned a role.
+[Identity Security Insights](../preview/insights.md) already finds the paths that do not
+show there, such as a user who can edit a role's trust policy, pass a role to a service, or
+reach AWS admin from an Entra group through single sign-on. It also explains each path in
+plain words with its AI. The dashboard has an Insights page that lists paths and streams
+an explanation, but nothing ties a path to a row on Privileged access. Two slices:
+
+1. **Insights on each row.** For each section, look its rows up as Insights nodes, then
+   show **"Insights: N paths to this"** on each matched row, with the highest privilege and
+   an *escalation* or *lateral* tag. Opening it lists the paths with their steps, each with
+   an **Explain** button.
+2. **Insights' paths the section does not show.** Escalation or lateral paths of
+   privilege 8 or more into the section's scope (the AWS account, the GCP project, the
+   Entra tenant) whose destination is not a row, cross-provider paths among them. A
+   high-severity card: *Escalation paths into admin (from Insights)*.
+
+What the Insights API gives, from its reference (read 2026-12-22, full pages):
+
+| Need | Call | What it has |
+|---|---|---|
+| A row's node | `GET /v1/nodes?provider[eq]=&workspace_id[eq]=` | `id`, `display_name`, `provider`, `type`, `workspace_scope` (the AWS account or Azure subscription), `true_privilege`, `risk_score` (0–100), `properties` |
+| Paths to those nodes | `GET /v1/paths?destination_id[in]=<ids>` | source, destination, `privilege` (0–10), `lateral_movement`, `privilege_escalation`, `cross_provider`, `truncated`, and a `subgraph` |
+| A path's steps | in the path's `subgraph.edges` | each edge's `display_name`, `role_name`, `top_primitives` (its main permissions), `crosses_security_boundary` |
+| Its explanation | `POST /v1/ai-explanations` with `{"path_id": …}` | NDJSON `text` events, then `end` or `error` |
+
+**Decide first.**
+- **How a row becomes a node.** A path's nodes carry only an Insights id, provider and
+  type, with no ARN, email or object id; `/v1/nodes` has a `display_name` and a scope, and
+  filters by name only one at a time. So a section lists its scope's nodes (paged, 100 a
+  page) and matches each row by **provider, scope and display name**. The reference does
+  not say which `properties` key holds an ARN, member or object id per provider. Matching
+  by name is stated on the page, an unmatched row says *not found in Insights* rather than
+  *no paths*, and the first validation check records the keys so an exact id replaces the
+  name where one exists.
+- **Explanations spend a budget.** 120 per user per site, refilled at one every 30
+  seconds, on top of the 120-requests-a-minute limit for every call. So an explanation is
+  made **only when a person asks** for one path, never for every row on load; it is
+  cached by path id and the path's `current_version_timestamp`, so a repeat costs nothing
+  until the path changes; and a 429 says when to retry.
+- **An explanation is not evidence.** It is shown beside the path's own steps (edge, role,
+  main permissions), labelled *AI explanation from Insights*, so a reader can check it.
+  No finding is counted from explanation text: cards count paths, never sentences.
+- **Calls per load.** One nodes listing per section (capped, with a *capped* note) and one
+  `destination_id[in]` paths call per page of 100 matched nodes. The node index is cached
+  for longer than the rows (ten minutes), because Insights re-scans on its own schedule.
+- **Gating.** Behind its own preview flag, and only when Insights is configured. Reads
+  only; the explanation is the one POST, and changes nothing. Insights' own status changes
+  stay unbuilt, as on the Insights page.
+- **Failure.** Insights unreachable, refused or without the `insights_ai` feature is a
+  state on the section ("Insights not checked: …"), never zero paths, and never fails the
+  section's own read.
+
 ### 3.7 Cloud-native secrets, discovered
 
 The dashboard reads and writes these three stores as *backends*. It does not *inventory*
@@ -518,3 +571,6 @@ appear in `_NAV_SCOPE` (`tests/test_permission_catalog.py`).
    against any cloud account, and IAM Identity Center not against any organisation.
 5. **Whether the cloud gaps belong in this dashboard at all.** IBM, Alibaba and OpenStack
    may be better served by pointing the customer at Terraform and the remote agent.
+6. **Insights node ids** (§3.6, next). Which `properties` key holds the ARN, GCP member and
+   Entra object id for each provider, so rows match nodes by id rather than by name? Only a
+   real Insights site can answer.
