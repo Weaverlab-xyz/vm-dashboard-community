@@ -16,6 +16,7 @@ reachable by path, and from here.
 | [Machine-identity JIT cloud access](cloud-identity-jit.md) | you are changing how the dashboard's own cloud writes are authorised. |
 | [Entitle user-based JIT (Entra)](entitle-user-jit.md) | you are wiring the dashboard into an existing Entra ID and Entitle deployment, or migrating off that path. |
 | [Entitle resource registration](entitle-resource-registration.md) | you are changing how built resources register themselves as Entitle integrations. |
+| [Entitle registration without a stored API key](entitle-registration-without-key.md) | you are retiring the Entitle API key from this install, or changing how resource registration talks to Entitle. A plan to register through Entitle's REST API on the platform identity; nothing in it is built. |
 | [Cloud Functions](cloud-functions.md) | you are extending Cloud Functions or its workload catalog. |
 | [k8s ServiceAccount token rotation](k8s-sa-token-rotation.md) | you are touching ServiceAccount token rotation and need the reasoning that is not in the code. |
 | [A workload reaching Kubernetes with a short-lived token](workload-k8s-short-lived-token.md) | you are changing how a SPIRE lab reaches a k3s cluster with a JWT-SVID, or deciding whether a SPIFFE identity should authenticate to a cluster at all. Built (the lab's **Kubernetes** action), never run against a live pair. |
