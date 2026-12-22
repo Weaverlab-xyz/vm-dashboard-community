@@ -6,7 +6,11 @@
 > Keycloak, §3.3, slices 1 and 2 of each, in PRs #1541–#1545), and so is **all of Wave 2**:
 > **Vault** (§3.2, slices 1 and 2, in PRs #1547–#1550), **CI/CD workload identity** (§3.4,
 > slices 1 and 2, in PRs #1552–#1554 and #1558) and **AWS IAM Identity Center** (§3.5,
-> slices 1 and 2, in PRs #1560 and #1561). Everything else is still a plan.
+> slices 1 and 2, in PRs #1560 and #1561). **Wave 3 is built too**: cloud secrets discovery
+> (§3.7, slices 1 to 3, in PRs #1563–#1566) and Entra PIM and Conditional Access (§3.6,
+> slices 1 and 2, in PRs #1567 and #1568), with two additions agreed in review, AWS
+> privileged access and an Entitle cross-check (§3.6, PRs #1569 and #1570). Everything else
+> is still a plan.
 > Auth0 and JumpCloud (§3.10) wait for a named request, as planned. It lists the gaps found by comparing what
 > the dashboard drives today with what customers and competitors commonly run, ranks them,
 > and slices each one against the extension point that already exists. The inventory of what
@@ -291,6 +295,43 @@ endpoints beside the users and groups it lists.
 consent a clear refusal. The existing note that Graph consent is not assumed
 (`azure_service.service_principal_object_id`) applies.
 
+**Built** (#1567, #1568, then #1569 and #1570). Slices 1 and 2 shipped as
+`entra_governance.py`, behind a preview flag of its own (`entra_governance_enabled`). The
+page is now **Privileged access**, at `/privileged-access`, which `/entra-governance`
+redirects to. The decisions went this way:
+- **Read first** (#1567). For each Entra directory registered under Directories, with that
+  directory's own Graph sign-in: role definitions (with `isPrivileged`), active and eligible
+  assignments from the schedule *instances* (so an activated PIM role reads as *Activated*,
+  with its end), and Conditional Access policies summarised as who, which apps, conditions
+  and controls. The least-privilege pair is `RoleManagement.Read.Directory` and
+  `Policy.Read.All`, both read-only. A refusal names the permission, and a tenant without
+  the P2 or P1 licence is *Unlicensed*, never an empty list.
+- **Cards for the security persona** (#1568): privileged roles held permanently rather than
+  through PIM (high), policies in report-only mode (medium), and enforced policies that
+  exclude a break-glass account (info, for a person to confirm). Break-glass accounts are
+  found by name, because Graph has no property for them, and are not counted as standing
+  privilege. A finding whose section was not read is *unchecked*, never zero.
+- **AWS has no PIM, so it gets its nearest equivalent** (#1569), as a second section of the
+  same page under its own flag (`aws_privileged_access_enabled`). One read-only call,
+  `iam:GetAccountAuthorizationDetails` (in `SecurityAudit`), lists the roles that grant
+  admin-equivalent access and who each trust policy lets assume them, with MFA, and the IAM
+  users who hold admin all the time. Cards: IAM users holding admin, admin roles another
+  account or anyone can assume, and admin roles assumable in this account without MFA. The
+  trust policy is the whole test: the caller's own policy, boundaries and SCPs are not
+  evaluated, and the page says so. `services/aws_privileged_access.py`.
+- **Entitle instead of PIM** (#1570). Entitle's Microsoft 365 admin center integration
+  assigns a role directly and removes it when the grant ends, so Graph shows a live grant as
+  permanent. For a directory pinned to its Entitle integration, `entra_entitle.py` reads
+  Entitle's `GET /public/v1/permissions` for the pin and any Entra or Microsoft 365
+  integration. A role held by the same person under an Entitle permission of type `jit` or
+  `policy` is labelled *via Entitle* and not counted. Entitle's permission has no end date,
+  so none is shown.
+
+Nothing has run against a real tenant, account or Entitle instance: Graph, IAM and Entitle
+calls follow each vendor's API reference and are tested against fakes. See
+[Entra privileged access](../preview/entra-governance.md) and
+[AWS privileged access](../preview/aws-privileged-access.md).
+
 ### 3.7 Cloud-native secrets, discovered
 
 The dashboard reads and writes these three stores as *backends*. It does not *inventory*
@@ -310,6 +351,30 @@ values.
 **Decide first.** The dashboard must never read a value. Test that the listing code never
 calls the value-reading endpoint, the way the workload-credential test asserts `generate`
 is unreachable.
+
+**Built** (#1563, #1564, #1565, #1566). The three slices shipped as
+`cloud_secret_discovery.py`, as a **Secrets** section of the existing Cloud credentials page
+rather than a page of its own. The decisions went this way:
+- **Names and dates, never a value.** Each listing calls one metadata endpoint: `ListSecrets`
+  on AWS (#1563), `GET {vault}/secrets` on Key Vault and `secrets.list` / `versions.list` on
+  GCP (#1564). A row is a closed allowlist of fields. The tests hand each listing a client
+  that fails on any other call or URL, so reaching for a value cannot pass.
+- **Least privilege is metadata-only** (#1566), and the docs say which role grants exactly
+  that: on Azure, *Key Vault Reader* (or a custom role with list and no get), not *Key Vault
+  Secrets User*, which reads values. The dashboard's identity never needs read access to a
+  secret.
+- **Managed, two ways** (#1565). A secret is *managed* when it carries the dashboard's tag,
+  or when a dashboard setting holds a reference to it (`aws_sm://`, `azure_kv://`,
+  `gcp_sm://`). A failed join leaves the tag's answer, because *managed* is enrichment, not a
+  finding.
+- **Cards** (#1565): value unchanged for a year or more, rotation off, readable by anyone, and
+  open to anyone under a condition (to check by hand). The age clock is the last rotation,
+  else the last change, else creation. *Readable by anyone* reads the resource policy (AWS)
+  or IAM policy (GCP). Key Vault is judged on neither rotation nor exposure: it has no
+  rotation setting to read, and its access is not read, so neither card counts it.
+
+Nothing has run against a real account: the listings follow each cloud's API reference and
+are tested against fakes. See [Cloud credentials → Secrets](../clouds/cloud-credentials.md#secrets).
 
 ### 3.8 Red Hat OpenShift
 
@@ -386,7 +451,7 @@ none shares an interface. Adding one means choosing whether to build the interfa
 ```
 Wave 1 (small, same pattern, parallelisable)   §3.1 Google Workspace  §3.3 Keycloak  §3.10 Auth0/JumpCloud
 Wave 2 (new module beside a known one)         §3.2 Vault  §3.4 CI/CD identity  §3.5 IAM Identity Center
-Wave 3 (read-only inventories)                 §3.6 PIM / CA  §3.7 cloud secrets discovery
+Wave 3 (read-only inventories)                 §3.6 PIM / CA (+ AWS, Entitle)  §3.7 cloud secrets discovery
 Wave 4 (only on request)                       §3.8 OpenShift  §3.9 hybrid  §3.11 AD FS / FreeIPA  §3.12 other clouds
 ```
 
