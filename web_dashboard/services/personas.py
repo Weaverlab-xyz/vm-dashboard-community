@@ -124,6 +124,7 @@ _FLAG_LABELS = {
     "pipeline_trust_enabled": "CI/CD workload identity",
     "identity_center_enabled": "IAM Identity Center",
     "entra_governance_enabled": "Entra privileged access",
+    "aws_privileged_access_enabled": "AWS privileged access",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",
@@ -1010,10 +1011,22 @@ _SECURITY = Persona(
                     "through PIM, which Conditional Access policies only report, and "
                     "which enforced policies leave out a break-glass account, read-only "
                     "from a registered directory.",
-            target="/entra-governance",
+            target="/privileged-access",
             minutes=6,
             docs="preview/entra-governance",
             requires_flags=("entra_governance_enabled", "directories_enabled"),
+        ),
+        UseCase(
+            id="security-aws-standing-admin",
+            title="Find who can become an AWS administrator",
+            summary="List the IAM roles that grant admin, who each trust policy lets "
+                    "assume them and whether MFA is required, and the IAM users who hold "
+                    "admin all the time, read-only from the dashboard's AWS account.",
+            target="/privileged-access",
+            minutes=6,
+            docs="preview/aws-privileged-access",
+            requires_flags=("aws_privileged_access_enabled",),
+            requires_clouds=("aws",),
         ),
     ),
 )

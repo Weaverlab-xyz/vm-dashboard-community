@@ -3409,6 +3409,16 @@ _PREVIEW_FLAGS = {
         "and what each covers, and what it requires. Read-only, administrators only. Needs "
         "the Graph application permissions RoleManagement.Read.Directory and "
         "Policy.Read.All on the directory's app."),
+    # Preview because no read has run against a real account: GetAccountAuthorizationDetails
+    # and its shapes follow AWS's documentation and are tested on fakes. Off means no route
+    # exists and nothing else changes. Read-only.
+    "aws_privileged_access_enabled": (
+        "AWS privileged access",
+        "Preview. On the Privileged access page, list the IAM roles in the dashboard's AWS "
+        "account that grant admin-equivalent access, who each role's trust policy lets "
+        "assume it (this account, another account, anyone, a pipeline, a service) and "
+        "whether MFA is required, and the IAM users who hold admin all the time. "
+        "Read-only, administrators only. Needs iam:GetAccountAuthorizationDetails."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "

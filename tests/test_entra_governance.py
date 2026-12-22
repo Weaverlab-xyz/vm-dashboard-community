@@ -477,7 +477,7 @@ def test_the_security_persona_card_links_to_the_page_behind_both_flags():
     from web_dashboard.services import personas
     card = next(c for c in personas._SECURITY.use_cases
                 if c.id == "security-entra-standing-privilege")
-    assert card.target == "/entra-governance" and card.docs == "preview/entra-governance"
+    assert card.target == "/privileged-access" and card.docs == "preview/entra-governance"
     assert card.requires_flags == ("entra_governance_enabled", "directories_enabled")
 
 
@@ -555,8 +555,14 @@ def test_the_router_is_admin_only_get_only_and_mounted_behind_the_flag():
     main = _read("web_dashboard", "main.py")
     assert re.search(r'entra_governance_api\.router,\s*dependencies=\[_feature_gate\('
                      r'"entra_governance_enabled"\)\]', main)
+    # The old page address redirects to the shared page, under the Entra flag; the shared
+    # page is served when either section's flag is on.
     assert re.search(r'@app\.get\("/entra-governance".*?_feature_gate\('
-                     r'"entra_governance_enabled"\)', main, re.S)
+                     r'"entra_governance_enabled"\).*?_Redirect\("/privileged-access"', main, re.S)
+    assert re.search(r'@app\.get\("/privileged-access".*?_feature_gate\('
+                     r'"privileged_access_enabled"\)', main, re.S)
+    from web_dashboard.services.feature_flags import _DERIVED
+    assert "entra_governance_enabled" in _DERIVED["privileged_access_enabled"]
     from _routes import all_routes
     from web_dashboard.main import app
     paths = {getattr(r, "path", "") for r in all_routes(app)}
@@ -576,11 +582,13 @@ def test_the_flag_ships_off_and_is_a_preview_flag():
     assert "entra_governance_enabled" not in _PREVIEW_FLAG_CONFIG
     assert "entra_governance_enabled" in personas._FLAG_LABELS
     link = _read("web_dashboard", "templates", "_nav_links.html")
-    assert "{% if entra_governance_enabled %}" in link and 'href="/entra-governance"' in link
+    assert "{% if privileged_access_enabled %}" in link and 'href="/privileged-access"' in link
+    page = _read("web_dashboard", "templates", "privileged_access", "index.html")
+    assert "{% if entra_governance_enabled %}" in page
 
 
 def test_the_page_reads_through_the_api_helper_and_has_no_action():
-    page = _read("web_dashboard", "templates", "entra_governance", "index.html")
+    page = _read("web_dashboard", "templates", "privileged_access", "index.html")
     assert "API.get('/api/entra-governance')" in page
     assert "API.get('/api/entra-governance/' + encodeURIComponent(d.id))" in page
     assert "d.read.findings" in page and "d.read.unchecked" in page

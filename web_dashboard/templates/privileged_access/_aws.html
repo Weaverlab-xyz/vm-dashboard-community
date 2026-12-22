@@ -1,0 +1,176 @@
+{# The AWS section of the Privileged access page. Included by privileged_access/index.html
+   when aws_privileged_access_enabled is on; reads /api/aws-privileged-access. #}
+<section class="mb-10" x-data="awsPrivilegedAccess()">
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
+    <h2 class="text-xl font-semibold text-gray-800">AWS</h2>
+    <button @click="load()" :disabled="loading"
+            class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+      <span x-text="loading ? 'Loading…' : 'Reload'"></span>
+    </button>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    IAM roles that grant admin-equivalent access and who their trust policies let assume them,
+    and IAM users who hold admin all the time.
+    <span x-show="data.account" x-cloak x-text="'Account ' + data.account + '.'"></span>
+  </p>
+
+  <p x-show="loading && !loaded" class="text-sm text-gray-500">Loading…</p>
+  <div x-show="loaded && error" x-cloak
+       class="mb-6 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium">Read failed.</span> <span x-text="error"></span>
+  </div>
+  <div x-show="loaded && data.state === 'no_permission'" x-cloak
+       class="mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium">Not permitted.</span> <span x-text="data.detail"></span>
+  </div>
+  <div x-show="loaded && data.truncated" x-cloak
+       class="mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+    The read was capped, so this is not every role and user in the account.
+  </div>
+
+  <template x-if="loaded && data.state === 'ok'">
+    <div>
+      <div x-show="data.findings.length" class="grid gap-3 sm:grid-cols-3 mb-4">
+        <template x-for="f in data.findings" :key="f.id">
+          <div class="border rounded-lg px-4 py-3 text-sm" :class="findingClass(f.severity)">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="font-medium" x-text="f.label"></span>
+              <span class="text-lg font-semibold" x-text="f.count"></span>
+            </div>
+            <p class="text-xs mt-1" x-text="f.hint"></p>
+            <ul class="text-xs mt-2 list-disc pl-5">
+              <template x-for="e in f.examples" :key="e"><li x-text="e"></li></template>
+              <li x-show="f.count > f.examples.length" x-text="'and ' + (f.count - f.examples.length) + ' more'"></li>
+            </ul>
+          </div>
+        </template>
+      </div>
+      <p x-show="!data.findings.length" class="mb-4 text-sm text-green-700">
+        No findings: no IAM user holds admin, and no admin role can be assumed by another
+        account, by anyone, or by people in this account without MFA.
+      </p>
+      <p class="mb-4 text-xs text-gray-500"
+         x-text="'Examined ' + data.examined.roles + ' roles and ' + data.examined.users + ' users. Service-linked roles are left out. Can assume is what each trust policy allows; the caller\'s own policy is not evaluated.'"></p>
+
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+          <h3 class="text-sm font-semibold text-gray-800">Admin-equivalent roles</h3>
+          <span class="text-xs text-gray-500" x-text="data.roles.length"></span>
+        </div>
+        <p x-show="!data.roles.length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+        <div x-show="data.roles.length" class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+              <tr>
+                <th class="text-left px-4 py-2">Role</th>
+                <th class="text-left px-4 py-2">Why admin</th>
+                <th class="text-left px-4 py-2">Who can assume it</th>
+                <th class="text-left px-4 py-2">Last used</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <template x-for="r in data.roles" :key="r.arn">
+                <tr>
+                  <td class="px-4 py-2">
+                    <span x-text="r.name"></span>
+                    <span class="block text-xs text-gray-400 font-mono break-all" x-text="r.arn"></span>
+                  </td>
+                  <td class="px-4 py-2 text-gray-600">
+                    <template x-for="why in r.admin" :key="why"><span class="block" x-text="why"></span></template>
+                  </td>
+                  <td class="px-4 py-2">
+                    <p x-show="!r.trust.length" class="text-gray-400">No one: the trust policy allows no assume.</p>
+                    <template x-for="e in r.trust" :key="e.kind + e.who">
+                      <span class="block" :class="kindClass(e.kind)">
+                        <span x-text="kindText(e.kind)"></span>:
+                        <span class="font-mono text-xs break-all" x-text="e.who"></span>
+                        <span x-show="isPerson(e.kind)" class="text-xs"
+                              x-text="e.mfa ? '· MFA required' : '· no MFA condition'"></span>
+                        <span x-show="e.conditional" class="text-xs text-gray-500">· conditional</span>
+                      </span>
+                    </template>
+                    <a x-show="r.pipeline" href="/pipeline-trust"
+                       class="text-xs text-blue-600 hover:text-blue-800 underline">Pipeline details on CI/CD trust</a>
+                  </td>
+                  <td class="px-4 py-2 text-gray-600" x-text="r.last_used ? r.last_used.slice(0, 10) : 'Never'"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+          <h3 class="text-sm font-semibold text-gray-800">IAM users holding admin</h3>
+          <span class="text-xs text-gray-500" x-text="data.users.length"></span>
+        </div>
+        <p x-show="!data.users.length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+        <div x-show="data.users.length" class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+              <tr>
+                <th class="text-left px-4 py-2">User</th>
+                <th class="text-left px-4 py-2">Why admin</th>
+                <th class="text-left px-4 py-2">Created</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <template x-for="u in data.users" :key="u.arn">
+                <tr>
+                  <td class="px-4 py-2" x-text="u.name"></td>
+                  <td class="px-4 py-2 text-gray-600">
+                    <template x-for="why in u.admin" :key="why"><span class="block" x-text="why"></span></template>
+                  </td>
+                  <td class="px-4 py-2 text-gray-600" x-text="u.created.slice(0, 10)"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </template>
+</section>
+
+<script>
+function awsPrivilegedAccess() {
+  return {
+    loading: false, loaded: false, error: '',
+    data: { state: '', detail: '', account: '', truncated: false, roles: [], users: [],
+            examined: { roles: 0, users: 0 }, findings: [], unchecked: [] },
+
+    init() { this.load(); },
+
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        this.data = (await API.get('/api/aws-privileged-access')) || this.data;
+      } catch (e) {
+        // A transport failure is its own answer, never an empty account.
+        this.error = e.message || 'The request failed.';
+      }
+      this.loading = false; this.loaded = true;
+    },
+
+    kindText(k) {
+      return { anyone: 'Anyone', other_account: 'Another account', this_account: 'This account',
+               pipeline: 'A pipeline', federated: 'Federated sign-in', service: 'An AWS service',
+               check: 'Check by hand' }[k] || k;
+    },
+
+    kindClass(k) {
+      return (k === 'anyone' || k === 'other_account') ? 'text-red-700'
+        : k === 'check' ? 'text-amber-700' : 'text-gray-700';
+    },
+
+    isPerson(k) { return k === 'anyone' || k === 'other_account' || k === 'this_account'; },
+
+    findingClass(sev) {
+      return sev === 'high' ? 'bg-red-50 border-red-200 text-red-800'
+        : sev === 'medium' ? 'bg-amber-50 border-amber-200 text-amber-800'
+        : 'bg-blue-50 border-blue-200 text-blue-800';
+    },
+  };
+}
+</script>

@@ -126,8 +126,8 @@ ID and assignable groups in the feature's settings.
 
 ### Find the standing admin rights in Entra
 
-Open **Preview → Entra privileged access**. For each Entra directory registered under
-Directories, three cards sit above the lists: privileged roles held permanently rather than
+Open **Preview → Privileged access**. In its Entra ID section, for each Entra directory
+registered under Directories, three cards sit above the lists: privileged roles held permanently rather than
 through PIM, Conditional Access policies that only report, and enforced policies that leave
 out a break-glass account. Break-glass accounts holding Global Administrator are expected and
 not counted. A section the directory's app cannot read is shown as not checked, never as
@@ -135,6 +135,19 @@ zero. Read-only. Needs the Graph permissions `RoleManagement.Read.Directory` and
 `Policy.Read.All` on the directory's app.
 
 **Guide:** [Entra privileged access (preview)](../../../preview/entra-governance.md)
+
+### Find who can become an AWS administrator
+
+Open **Preview → Privileged access**. Its AWS section lists the IAM roles in the dashboard's
+AWS account that grant admin, who each role's trust policy lets assume it (this account,
+another account, anyone, a pipeline, a service) and whether MFA is required, and the IAM
+users who hold admin all the time. Three cards sit above the lists: IAM users holding admin,
+admin roles another account or anyone can assume, and admin roles people in this account can
+assume without MFA. AWS has no PIM, so this is the nearest view: standing admin against
+admin you have to assume. Read-only. Needs `iam:GetAccountAuthorizationDetails` (in the
+`SecurityAudit` managed policy).
+
+**Guide:** [AWS privileged access (preview)](../../../preview/aws-privileged-access.md)
 
 ## What to enable
 
