@@ -3428,6 +3428,15 @@ _PREVIEW_FLAGS = {
         "acted as and by whom, and the Privileged Access Manager entitlements that make "
         "admin eligible. Read-only, administrators only. Needs roles/iam.securityReviewer, "
         "and roles/privilegedaccessmanager.viewer for the entitlements."),
+    # Preview because no read has run against a real Entitle tenant: the shapes follow
+    # Entitle's API reference and are tested on fakes. Off means no route exists.
+    "entitle_privileged_enabled": (
+        "Entitle requestable access",
+        "Preview. On the Privileged access page, list the AWS, Azure and GCP roles people can "
+        "request through Entitle, the workflow approving each and how many are held now, and "
+        "the Entitle policies that grant cloud roles automatically. Read-only, administrators "
+        "only. Needs the Entitle integration (Settings → Integrations → Entitle) with an "
+        "administrator API token."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "

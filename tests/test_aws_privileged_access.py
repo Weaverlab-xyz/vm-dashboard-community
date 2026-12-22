@@ -394,8 +394,15 @@ def test_the_route_serves_through_the_cache_and_maps_aws_errors_to_503():
     from web_dashboard.services import cache_service
     from web_dashboard.services.aws_service import AWSError
 
+    seen = []
+
     async def ok(key, ttl, fetch):
-        assert key == "aws_privileged_access" and ttl == api._TTL
+        seen.append(key)
+        assert ttl == api._TTL
+        if key == "entitle_live:aws":
+            return {"state": "not_configured", "detail": "off", "integrations": [],
+                     "permissions": [], "truncated": False, "matched": 0}, ""
+        assert key == "aws_privileged_access"
         return {"state": "ok"}, "2026-12-22T00:00:00"
 
     async def boom(key, ttl, fetch):
@@ -403,7 +410,11 @@ def test_the_route_serves_through_the_cache_and_maps_aws_errors_to_503():
     saved = cache_service.get_or_refresh
     try:
         cache_service.get_or_refresh = ok
-        assert asyncio.run(api.read(_=None)) == {"state": "ok", "cached_at": "2026-12-22T00:00:00"}
+        got = asyncio.run(api.read(_=None))
+        assert seen == ["aws_privileged_access", "entitle_live:aws"]
+        assert got["state"] == "ok" and got["cached_at"] == "2026-12-22T00:00:00"
+        # Entitle's state rides along, and its grant list does not.
+        assert got["entitle"]["state"] == "not_configured" and "permissions" not in got["entitle"]
         cache_service.get_or_refresh = boom
         try:
             asyncio.run(api.read(_=None))
@@ -440,7 +451,7 @@ def test_the_flag_ships_off_and_turns_the_shared_page_on():
     assert "aws_privileged_access_enabled" in personas._FLAG_LABELS
     assert feature_flags._DERIVED["privileged_access_enabled"] == (
         "entra_governance_enabled", "aws_privileged_access_enabled",
-        "gcp_privileged_access_enabled")
+        "gcp_privileged_access_enabled", "entitle_privileged_enabled")
 
 
 def test_the_page_includes_the_aws_section_behind_its_flag_and_has_no_action():

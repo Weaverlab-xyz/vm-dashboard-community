@@ -213,11 +213,12 @@ _DERIVED = {
     # for the page.
     "workload_lab_enabled": ("cert_lab_enabled", "spire_lab_enabled",
                              "agentcell_enabled"),
-    # The Privileged access page carries the Entra and AWS sections, each behind its own
-    # preview toggle, so the nav link and the page turn on when either is on. Not a preview
+    # The Privileged access page carries the Entra, AWS, GCP and Entitle sections, each
+    # behind its own preview toggle, so the nav link and the page turn on when any is on. Not a preview
     # flag of its own, for the Workload Lab's reason above.
     "privileged_access_enabled": ("entra_governance_enabled", "aws_privileged_access_enabled",
-                                  "gcp_privileged_access_enabled"),
+                                  "gcp_privileged_access_enabled",
+                                  "entitle_privileged_enabled"),
 }
 
 
@@ -286,7 +287,9 @@ def flags() -> dict:
                                                  settings.aws_privileged_access_enabled),
         "gcp_privileged_access_enabled": enabled("gcp_privileged_access_enabled",
                                                  settings.gcp_privileged_access_enabled),
-        # Derived from the two above -- see _DERIVED. Gates the nav link and
+        "entitle_privileged_enabled": enabled("entitle_privileged_enabled",
+                                              settings.entitle_privileged_enabled),
+        # Derived from the four above -- see _DERIVED. Gates the nav link and
         # /privileged-access.
         "privileged_access_enabled": enabled("privileged_access_enabled"),
         # Derived from the three above -- see _DERIVED. Gates the nav link and
@@ -474,6 +477,7 @@ def feature_map() -> dict:
         "entra_governance": raw["entra_governance_enabled"],
         "aws_privileged_access": raw["aws_privileged_access_enabled"],
         "gcp_privileged_access": raw["gcp_privileged_access_enabled"],
+        "entitle_privileged": raw["entitle_privileged_enabled"],
         "resource_expiry": raw["resource_expiry_enabled"],
         "remote_agents": raw["remote_agents_enabled"],
         "cloud_unmanaged_discovery": raw["cloud_unmanaged_discovery_enabled"],

@@ -1556,6 +1556,15 @@ except ImportError as exc:
     logger.warning("API router 'gcp_privileged_access' not loaded: %s", exc)
 
 try:
+    # Entitle requestable access (preview): what can be requested through Entitle on AWS,
+    # Azure and GCP, and what its policies grant. Read-only, administrators only.
+    from .api import entitle_privileged as entitle_privileged_api  # noqa: E402
+    app.include_router(entitle_privileged_api.router,
+                       dependencies=[_feature_gate("entitle_privileged_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'entitle_privileged' not loaded: %s", exc)
+
+try:
     # The Demo hub's API. The estate profile's page group, as /demo is -- on a POV
     # instance it 404s naming the profile. Every route on it is `demo:read`.
     from .api import demo as demo_api  # noqa: E402
@@ -2042,9 +2051,10 @@ async def identity_center_page(request: Request):
          dependencies=[_feature_gate("privileged_access_enabled")])
 async def privileged_access_page(request: Request):
     """Privileged access (preview): Entra ID roles and Conditional Access, AWS admin roles
-    and users, and GCP project admin and service accounts, read-only. Each section has its
-    own flag; the page is served when any is on (the derived privileged_access_enabled). Administrator-only, enforced by
-    the APIs the page reads."""
+    and users, GCP project admin and service accounts, and what can be requested through
+    Entitle, read-only. Each section has its own flag; the page is served when any is on
+    (the derived privileged_access_enabled). Administrator-only, enforced by the APIs the
+    page reads."""
     return templates.TemplateResponse(request, "privileged_access/index.html", {"request": request})
 
 

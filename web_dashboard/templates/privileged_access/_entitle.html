@@ -1,0 +1,173 @@
+{# The Entitle section of the Privileged access page. Included by privileged_access/index.html
+   when entitle_privileged_enabled is on; reads /api/entitle-privileged. #}
+<section class="mb-10" x-data="entitlePrivileged()">
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
+    <h2 class="text-xl font-semibold text-gray-800">Requestable through Entitle</h2>
+    <button @click="load()" :disabled="loading"
+            class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+      <span x-text="loading ? 'Loading…' : 'Reload'"></span>
+    </button>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    The roles people can request through Entitle on AWS, Azure and GCP, the workflow that
+    approves each, and what Entitle's policies grant without a request.
+  </p>
+
+  <p x-show="loading && !loaded" class="text-sm text-gray-500">Loading…</p>
+  <div x-show="loaded && error" x-cloak
+       class="mb-6 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium">Read failed.</span> <span x-text="error"></span>
+  </div>
+  <div x-show="loaded && !error && data.state && data.state !== 'ok'" x-cloak
+       class="mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium" x-text="data.state === 'not_configured' ? 'Not configured.' : 'Not read.'"></span>
+    <span x-text="data.detail"></span>
+  </div>
+
+  <template x-if="loaded && data.state === 'ok'">
+    <div>
+      <div x-show="data.findings.length" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 mb-4">
+        <template x-for="f in data.findings" :key="f.id">
+          <div class="border rounded-lg px-4 py-3 text-sm" :class="findingClass(f.severity)">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="font-medium" x-text="f.label"></span>
+              <span class="text-lg font-semibold" x-text="f.count"></span>
+            </div>
+            <p class="text-xs mt-1" x-text="f.hint"></p>
+            <ul class="text-xs mt-2 list-disc pl-5">
+              <template x-for="e in f.examples" :key="e"><li class="break-all" x-text="e"></li></template>
+              <li x-show="f.count > f.examples.length" x-text="'and ' + (f.count - f.examples.length) + ' more'"></li>
+            </ul>
+          </div>
+        </template>
+      </div>
+      <p x-show="data.unchecked.length" class="mb-4 text-xs text-gray-500"
+         x-text="'Not checked, because its part was not read: ' + data.unchecked.map(u => u.label).join('; ') + '.'"></p>
+      <p class="mb-4 text-xs text-gray-500">
+        <span x-text="data.integrations.length + ' cloud integration' + (data.integrations.length === 1 ? '' : 's') + (data.integrations.length ? ': ' + data.integrations.map(i => i.name).join(', ') + '.' : '.')"></span>
+        Privileged is judged by the role's name or id, and auto-approving by the workflow's name,
+        because Entitle's API says neither.
+        <span x-show="data.truncated">Entitle's lists were capped, so some may be missed.</span>
+      </p>
+
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <h3 class="text-sm font-semibold text-gray-800">Roles</h3>
+          <label class="text-xs text-gray-600 flex items-center gap-1">
+            <input type="checkbox" x-model="privilegedOnly"> Privileged only
+          </label>
+        </div>
+        <p x-show="!shown().length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+        <div x-show="shown().length" class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+              <tr>
+                <th class="text-left px-4 py-2">Role</th>
+                <th class="text-left px-4 py-2">Resource</th>
+                <th class="text-left px-4 py-2">Cloud</th>
+                <th class="text-left px-4 py-2">Workflow</th>
+                <th class="text-left px-4 py-2">Held now</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <template x-for="r in shown()" :key="r.integration + r.id">
+                <tr>
+                  <td class="px-4 py-2">
+                    <span x-text="r.name"></span>
+                    <span x-show="r.privileged" class="ml-1 text-[11px] bg-amber-50 text-amber-700 border border-amber-200 rounded px-1">privileged</span>
+                    <span x-show="!r.requestable" class="ml-1 text-[11px] text-gray-500">not requestable</span>
+                  </td>
+                  <td class="px-4 py-2 text-gray-600">
+                    <span x-text="r.resource"></span>
+                    <span class="block text-xs text-gray-400" x-text="r.integration"></span>
+                  </td>
+                  <td class="px-4 py-2 text-gray-600" x-text="cloudText(r.cloud)"></td>
+                  <td class="px-4 py-2" :class="r.auto_approves ? 'text-red-700 font-medium' : 'text-gray-600'">
+                    <span x-text="r.workflow || 'None named'"></span>
+                    <span x-show="r.workflow_inherited && r.workflow" class="block text-xs text-gray-400">from the integration</span>
+                  </td>
+                  <td class="px-4 py-2 text-gray-600" x-text="r.held_now"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+          <h3 class="text-sm font-semibold text-gray-800">Granted automatically, by policy</h3>
+          <span class="text-xs text-gray-500" x-text="data.policies.length"></span>
+        </div>
+        <p x-show="data.policies_state !== 'ok'" class="px-4 py-4 text-sm text-amber-800">
+          Entitle's policies were not read, so automatic grants are not shown.
+        </p>
+        <p x-show="data.policies_state === 'ok' && !data.policies.length" class="px-4 py-4 text-sm text-gray-500">
+          No policy grants a cloud role.
+        </p>
+        <div x-show="data.policies.length" class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+              <tr>
+                <th class="text-left px-4 py-2">Policy</th>
+                <th class="text-left px-4 py-2">To groups</th>
+                <th class="text-left px-4 py-2">Roles</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <template x-for="p in data.policies" :key="p.id">
+                <tr>
+                  <td class="px-4 py-2 text-gray-600" x-text="'#' + (p.number ?? p.id)"></td>
+                  <td class="px-4 py-2 text-gray-600" x-text="p.groups.join(', ') || '—'"></td>
+                  <td class="px-4 py-2">
+                    <template x-for="r in p.roles" :key="r.integration + r.name + r.resource">
+                      <span class="block" :class="r.privileged ? 'text-red-700' : 'text-gray-600'"
+                            x-text="r.name + ' · ' + r.resource + ' (' + cloudText(r.cloud) + ')'"></span>
+                    </template>
+                    <span x-show="p.bundles.length" class="block text-xs text-gray-400"
+                          x-text="'Bundles: ' + p.bundles.join(', ')"></span>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </template>
+</section>
+
+<script>
+function entitlePrivileged() {
+  return {
+    loading: false, loaded: false, error: '', privilegedOnly: true,
+    data: { state: '', detail: '', integrations: [], roles: [], policies: [],
+            policies_state: '', truncated: false, findings: [], unchecked: [] },
+
+    init() { this.load(); },
+
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        this.data = (await API.get('/api/entitle-privileged')) || this.data;
+      } catch (e) {
+        // A transport failure is its own answer, never an empty catalogue.
+        this.error = e.message || 'The request failed.';
+      }
+      this.loading = false; this.loaded = true;
+    },
+
+    shown() {
+      return this.privilegedOnly ? this.data.roles.filter(r => r.privileged) : this.data.roles;
+    },
+
+    cloudText(c) { return { aws: 'AWS', azure: 'Azure', gcp: 'GCP' }[c] || c; },
+
+    findingClass(sev) {
+      return sev === 'high' ? 'bg-red-50 border-red-200 text-red-800'
+        : sev === 'medium' ? 'bg-amber-50 border-amber-200 text-amber-800'
+        : 'bg-blue-50 border-blue-200 text-blue-800';
+    },
+  };
+}
+</script>

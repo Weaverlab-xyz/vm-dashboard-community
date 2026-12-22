@@ -54,6 +54,9 @@
         with its end and not counted.
       </p>
 
+      <p x-show="data.entitle && data.entitle.state !== 'not_configured'" class="mb-4 text-xs text-gray-500"
+         x-text="entitleNote(data.entitle, 'privileged grant', 'counted as standing')"></p>
+
       <section class="bg-white border border-gray-200 rounded-lg mb-6">
         <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
           <h3 class="text-sm font-semibold text-gray-800">Privileged roles on the project</h3>
@@ -80,9 +83,11 @@
                     <td class="px-4 py-2 text-gray-600">
                       <span x-text="g.why"></span>
                       <span x-show="g.conditional" class="text-xs text-gray-500">· conditional</span>
+                      <span x-show="g.entitle" :title="'Entitle: ' + (g.entitle || []).join(', ')"
+                            class="ml-1 text-[11px] bg-blue-50 text-blue-700 border border-blue-200 rounded px-1">via Entitle</span>
                     </td>
-                    <td class="px-4 py-2" :class="g.until ? 'text-gray-600' : 'text-amber-700 font-medium'"
-                        x-text="g.until ? g.until.slice(0, 16).replace('T', ' ') : 'Standing'"></td>
+                    <td class="px-4 py-2" :class="g.until || g.entitle ? 'text-gray-600' : 'text-amber-700 font-medium'"
+                        x-text="g.until ? g.until.slice(0, 16).replace('T', ' ') : g.entitle ? 'When the Entitle grant ends' : 'Standing'"></td>
                   </tr>
                 </template>
               </template>

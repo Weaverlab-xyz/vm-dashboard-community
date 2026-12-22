@@ -1175,6 +1175,11 @@ class Settings(BaseSettings):
     # who can act as its admin service accounts, and PAM entitlements, read-only
     # (services/gcp_privileged_access). Shares the Privileged access page. Off by default.
     gcp_privileged_access_enabled: bool = False
+    # Entitle requestable access (preview) -- what can be requested through Entitle on
+    # AWS, Azure and GCP, the workflow approving each, and what its policies grant
+    # automatically, read-only (services/entitle_privileged). Shares the Privileged access
+    # page. Off by default.
+    entitle_privileged_enabled: bool = False
     # Creating a narrow IAM role for one pipeline (services/pipeline_role_service). Off by
     # default and separate from the flag above: the page reads with it off, and writes to
     # the account's IAM only with it on.
