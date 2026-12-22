@@ -1,6 +1,6 @@
 {# The AWS section of the Privileged access page. Included by privileged_access/index.html
    when aws_privileged_access_enabled is on; reads /api/aws-privileged-access. #}
-{% from "privileged_access/_insights.html" import badge, note with context %}
+{% from "privileged_access/_insights.html" import badge, note, outside with context %}
 <section class="mb-10" x-data="awsPrivilegedAccess()">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
     <h2 class="text-xl font-semibold text-gray-800">AWS</h2>
@@ -55,6 +55,7 @@
       <p x-show="data.entitle && data.entitle.state !== 'not_configured'" class="mb-4 text-xs text-gray-500"
          x-text="entitleNote(data.entitle, 'admin IAM user', 'counted as holding admin all the time')"></p>
       {{ note() }}
+      {{ outside() }}
 
       <section class="bg-white border border-gray-200 rounded-lg mb-6">
         <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">

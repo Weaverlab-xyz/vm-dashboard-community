@@ -29,6 +29,30 @@ group through single sign-on.
 
   Each path has an **Explain** button.
 
+## Paths into the scope that are not rows
+
+Each section also shows a card, **Escalation paths into admin (from Insights)**, for paths
+that lead into the section's scope but to something that is not one of its rows. These
+are what the section's own read cannot see at all, such as a secrets-admin role no trust
+policy names, or an Entra group that signs in to AWS.
+
+A path is counted when it meets all of these:
+
+- its privilege is **8 or more**;
+- it is a **privilege escalation**, a **lateral movement** or **cross-provider**;
+- it is in the section's own provider, or across providers;
+- it ends at a node of that provider, in the section's scope;
+- that node is **not one of the section's rows** (those paths are already on the row).
+
+"In the section's scope" means the node's scope or properties name the AWS account, the GCP
+project or the Entra tenant. Where all of the provider's nodes are in one workspace scope,
+every one counts. Paths to nodes Insights puts in another scope are counted under the
+card, and left out.
+
+The card lists the first five as *source → destination (privilege)*. **Show** opens them
+in the same drawer, up to 50, highest privilege first, each with its steps and **Explain**.
+If this part is not read, the section says so, and its rows' badges stay.
+
 ## The AI explanation
 
 **Explain** asks Insights' AI to explain that one path. It is shown under the path,
@@ -63,6 +87,8 @@ All `GET`, except the explanation:
 | The cloud's provider id | `GET /v1/node-providers` |
 | The cloud's nodes | `GET /v1/nodes?provider[eq]=…` (up to 2,000) |
 | Paths to the matched rows | `GET /v1/paths?destination_id[in]=…`, 50 rows a call |
+| Path ids for the card | `GET /v1/path-providers` |
+| Paths into the scope | `GET /v1/paths?provider[eq]=…&privilege[gte]=8`, for the cloud's provider and `cross_domain` |
 | Names of sources from other providers | `GET /v1/nodes?id[in]=…` |
 | An explanation | `POST /v1/ai-explanations` with the `path_id` |
 
@@ -76,7 +102,7 @@ section and set of rows.
   node property holds each cloud's id, so a later change can match by id instead.
 - Insights' provider ids are not documented; the cloud's provider is the one whose id
   contains `aws`, `gcp` or `google_cloud`, or `entra`, `azure` or `aad`.
-- Only paths **to** a row. Insights' paths into the scope that are not a row are the next
-  step.
+- "Into admin" is Insights' privilege of 8 or more, not a judgement of the destination's
+  role.
 - Nothing has run against a real Insights site. The calls follow Insights' API reference and
   are tested against fakes.

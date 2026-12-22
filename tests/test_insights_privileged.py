@@ -52,6 +52,11 @@ NODES = [
     # Two of these, both tied to the account: still ambiguous, never the first one.
     {"id": _id(7), "display_name": "Twin", "provider": "aws_iam", "workspace_scope": ACCOUNT},
     {"id": _id(8), "display_name": "Twin", "provider": "aws_iam", "workspace_scope": ACCOUNT},
+    # Not rows: reached only by the paths into the scope.
+    {"id": _id(9), "display_name": "SecretsAdmin", "provider": "aws_iam", "type": "role",
+     "workspace_scope": ACCOUNT},
+    {"id": _id(10), "display_name": "OtherAcctAdmin", "provider": "aws_iam", "type": "role",
+     "workspace_scope": "999999999999"},
 ]
 EDGE = {"id": _id(90), "source_id": _id(6), "destination_id": _id(1), "provider": "aws_iam",
         "type": "can_update_trust", "display_name": "Can edit trust policy",
@@ -72,16 +77,40 @@ PATHS = [
      "current_version_timestamp": "2026-12-21T00:00:00Z",
      "subgraph": {"nodes": [], "edges": [XEDGE]}},
 ]
+def _out(n, dest, provider="aws_iam", priv=9, esc=False, lat=False, cross=False, src=6):
+    return {"id": _id(n), "source_id": _id(src), "destination_id": _id(dest), "privilege": priv,
+            "privilege_escalation": esc, "lateral_movement": lat, "cross_provider": cross,
+            "truncated": False, "type": "admin", "provider": provider,
+            "current_version_timestamp": "2026-12-22T00:00:00Z", "subgraph": {"nodes": [], "edges": []}}
+
+
+OUTSIDE = {
+    "aws_iam": [
+        _out(80, 9, esc=True),                 # kept: into the scope, not a row
+        _out(81, 1, esc=True),                 # a row (AdminRole): already shown
+        _out(82, 9, priv=9.5),                 # no escalation, lateral or cross-provider
+        _out(83, 10, esc=True),                # another account's node: unconfirmed
+        _out(84, 70, esc=True),                # an Entra node: not this section's scope
+    ],
+    # From a node no row's path names: its name needs its own lookup.
+    "cross_domain": [_out(85, 9, provider="cross_domain", lat=True, cross=True, src=71, priv=8)],
+}
+
 ENTRA_NODE = {"id": _id(70), "display_name": "Ops Group", "provider": "entra_id", "type": "group"}
+ENTRA_NODE_2 = {"id": _id(71), "display_name": "Contractors", "provider": "entra_id",
+                "type": "group"}
 
 
 class _Insights:
-    def __init__(self, fail=None, providers=None, node_pages=1, path_pages=1):
+    def __init__(self, fail=None, providers=None, node_pages=1, path_pages=1,
+                 path_providers=None, outside_pages=1):
         self.calls, self.fail = [], fail
         self.providers = providers if providers is not None else [{"id": "aws_iam"},
                                                                   {"id": "entra_id"},
                                                                   {"id": "gcp_iam"}]
-        self.node_pages, self.path_pages = node_pages, path_pages
+        self.node_pages, self.path_pages, self.outside_pages = node_pages, path_pages, outside_pages
+        self.path_providers = path_providers if path_providers is not None else [
+            {"id": "aws_iam"}, {"id": "cross_domain"}, {"id": "entra_id"}]
 
     async def __call__(self, path, params):
         params = list(params or [])
@@ -91,9 +120,18 @@ class _Insights:
             raise InsightsError("Insights refused (HTTP 403 feature_disabled).")
         if path == "/v1/node-providers":
             return {"items": self.providers, "next_page_token": None}
+        if path == "/v1/path-providers":
+            return {"items": self.path_providers, "next_page_token": None}
+        if path == "/v1/paths" and "provider[eq]" in q:
+            assert q["privilege[gte]"] == str(ip.OUTSIDE_MIN_PRIVILEGE)
+            assert q["provider[eq]"] in ("aws_iam", "cross_domain"), "only this section's provider"
+            page = int(q.get("page_token") or 1)
+            return {"items": OUTSIDE.get(q["provider[eq]"], []) if page == 1 else [],
+                    "next_page_token": str(page + 1) if page < self.outside_pages else None}
         if path == "/v1/nodes" and "id[in]" in q:
             ids = q["id[in]"].split(",")
-            return {"items": [n for n in [ENTRA_NODE] if n["id"] in ids], "next_page_token": None}
+            return {"items": [n for n in [ENTRA_NODE, ENTRA_NODE_2] if n["id"] in ids],
+                    "next_page_token": None}
         if path == "/v1/nodes":
             assert q["provider[eq]"] == "aws_iam"
             page = int(q.get("page_token") or 1)
@@ -139,7 +177,8 @@ def test_paths_to_a_row_with_their_steps_and_flags():
     assert second["source"] == "Ops Group" and second["truncated"]
     assert out["rows"]["alice"]["count"] == 0
     # One paths call for both destinations.
-    paths_calls = [p for path, p in fake.calls if path == "/v1/paths"]
+    paths_calls = [p for path, p in fake.calls if path == "/v1/paths"
+                   and "destination_id[in]" in dict(p)]
     assert len(paths_calls) == 1
     assert dict(paths_calls[0])["destination_id[in]"] == f"{_id(1)},{_id(3)}"
 
@@ -149,7 +188,8 @@ def test_destinations_are_batched():
     try:
         ip.BATCH = 1
         _, fake = _read(["AdminRole", "alice", "dev-user"])
-        assert len([1 for path, _ in fake.calls if path == "/v1/paths"]) == 3
+        assert len([1 for path, p in fake.calls if path == "/v1/paths"
+                    and "destination_id[in]" in dict(p)]) == 3
     finally:
         ip.BATCH = saved
 
@@ -200,7 +240,54 @@ def test_bad_section_and_no_names():
     except ValueError:
         pass
     out, fake = _read([])
-    assert out["state"] == "ok" and out["asked"] == 0 and fake.calls == []
+    assert out["state"] == "ok" and out["asked"] == 0 and out["rows"] == {}
+    # With no rows there is still a scope to look into.
+    # With no rows, AdminRole is not a row either, so its path counts too.
+    assert out["outside"]["state"] == "ok" and out["outside"]["count"] == 3
+
+
+# ── paths into the scope that are not a row ────────────────────────────────────
+
+def test_paths_into_the_scope_that_are_not_rows():
+    out, fake = _read(["AdminRole", "alice"])
+    o = out["outside"]
+    assert o["state"] == "ok" and o["min_privilege"] == ip.OUTSIDE_MIN_PRIVILEGE
+    # 80 (escalation into SecretsAdmin) and 85 (cross-provider into it); not 81 (a row),
+    # 82 (no flag), 83 (another account) or 84 (not this provider's node).
+    assert [p["id"] for p in o["items"]] == [_id(80), _id(85)] and o["count"] == 2
+    assert o["unconfirmed"] == 1, "a node in another scope is counted, not shown"
+    first, second = o["items"]
+    assert first["destination"] == "SecretsAdmin" and first["source"] == "dev-user"
+    assert second["source"] == "Contractors" and second["cross_provider"]
+    assert not o["capped"]
+    capped, _ = _read(["AdminRole"], _Insights(outside_pages=ip.MAX_PATH_PAGES + 1))
+    assert capped["outside"]["capped"], "a capped list of paths into the scope is said"
+
+
+def test_a_site_with_one_scope_needs_no_scope_match():
+    saved = list(NODES)
+    try:
+        NODES[:] = [n for n in NODES if n["id"] not in (_id(2), _id(10))]
+        for n in NODES:
+            n.pop("workspace_scope", None)
+        out, _ = _read(["alice"], scope="")
+        assert [p["id"] for p in out["outside"]["items"]] == [_id(80), _id(81), _id(85)]
+        assert out["outside"]["unconfirmed"] == 0
+    finally:
+        NODES[:] = saved
+        for n in NODES:
+            if n["id"] in (_id(1), _id(7), _id(8), _id(9)):
+                n["workspace_scope"] = ACCOUNT if n["id"] != _id(1) else "ws-a"
+
+
+def test_a_refused_scope_read_leaves_the_rows_paths():
+    out, _ = _read(["AdminRole"], _Insights(fail="/v1/path-providers"))
+    assert out["state"] == "ok" and out["rows"]["adminrole"]["count"] == 2
+    assert out["outside"]["state"] == "error" and out["outside"]["items"] == []
+    out, _ = _read(["AdminRole"], _Insights(path_providers=[{"id": "okta"}]))
+    assert out["outside"]["state"] == "ok" and out["outside"]["count"] == 0
+    bad, _ = _read(["AdminRole"], _Insights(fail="/v1/nodes"))
+    assert bad["outside"]["state"] == "error", "an unread section leaves its scope unread"
 
 
 # ── explanations ───────────────────────────────────────────────────────────────
@@ -334,12 +421,17 @@ def test_the_flag_ships_off_and_the_page_asks_only_when_on():
     assert Settings.model_fields["insights_privileged_enabled"].default is False
     assert "insights_privileged_enabled" not in feature_flags._DERIVED["privileged_access_enabled"]
     tpl = _src("web_dashboard", "templates", "privileged_access", "_insights.html")
-    assert tpl.count("{% if insights_privileged_enabled %}") == 3
+    assert tpl.count("{% if insights_privileged_enabled %}") == 4
     assert "AI explanation from Insights" in tpl and "Matched by name" in tpl
     for part, call in (("_aws.html", "InsightsPA.load('aws'"), ("_gcp.html", "InsightsPA.load('gcp'"),
                        ("index.html", "InsightsPA.load('entra'")):
         src = _src("web_dashboard", "templates", "privileged_access", part)
         assert call in src and "{% if insights_privileged_enabled %}" in src, part
+    # The card for paths into the scope is in all three sections.
+    assert "Escalation paths into admin (from Insights)" in tpl
+    for part, call in (("_aws.html", "{{ outside() }}"), ("_gcp.html", "{{ outside() }}"),
+                       ("index.html", '{{ outside("d.ins") }}')):
+        assert call in _src("web_dashboard", "templates", "privileged_access", part), part
     # Explanations are asked for one path at a time, from the drawer only.
     page = _src("web_dashboard", "templates", "privileged_access", "index.html")
     assert "insights-privileged/explain" not in page

@@ -49,6 +49,10 @@ PATHS_PER_ROW = 20
 STEPS_PER_PATH = 12
 PRIMITIVES = 5
 _ID = re.compile(r"^[0-9a-f]{32}$")
+# Paths into the scope that are not a row: how high, and how many.
+OUTSIDE_MIN_PRIVILEGE = 8
+OUTSIDE_SHOWN = 50
+CROSS_DOMAIN = "cross_domain"
 
 
 def _obj(v) -> dict:
@@ -127,6 +131,7 @@ def path_row(p: dict, names: dict) -> dict:
     edges = [e for e in _obj(p.get("subgraph")).get("edges") or [] if isinstance(e, dict)]
     return {"id": str(p.get("id") or ""), "version": str(p.get("current_version_timestamp") or ""),
             "source": names.get(p.get("source_id"), "") or str(p.get("source_id") or ""),
+            "destination": names.get(p.get("destination_id"), "") or str(p.get("destination_id") or ""),
             "privilege": p.get("privilege"), "category": str(p.get("privilege_category") or ""),
             "type": str(p.get("type") or ""), "provider": str(p.get("provider") or ""),
             "escalation": p.get("privilege_escalation") is True,
@@ -142,12 +147,60 @@ def _order(p: dict) -> tuple:
             not p["escalation"], p["source"].lower())
 
 
+def outside_part(state="ok", detail="", items=None, count=0, capped=False,
+                 unconfirmed=0) -> dict:
+    """Insights' paths into the section's scope whose destination is not one of its rows."""
+    return {"state": state, "detail": detail, "items": items or [], "count": count,
+            "capped": capped, "unconfirmed": unconfirmed,
+            "min_privilege": OUTSIDE_MIN_PRIVILEGE}
+
+
 def result(state="ok", detail="", provider="", rows=None, unmatched=None, ambiguous=None,
-           capped=False, asked=0) -> dict:
+           capped=False, asked=0, outside=None) -> dict:
     rows = rows or {}
+    if outside is None:
+        outside = outside_part("unchecked" if state == "ok" else state, detail)
     return {"state": state, "detail": detail, "provider": provider, "matched_by": "name",
             "asked": asked, "matched": len(rows), "rows": rows,
-            "unmatched": unmatched or [], "ambiguous": ambiguous or [], "capped": capped}
+            "unmatched": unmatched or [], "ambiguous": ambiguous or [], "capped": capped,
+            "outside": outside}
+
+
+def in_scope(node: dict, scope: str, scopes: set) -> bool:
+    """Whether a destination node is in the section's scope: its scope or properties name
+    it, or every node of the provider is in one workspace scope (so there is no other)."""
+    return _scoped(node, scope) or len(scopes) <= 1
+
+
+async def _outside(get, section: str, scope: str, index: dict, rows: set) -> tuple:
+    """``(raw paths, capped, unconfirmed)``: escalation, lateral or cross-provider paths of
+    privilege OUTSIDE_MIN_PRIVILEGE or more in the section's own provider and across
+    providers, whose destination is a node of the section's scope and not a row."""
+    providers, _ = await _paged(get, "/v1/path-providers", [("page_size", "100")], 5)
+    ids = [p for p in (provider_for(section, providers),) if p]
+    if any(_obj(p).get("id") == CROSS_DOMAIN for p in providers):
+        ids.append(CROSS_DOMAIN)
+    scopes = {str(n.get("workspace_scope") or "") for n in index.values()} - {""}
+    kept, capped, unconfirmed, seen = [], False, 0, set()
+    for pid in ids:
+        got, more = await _paged(get, "/v1/paths", [
+            ("provider[eq]", pid), ("privilege[gte]", str(OUTSIDE_MIN_PRIVILEGE)),
+            ("sort", "privilege"), ("sort_direction", "desc"), ("page_size", "100")],
+            MAX_PATH_PAGES)
+        capped = capped or more
+        for p in got:
+            dest = index.get(p.get("destination_id"))
+            if p.get("id") in seen or dest is None or dest["id"] in rows:
+                continue
+            if not (p.get("privilege_escalation") is True or p.get("lateral_movement") is True
+                    or p.get("cross_provider") is True):
+                continue
+            if not in_scope(dest, scope, scopes):
+                unconfirmed += 1
+                continue
+            seen.add(p.get("id"))
+            kept.append(p)
+    return kept, capped, unconfirmed
 
 
 async def read(section: str, scope: str, names: list, *, get=None) -> dict:
@@ -161,8 +214,6 @@ async def read(section: str, scope: str, names: list, *, get=None) -> dict:
             return result("not_configured", "Insights is not configured (Settings → "
                           "Integrations → Insights), so no path was read.", asked=len(names))
         get = ins.get
-    if not names:
-        return result(asked=0)
     try:
         providers, _ = await _paged(get, "/v1/node-providers", [("page_size", "100")], 5)
         provider = provider_for(section, providers)
@@ -184,9 +235,19 @@ async def read(section: str, scope: str, names: list, *, get=None) -> dict:
             capped = capped or more
             for p in got:
                 by_dest.setdefault(p.get("destination_id"), []).append(p)
+        # Paths into the scope that are not a row are their own part: a failure there
+        # leaves the rows' paths.
+        index = {n["id"]: n for n in nodes if n.get("id")}
+        try:
+            raw_out, out_capped, unconfirmed = await _outside(
+                get, section, scope, index, {n["id"] for n in matched.values()})
+            out_state, out_detail = "ok", ""
+        except ins.InsightsError as exc:
+            logger.info("Insights paths into the %s scope failed: %s", section, exc)
+            raw_out, out_capped, unconfirmed, out_state, out_detail = [], False, 0, "error", str(exc)
         # Name the sources and steps that are not in this provider's index (cross-provider).
         unknown: set = set()
-        for paths in by_dest.values():
+        for paths in list(by_dest.values()) + [raw_out]:
             for p in paths:
                 unknown.add(p.get("source_id"))
                 for e in _obj(p.get("subgraph")).get("edges") or []:
@@ -214,7 +275,10 @@ async def read(section: str, scope: str, names: list, *, get=None) -> dict:
                      "lateral": any(p["lateral"] for p in paths),
                      "cross_provider": any(p["cross_provider"] for p in paths),
                      "paths": paths[:PATHS_PER_ROW]}
-    return result("ok", "", provider, rows, unmatched, ambiguous, capped, len(names))
+    items = sorted((path_row(p, names_by_id) for p in raw_out), key=_order)
+    outside = outside_part(out_state, out_detail, items[:OUTSIDE_SHOWN], len(items), out_capped,
+                           unconfirmed)
+    return result("ok", "", provider, rows, unmatched, ambiguous, capped, len(names), outside)
 
 
 # ── the AI explanation of one path, on request ─────────────────────────────────

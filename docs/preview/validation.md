@@ -185,6 +185,9 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   - the section's Insights line: most rows matched by name, and the rest listed;
   - the admin role shows *Insights: N · escalation*, and opening it lists a path from that
     user, with a step naming the permission.
+- **Also set up:** a second admin role that no IAM user is listed for, which the same IAM
+  user can reach through `iam:PassRole`. Expect it under **Escalation paths into admin
+  (from Insights)** on the AWS section, not as a badge.
 - **Then:** press **Explain**. The explanation appears under the path. Press it again after
   a reload: it says *saved earlier* (no budget spent).
 - **Write down**, for one node of each cloud, the `properties` keys Insights returns
