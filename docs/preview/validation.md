@@ -120,6 +120,12 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   - AWS: write down **what Entitle created**: an IAM user policy, a group membership, a role
     or an IAM Identity Center assignment. Only the first two can be labelled on this section.
   - Both sections' Entitle line counts the grant, and *Held now* goes up by one.
+- **Then, risky users:** with Entitle's Insights integration on, find a user Entitle shows as
+  *Risky* in Pathfinder, and grant them a privileged role through Entitle. Expect them under
+  **Risky users (from Insights)** with the same risk and sensitivity Entitle shows, the role
+  listed, and the *Risky users holding privileged access* card counting them. Write down
+  whether `risk` and `sensitivity` came back on `GET /public/v1/users` with an API token, or
+  only through Pathfinder.
 - **Then:** revoke the token's admin rights. The section says **Not read**, not empty, and the
   AWS and GCP sections say Entitle was not checked.
 - **Broken if:** an integration is missing because its application name did not match (write

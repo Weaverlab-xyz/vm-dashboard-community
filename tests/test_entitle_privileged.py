@@ -79,7 +79,25 @@ PERMS = {
     AWS: [_perm("alice@example.test", "a1", "AdministratorAccess"),
           _perm("bob@example.test", "a1", "AdministratorAccess", types=("external",))],
     GCP: [_perm("carol@example.test", "g1", "Owner", ext="roles/owner")],
+    # The account's email in another case than the user's.
+    AZ: [_perm("Frank@Example.TEST", "z1", "Global Administrator", types=("policy",))],
 }
+
+def _user(email, risk=None, sensitivity=None, given="", family=""):
+    return {"id": "u-" + email, "givenName": given, "familyName": family, "email": email,
+            "createdAt": "2026-01-01T00:00:00.000Z", "managerIds": [], "risk": risk,
+            "sensitivity": sensitivity}
+
+
+USERS = [
+    _user("alice@example.test", 4, 3, "Alice", "Admin"),  # holds AdministratorAccess (jit)
+    _user("bob@example.test", 3, 2),                      # holds it only as "external"
+    _user("carol@example.test", 2, 4),                    # holds Owner, but not risky
+    _user("dave@example.test", 4),                        # risky, holds nothing
+    _user("frank@example.test", 3),                       # holds Global Administrator
+    _user("erin@example.test"),                           # not assessed
+    _user("ALICE.ALT@EXAMPLE.TEST", True),                # a bool is not a rating
+]
 
 POLICY = {"result": {
     "id": "pol-1", "number": 7, "sortOrder": 1,
@@ -106,8 +124,9 @@ def _cfg(key):
 
 
 class _Entitle:
-    def __init__(self, fail=None):
+    def __init__(self, fail=None, users=None):
         self.fail, self.calls = fail or set(), []
+        self.users = USERS if users is None else users
 
     def __call__(self, request):
         assert request.method == "GET", "the Entitle read must be GET only"
@@ -129,6 +148,8 @@ class _Entitle:
             return httpx.Response(200, json=POLICY)
         if path == "/public/v1/policies/pol-2":
             return httpx.Response(200, json=QUIET_POLICY)
+        if path == "/public/v1/users":
+            return httpx.Response(200, json={"result": self.users})
         raise AssertionError(f"unexpected Entitle call {path}")
 
 
@@ -215,6 +236,65 @@ def test_a_refused_policy_read_leaves_the_catalogue_and_unchecks_only_its_card()
     assert body["state"] == "ok" and body["policies_state"] == "error" and body["roles"]
     assert [u["id"] for u in body["unchecked"]] == ["policy_privileged"]
     assert _finding(body, "auto_approved_privileged")
+
+
+# ── risky users, from Insights through Entitle ────────────────────────────────
+
+def test_risky_users_are_rated_by_insights_and_holders_come_first():
+    body, entitle = _read()
+    u = body["users"]
+    assert u["state"] == "ok" and u["threshold"] == 3 and u["users"] == len(USERS)
+    assert u["assessed"] == 5, "five users carry a rating; null and a bool do not"
+    # Holders first, then by risk, then by sensitivity: frank (risk 3, a holder) before
+    # dave (risk 4, none).
+    assert [r["email"] for r in u["risky"]] == ["alice@example.test", "frank@example.test",
+                                                "dave@example.test", "bob@example.test"]
+    alice, frank, dave, bob = u["risky"]
+    assert frank["holds"] == [{"integration": "Contoso Entra", "role": "Global Administrator",
+                               "types": ["policy"]}], "matched by email whatever its case"
+    assert alice["name"] == "Alice Admin" and alice["risk"] == 4 and alice["sensitivity"] == 3
+    assert alice["holds"] == [{"integration": "Prod AWS", "role": "AdministratorAccess",
+                               "types": ["jit"]}]
+    assert bob["holds"] == [], "a grant Entitle only reports (external) is not Entitle's"
+    assert dave["name"] == "dave@example.test" and u["count"] == 4
+    assert ("/public/v1/users", "") in entitle.calls
+
+
+def test_a_risky_user_holding_privileged_access_is_a_finding():
+    body, _ = _read()
+    f = _finding(body, "risky_privileged")
+    assert f["severity"] == "high" and f["count"] == 2
+    assert f["examples"] == ["Alice Admin (risk 4): Prod AWS: AdministratorAccess",
+                             "frank@example.test (risk 3): Contoso Entra: Global Administrator"]
+    quiet, _ = _read(_Entitle(users=[_user("dave@example.test", 4)]))
+    assert _finding(quiet, "risky_privileged") is None
+    assert quiet["users"]["count"] == 1
+
+
+def test_no_rating_at_all_says_the_integration_may_be_off():
+    body, _ = _read(_Entitle(users=[_user("a@example.test"), _user("b@example.test")]))
+    assert body["users"]["state"] == "unassessed" and "feature flag" in body["users"]["detail"]
+    assert {u["id"]: u["state"] for u in body["unchecked"]}["risky_privileged"] == "unassessed"
+    empty, _ = _read(_Entitle(users=[]))
+    assert empty["users"]["state"] == "ok" and empty["users"]["risky"] == []
+
+
+def test_a_refused_users_read_leaves_the_catalogue_and_unchecks_its_card():
+    body, _ = _read(_Entitle(fail={"/public/v1/users"}))
+    assert body["state"] == "ok" and body["roles"]
+    assert body["users"]["state"] == "error" and "internal detail" not in body["users"]["detail"]
+    assert {u["id"] for u in body["unchecked"]} == {"risky_privileged"}
+    assert _finding(body, "auto_approved_privileged"), "the other cards still count"
+    broken, _ = _read(_Entitle(fail={"/public/v1/integrations"}))
+    assert broken["users"]["state"] == "error"
+
+
+def test_a_cached_body_without_users_leaves_its_card_unchecked():
+    body, _ = _read()
+    body.pop("users")
+    found, unchecked = ep.findings(body)
+    assert "risky_privileged" not in {f["id"] for f in found}
+    assert "risky_privileged" in {u["id"] for u in unchecked}
 
 
 def test_name_judgements():
@@ -335,6 +415,7 @@ def test_the_flag_ships_off_joins_the_page_and_has_a_card():
     tpl = _src("web_dashboard", "templates", "privileged_access", "_entitle.html")
     assert "/api/entitle-privileged" in tpl and "@click=\"load()\"" in tpl
     assert "API.post" not in tpl and "API.delete" not in tpl
+    assert "Risky users (from Insights)" in tpl and "data.users.risky" in tpl
 
 
 if __name__ == "__main__":

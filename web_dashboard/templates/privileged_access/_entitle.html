@@ -133,6 +133,56 @@
           </table>
         </div>
       </section>
+
+      <template x-if="data.users">
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+          <h3 class="text-sm font-semibold text-gray-800">Risky users (from Insights)</h3>
+          <span x-show="data.users.state === 'ok'" class="text-xs text-gray-500"
+                x-text="data.users.count"></span>
+        </div>
+          <div>
+            <p x-show="data.users.state === 'ok'" class="px-4 pt-3 text-xs text-gray-500"
+               x-text="'Users Insights rates risk ' + data.users.threshold + ' or 4 (high or critical): the highest severity among their open detections. ' + data.users.assessed + ' of ' + data.users.users + ' Entitle users carry a rating. Those holding a privileged role through Entitle now come first.' + (data.users.truncated ? ' Entitle\'s user list was capped.' : '')"></p>
+            <p x-show="data.users.state !== 'ok'" class="px-4 py-4 text-sm text-amber-800"
+               x-text="data.users.state === 'unassessed' ? data.users.detail : 'Entitle\'s users were not read, so risky users are not shown. ' + data.users.detail"></p>
+            <p x-show="data.users.state === 'ok' && !data.users.risky.length" class="px-4 py-4 text-sm text-gray-500">
+              No user is rated risky.
+            </p>
+            <div x-show="data.users.state === 'ok' && data.users.risky.length" class="overflow-x-auto">
+              <table class="min-w-full text-sm">
+                <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                  <tr>
+                    <th class="text-left px-4 py-2">User</th>
+                    <th class="text-left px-4 py-2">Risk</th>
+                    <th class="text-left px-4 py-2">Sensitivity</th>
+                    <th class="text-left px-4 py-2">Privileged roles held through Entitle now</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                  <template x-for="u in data.users.risky" :key="u.email">
+                    <tr>
+                      <td class="px-4 py-2">
+                        <span x-text="u.name"></span>
+                        <span x-show="u.name !== u.email" class="block text-xs text-gray-400 break-all" x-text="u.email"></span>
+                      </td>
+                      <td class="px-4 py-2 font-medium" :class="u.risk >= 4 ? 'text-red-700' : 'text-amber-700'"
+                          x-text="u.risk + (u.risk >= 4 ? ' · critical' : ' · high')"></td>
+                      <td class="px-4 py-2 text-gray-600" x-text="u.sensitivity ?? '—'"></td>
+                      <td class="px-4 py-2">
+                        <span x-show="!u.holds.length" class="text-gray-500">None</span>
+                        <template x-for="h in u.holds" :key="h.integration + h.role">
+                          <span class="block text-red-700" x-text="h.role + ' · ' + h.integration + ' (' + h.types.join(', ') + ')'"></span>
+                        </template>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </div>
+      </section>
+      </template>
     </div>
   </template>
 </section>
@@ -142,7 +192,7 @@ function entitlePrivileged() {
   return {
     loading: false, loaded: false, error: '', privilegedOnly: true,
     data: { state: '', detail: '', integrations: [], roles: [], policies: [],
-            policies_state: '', truncated: false, findings: [], unchecked: [] },
+            policies_state: '', truncated: false, findings: [], unchecked: [], users: null },
 
     init() { this.load(); },
 
