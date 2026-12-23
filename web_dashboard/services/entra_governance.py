@@ -141,6 +141,10 @@ def _principal(p: dict) -> dict:
     return {"principal_id": p.get("id") or "",
             "principal": p.get("displayName") or p.get("id") or "",
             "principal_login": p.get("userPrincipalName") or p.get("appId") or "",
+            # A user's mail, which Graph returns on the expanded principal by default. It
+            # differs from the UPN for guests (alice_example.com#EXT#@tenant) and wherever
+            # sign-in names are not addresses; Entitle and Insights know people by email.
+            "principal_mail": p.get("mail") or "",
             "principal_type": _PRINCIPAL_KINDS.get(kind, kind or "unknown")}
 
 

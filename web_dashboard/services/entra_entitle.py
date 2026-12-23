@@ -115,7 +115,8 @@ async def read(integration_id: str, integration_name: str = "", *, cfg=None, tp=
 
 def _match(row: dict, perms: list) -> list:
     """The Entitle types granting this assignment: same person and same role."""
-    who = {_low(row.get("principal_id")), _low(row.get("principal_login"))} - {""}
+    who = {_low(row.get("principal_id")), _low(row.get("principal_login")),
+           _low(row.get("principal_mail"))} - {""}
     role = {_low(row.get("role_id")), _low(row.get("role"))} - {""}
     types: set = set()
     for p in perms:
