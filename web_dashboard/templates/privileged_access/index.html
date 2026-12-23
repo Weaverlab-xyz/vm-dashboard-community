@@ -96,7 +96,7 @@
           {{ outside("d.ins") }}
           <p x-show="(d.read.unchecked || []).length" class="mb-4 text-xs text-gray-500"
              x-text="'Not checked, because its section was not read: ' + (d.read.unchecked || []).map(u => u.label).join('; ') + '.'"></p>
-          <template x-for="sec in sections" :key="sec.key">
+          <template x-for="sec in sections.filter(s => d.read[s.key])" :key="sec.key">
             <section class="bg-white border border-gray-200 rounded-lg mb-6">
               <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
                 <h3 class="text-sm font-semibold text-gray-800" x-text="sec.title"></h3>
@@ -120,7 +120,7 @@
               <p x-show="d.read[sec.key].state === 'ok' && !d.read[sec.key].items.length"
                  class="px-4 py-4 text-sm text-gray-500">None.</p>
 
-              <template x-if="sec.key !== 'policies' && d.read[sec.key].state === 'ok' && d.read[sec.key].items.length">
+              <template x-if="(sec.key === 'active' || sec.key === 'eligible') && d.read[sec.key].state === 'ok' && d.read[sec.key].items.length">
               <div class="overflow-x-auto">
                 <table class="min-w-full text-sm">
                   <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
@@ -190,6 +190,34 @@
                 </table>
               </div>
               </template>
+
+              <template x-if="sec.key === 'graph_grants' && d.read.graph_grants.state === 'ok' && d.read.graph_grants.items.length">
+              <div class="overflow-x-auto">
+                <table class="min-w-full text-sm">
+                  <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                    <tr>
+                      <th class="text-left px-4 py-2">App or principal</th>
+                      <th class="text-left px-4 py-2">Graph permission</th>
+                      <th class="text-left px-4 py-2">What it allows</th>
+                      <th class="text-left px-4 py-2">Since</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <template x-for="g in d.read.graph_grants.items" :key="g.principal_id + g.permission">
+                      <tr>
+                        <td class="px-4 py-2">
+                          <span x-text="g.principal"></span>
+                          <span class="block text-xs text-gray-400" x-text="g.principal_type"></span>
+                        </td>
+                        <td class="px-4 py-2 font-mono text-xs text-red-700" x-text="g.permission"></td>
+                        <td class="px-4 py-2 text-gray-600" x-text="g.why"></td>
+                        <td class="px-4 py-2 text-gray-600" x-text="g.since ? g.since.slice(0, 10) : '—'"></td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+              </template>
             </section>
           </template>
         </div>
@@ -235,6 +263,7 @@ function entraGovernancePage() {
       { key: 'active', title: 'Active role assignments' },
       { key: 'eligible', title: 'Eligible role assignments (PIM)' },
       { key: 'policies', title: 'Conditional Access policies' },
+      { key: 'graph_grants', title: 'Graph permissions that can grant privilege' },
     ],
 
     init() { this.load(); },
@@ -265,7 +294,7 @@ function entraGovernancePage() {
         const names = [];
         for (const sec of this.sections) {
           const part = d.read[sec.key];
-          if (sec.key !== 'policies' && part && part.state === 'ok') names.push(...part.items.map(a => a.principal));
+          if ((sec.key === 'active' || sec.key === 'eligible') && part && part.state === 'ok') names.push(...part.items.map(a => a.principal));
         }
         d.ins = await InsightsPA.load('entra', d.tenant_id, names);
       }

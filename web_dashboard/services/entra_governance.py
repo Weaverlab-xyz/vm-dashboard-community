@@ -10,10 +10,14 @@ through the directory's own Graph sign-in (``directory_idp.entra.auth_header``):
   activate a role through PIM, and until when.
 * **Conditional Access** policies — name, state (on, off, report-only) and a summary of
   who and what each covers and what it requires.
+* **Graph permissions that can grant privilege** — the service principals holding a
+  Microsoft Graph *application* permission that lets them give themselves any role
+  (:data:`SELF_GRANT`), from the Graph service principal's ``appRoleAssignedTo``.
 
 Graph application permissions, admin-consented on the directory's app (or on the
 dashboard's Azure identity for ``dashboard_azure``): ``RoleManagement.Read.Directory``
-for the two role reads and the role names, ``Policy.Read.All`` for the policies. The
+for the two role reads and the role names, ``Policy.Read.All`` for the policies,
+``Application.Read.All`` for the Graph permission holders. The
 names of the users and groups a policy includes or excludes come from ``User.Read.All``
 and ``Group.Read.All``, which a registered directory already has. Nothing here writes:
 every call is a GET.
@@ -39,6 +43,24 @@ _CA = f"{GRAPH_V1}/identity/conditionalAccess/policies"
 
 ROLE_PERMISSION = "RoleManagement.Read.Directory"
 POLICY_PERMISSION = "Policy.Read.All"
+APP_PERMISSION = "Application.Read.All"
+
+# Microsoft Graph's own app id, the same in every tenant.
+GRAPH_APP_ID = "00000003-0000-0000-c000-000000000000"
+# Graph application permissions that let the app holding them make itself (or anything)
+# privileged without a person: each is a documented path to Global Administrator.
+SELF_GRANT = {
+    "RoleManagement.ReadWrite.Directory":
+        "assigns any directory role, Global Administrator included",
+    "AppRoleAssignment.ReadWrite.All":
+        "grants any app any Graph permission, the ones on this list included",
+    "Application.ReadWrite.All":
+        "adds a credential to any app, then signs in as it",
+    "RoleAssignmentSchedule.ReadWrite.Directory":
+        "creates active PIM role assignments, Global Administrator included",
+    "RoleEligibilitySchedule.ReadWrite.Directory":
+        "makes any principal eligible for any role in PIM",
+}
 
 # Rows per part. Graph pages at 100 or so; a tenant past this is told the list was cut.
 MAX_ROWS = 2000
@@ -360,6 +382,46 @@ async def read_policies(header: str, roles: dict) -> dict:
     return part
 
 
+# ── Graph permissions that can grant privilege ─────────────────────────────────
+
+async def read_graph_grants(header: str) -> dict:
+    """The service principals holding a :data:`SELF_GRANT` Graph application permission,
+    one row per principal and permission. Delegated grants act only with a signed-in
+    user's own rights, so they are not listed."""
+    kw = {"label": "Microsoft Graph app permissions", "permission": APP_PERMISSION,
+          "licence": "service principals"}
+    sp = await _list(header, f"{GRAPH_V1}/servicePrincipals",
+                     {"$filter": f"appId eq '{GRAPH_APP_ID}'", "$select": "id,appRoles"}, **kw)
+    if sp["state"] != "ok":
+        return sp
+    if not sp["items"]:
+        return _part("error", "Graph has no Microsoft Graph service principal in this "
+                              "tenant, so its permission holders cannot be listed.")
+    graph = sp["items"][0]
+    wanted = {r.get("id"): r.get("value") for r in graph.get("appRoles") or []
+              if r.get("value") in SELF_GRANT}
+    part = await _list(header, f"{GRAPH_V1}/servicePrincipals/{graph.get('id')}/appRoleAssignedTo",
+                       {"$select": "principalId,principalDisplayName,principalType,appRoleId,"
+                                   "createdDateTime"}, **kw)
+    if part["state"] != "ok":
+        return part
+    rows = []
+    for a in part["items"]:
+        value = wanted.get(a.get("appRoleId"))
+        if not value:
+            continue
+        rows.append({"principal_id": a.get("principalId") or "",
+                     "principal": a.get("principalDisplayName") or a.get("principalId") or "",
+                     # appRoleAssignment says "ServicePrincipal", "User", "Group".
+                     "principal_type": {k.lower(): v for k, v in _PRINCIPAL_KINDS.items()}.get(
+                         (a.get("principalType") or "").lower(),
+                         a.get("principalType") or "unknown"),
+                     "permission": value, "why": SELF_GRANT[value],
+                     "since": a.get("createdDateTime") or ""})
+    part["items"] = sorted(rows, key=lambda r: (r["principal"].lower(), r["permission"]))
+    return part
+
+
 # ── findings ───────────────────────────────────────────────────────────────────
 
 # An emergency ("break-glass") account, by its name: there is no Graph property for it.
@@ -382,6 +444,12 @@ FINDINGS = (
      "Conditional Access policies in report-only mode",
      "Report-only logs what the policy would do and enforces nothing. Turn it on, or "
      "delete it if it is no longer wanted."),
+    ("self_grant", "graph_grants", "high",
+     "Apps that can grant themselves any role",
+     "Each holds a Microsoft Graph application permission that makes any principal "
+     "privileged without a person, Global Administrator included, so a leaked secret or "
+     "certificate of that app is a tenant takeover. Remove the permission, or replace it "
+     "with a narrower one, and check who can manage the app's credentials."),
     ("break_glass_excluded", "policies", "info",
      "Enforced policies that exclude a break-glass account",
      "Expected for emergency access accounts. Confirm each is one, that it is monitored, "
@@ -399,6 +467,9 @@ def _hits(fid: str, body: dict) -> list:
                 if r["privileged"] is True and r["permanent"]
                 and r["assignment_type"] != "Activated" and not r.get("entitle")
                 and not is_break_glass(r["principal"], r["principal_login"])]
+    if fid == "self_grant":
+        return sorted({f"{r['principal']} — {r['permission']}"
+                       for r in body["graph_grants"]["items"]})
     if fid == "report_only":
         return [p["name"] for p in body["policies"]["items"] if p["state"] == "report_only"]
     out = []
@@ -414,8 +485,10 @@ def findings(body: dict) -> tuple:
     listed; a refused or unlicensed part makes it *unchecked*, never zero."""
     found, unchecked = [], []
     for fid, part, severity, label, hint in FINDINGS:
-        if body[part]["state"] != "ok":
-            unchecked.append({"id": fid, "label": label, "state": body[part]["state"]})
+        # A body from before a part existed (a cached read) leaves its finding unchecked.
+        state = (body.get(part) or {}).get("state", "unchecked")
+        if state != "ok":
+            unchecked.append({"id": fid, "label": label, "state": state})
             continue
         hit = _hits(fid, body)
         if hit:
@@ -427,8 +500,11 @@ def findings(body: dict) -> tuple:
 async def read(header: str) -> dict:
     active, eligible, roles = await read_roles(header)
     policies = await read_policies(header, roles)
+    graph_grants = await read_graph_grants(header)
     body = {"active": active, "eligible": eligible, "policies": policies,
+            "graph_grants": graph_grants,
             "counts": {"active": len(active["items"]), "eligible": len(eligible["items"]),
-                       "policies": len(policies["items"])}}
+                       "policies": len(policies["items"]),
+                       "graph_grants": len(graph_grants["items"])}}
     body["findings"], body["unchecked"] = findings(body)
     return body

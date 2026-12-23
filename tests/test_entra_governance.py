@@ -119,6 +119,33 @@ def _policies():
     ]
 
 
+# Graph's own service principal: its app roles, by id, and who holds them.
+ROLE_RW, APPROLE_RW, APP_RW, USER_R = "r-rm-rw", "r-ar-rw", "r-app-rw", "r-user-r"
+
+
+def _graph_sp():
+    return [{"id": "graph-sp", "appRoles": [
+        {"id": ROLE_RW, "value": "RoleManagement.ReadWrite.Directory"},
+        {"id": APPROLE_RW, "value": "AppRoleAssignment.ReadWrite.All"},
+        {"id": APP_RW, "value": "Application.ReadWrite.All"},
+        {"id": USER_R, "value": "User.Read.All"}]}]
+
+
+def _holders():
+    return [
+        {"principalId": "sp-1", "principalDisplayName": "deploy-bot",
+         "principalType": "ServicePrincipal", "appRoleId": ROLE_RW,
+         "createdDateTime": "2026-03-01T00:00:00Z"},
+        {"principalId": "sp-2", "principalDisplayName": "ci-app",
+         "principalType": "ServicePrincipal", "appRoleId": APP_RW},
+        {"principalId": "sp-2", "principalDisplayName": "ci-app",
+         "principalType": "ServicePrincipal", "appRoleId": APPROLE_RW},
+        # A read-only permission is not listed.
+        {"principalId": "sp-3", "principalDisplayName": "directory-sync",
+         "principalType": "ServicePrincipal", "appRoleId": USER_R},
+    ]
+
+
 class _Graph:
     """Graph v1.0, enough of it. ``status`` maps a path suffix to (code, error body)."""
 
@@ -128,6 +155,8 @@ class _Graph:
             "roleAssignmentScheduleInstances": _active(),
             "roleEligibilityScheduleInstances": _eligible(),
             "policies": _policies(),
+            "servicePrincipals": _graph_sp(),
+            "appRoleAssignedTo": _holders(),
         }
         self.data.update(kw.pop("data", {}))
         self.status = kw.pop("status", {})
@@ -190,7 +219,7 @@ def test_active_assignments_name_role_principal_and_permanence():
     assert bot["assignment_type"] == "Activated" and bot["member_type"] == "Group"
     assert not bot["permanent"] and bot["end"].startswith("2026-12-21")
     assert bob["privileged"] is False and alice["scope"] == "/"
-    assert out["counts"] == {"active": 3, "eligible": 1, "policies": 3}
+    assert out["counts"] == {"active": 3, "eligible": 1, "policies": 3, "graph_grants": 3}
 
 
 def test_eligible_assignments_keep_unknown_privilege_as_none():
@@ -422,7 +451,7 @@ def test_findings_name_standing_admin_report_only_and_break_glass_exclusions():
     bg = f["break_glass_excluded"]
     assert bg["severity"] == "info" and bg["examples"] == ["Admins need MFA: Break glass"]
     assert [x["id"] for x in out["findings"]] == ["permanent_privileged", "report_only",
-                                                  "break_glass_excluded"]
+                                                  "self_grant", "break_glass_excluded"]
 
 
 def test_a_break_glass_account_holding_global_admin_is_not_a_finding():
@@ -450,12 +479,63 @@ def test_a_disabled_policy_excluding_break_glass_is_not_a_finding():
 def test_an_unread_part_makes_its_findings_unchecked_not_zero():
     g = _Graph(status={"policies": (403, {"code": "AccessDenied", "message": "nope"})})
     out = _run(g)
-    assert set(_by_id(out)) == {"permanent_privileged"}
+    assert set(_by_id(out)) == {"permanent_privileged", "self_grant"}
     assert {u["id"]: u["state"] for u in out["unchecked"]} == {
         "report_only": "no_permission", "break_glass_excluded": "no_permission"}
     g = _Graph(status={"roleDefinitions": (400, {"code": "x", "message": "needs a licence"})})
     out = _run(g)
     assert {u["id"] for u in out["unchecked"]} == {"permanent_privileged"}
+
+
+# ── Graph permissions that can grant privilege ─────────────────────────────────
+
+def test_graph_grants_list_self_granting_permissions_only():
+    g = _Graph()
+    part = _run(g)["graph_grants"]
+    assert part["state"] == "ok"
+    assert [(r["principal"], r["permission"]) for r in part["items"]] == [
+        ("ci-app", "AppRoleAssignment.ReadWrite.All"), ("ci-app", "Application.ReadWrite.All"),
+        ("deploy-bot", "RoleManagement.ReadWrite.Directory")]
+    bot = part["items"][2]
+    assert bot["principal_type"] == "service principal" and bot["since"].startswith("2026-03")
+    assert "Global Administrator" in bot["why"]
+    # The Graph service principal is found by its fixed app id, and only GETs are sent.
+    sp_call = next(u for m, u in g.calls if "/servicePrincipals?" in u)
+    assert "00000003-0000-0000-c000-000000000000" in sp_call
+    assert any("/servicePrincipals/graph-sp/appRoleAssignedTo" in u for _, u in g.calls)
+    assert {m for m, _ in g.calls} == {"GET"}
+
+
+def test_the_self_grant_finding_names_each_app_and_permission():
+    f = _by_id(_run(_Graph()))["self_grant"]
+    assert f["severity"] == "high" and f["count"] == 3
+    assert f["examples"][0] == "ci-app — AppRoleAssignment.ReadWrite.All"
+    assert "tenant takeover" in f["hint"]
+    none = _run(_Graph(data={"appRoleAssignedTo": _holders()[3:]}))
+    assert "self_grant" not in _by_id(none) and none["graph_grants"]["items"] == []
+
+
+def test_a_refused_graph_grants_read_is_unchecked_and_names_the_permission():
+    out = _run(_Graph(status={"servicePrincipals": (403, {"code": "Authorization_RequestDenied",
+                                                          "message": "denied"})}))
+    part = out["graph_grants"]
+    assert part["state"] == "no_permission" and "Application.Read.All" in part["detail"]
+    assert {u["id"]: u["state"] for u in out["unchecked"]} == {"self_grant": "no_permission"}
+    assert out["active"]["state"] == "ok", "the other parts are still read"
+    out = _run(_Graph(status={"appRoleAssignedTo": (403, {"code": "x", "message": "no"})}))
+    assert out["graph_grants"]["state"] == "no_permission"
+    out = _run(_Graph(data={"servicePrincipals": []}))
+    assert out["graph_grants"]["state"] == "error" and "Microsoft Graph" in \
+        out["graph_grants"]["detail"]
+
+
+def test_a_cached_body_without_the_part_leaves_its_finding_unchecked():
+    body = _run(_Graph())
+    body.pop("graph_grants")
+    found, unchecked = eg.findings(body)
+    assert "self_grant" not in {f["id"] for f in found}
+    assert {"id": "self_grant", "label": "Apps that can grant themselves any role",
+            "state": "unchecked"} in unchecked
 
 
 def test_examples_are_capped_and_the_count_is_not():
@@ -490,7 +570,8 @@ def test_the_entra_provider_exposes_governance_for_directory_idp_call():
         out = asyncio.run(entra.governance(None, HEADER))
     finally:
         base.transport = None
-    assert set(out) == {"active", "eligible", "policies", "counts", "findings", "unchecked"}
+    assert set(out) == {"active", "eligible", "policies", "graph_grants", "counts", "findings",
+                        "unchecked"}
 
 
 class _Row:
