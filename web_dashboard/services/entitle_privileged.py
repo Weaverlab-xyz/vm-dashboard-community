@@ -113,11 +113,14 @@ def _policy_row(body: dict, clouds: dict) -> dict:
 
 
 def users_part(state="unchecked", detail="", risky=None, count=0, assessed=0, users=0,
-               truncated=False) -> dict:
-    """Users Insights rates risky, each with the privileged roles they hold through Entitle."""
+               truncated=False, ratings=None) -> dict:
+    """Users Insights rates risky, each with the privileged roles they hold through Entitle.
+
+    ``risky`` is the table (holders first, capped); ``ratings`` is every risky user by
+    lowercased email, uncapped, for the risk badges on the other sections' rows."""
     return {"state": state, "detail": detail, "risky": risky or [], "count": count,
             "assessed": assessed, "users": users, "truncated": truncated,
-            "threshold": RISKY}
+            "threshold": RISKY, "ratings": ratings or {}}
 
 
 def _rating(v):
@@ -151,7 +154,10 @@ def risky_users(users: list, held: list) -> dict:
                           f"{len(users)} users. Its Insights integration may be off for this "
                           "organization: it needs both on the same Pathfinder organization, and "
                           "a feature flag Entitle turns on.", users=len(users))
-    return users_part("ok", "", rows[:SHOWN_RISKY], len(rows), assessed, len(users))
+    ratings = {_low(r["email"]): {"risk": r["risk"], "sensitivity": r["sensitivity"]}
+               for r in rows if r["email"]}
+    return users_part("ok", "", rows[:SHOWN_RISKY], len(rows), assessed, len(users),
+                      ratings=ratings)
 
 
 def result(state="ok", detail="", integrations=None, roles=None, policies=None,

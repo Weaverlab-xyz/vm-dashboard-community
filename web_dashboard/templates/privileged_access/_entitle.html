@@ -199,7 +199,9 @@ function entitlePrivileged() {
     async load() {
       this.loading = true; this.error = '';
       try {
-        this.data = (await API.get('/api/entitle-privileged')) || this.data;
+        // Shared with the risk badges on the other sections: one request on first load,
+        // a fresh one on Reload.
+        this.data = (await Alpine.store('entitleRisk').fetch(this.loaded)) || this.data;
       } catch (e) {
         // A transport failure is its own answer, never an empty catalogue.
         this.error = e.message || 'The request failed.';

@@ -1,6 +1,7 @@
 {# The AWS section of the Privileged access page. Included by privileged_access/index.html
    when aws_privileged_access_enabled is on; reads /api/aws-privileged-access. #}
 {% from "privileged_access/_insights.html" import badge, note, outside, jit with context %}
+{% from "privileged_access/_entitle_risk.html" import risk with context %}
 <section class="mb-10" x-data="awsPrivilegedAccess()">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
     <h2 class="text-xl font-semibold text-gray-800">AWS</h2>
@@ -125,7 +126,7 @@
               <template x-for="u in data.users" :key="u.arn">
                 <tr>
                   <td class="px-4 py-2">
-                    <span x-text="u.name"></span>{{ badge("u.name") }}
+                    <span x-text="u.name"></span>{{ badge("u.name") }}{{ risk("u.name") }}
                     <span x-show="u.entitle" :title="'Entitle: ' + (u.entitle || []).join(', ')"
                           class="ml-1 text-[11px] bg-blue-50 text-blue-700 border border-blue-200 rounded px-1">via Entitle</span>
                   </td>

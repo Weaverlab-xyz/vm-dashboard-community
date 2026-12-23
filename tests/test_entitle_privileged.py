@@ -289,6 +289,42 @@ def test_a_refused_users_read_leaves_the_catalogue_and_unchecks_its_card():
     assert broken["users"]["state"] == "error"
 
 
+def test_ratings_hold_every_risky_user_by_lowercased_email_uncapped():
+    body, _ = _read()
+    assert body["users"]["ratings"] == {
+        "alice@example.test": {"risk": 4, "sensitivity": 3},
+        "frank@example.test": {"risk": 3, "sensitivity": None},
+        "dave@example.test": {"risk": 4, "sensitivity": None},
+        "bob@example.test": {"risk": 3, "sensitivity": 2}}, "carol (risk 2) is not risky"
+    many = [_user(f"U{i}@Example.TEST", 3) for i in range(ep.SHOWN_RISKY + 5)]
+    big, _ = _read(_Entitle(users=many))
+    assert len(big["users"]["risky"]) == ep.SHOWN_RISKY
+    assert len(big["users"]["ratings"]) == ep.SHOWN_RISKY + 5 and "u0@example.test" in \
+        big["users"]["ratings"], "the badges see past the table's cap"
+    for fail in ({"/public/v1/users"}, {"/public/v1/integrations"}):
+        assert _read(_Entitle(fail=fail))[0]["users"]["ratings"] == {}
+    none, _ = _read(_Entitle(users=[_user("a@example.test")]))
+    assert none["users"]["state"] == "unassessed" and none["users"]["ratings"] == {}
+
+
+def test_risk_badges_share_one_fetch_and_sit_on_each_sections_people():
+    macro = _src("web_dashboard", "templates", "privileged_access", "_entitle_risk.html")
+    assert macro.count("{% if entitle_privileged_enabled %}") == 2
+    assert "API.get('/api/entitle-privileged')" in macro and "API.post" not in macro
+    assert "this.state === 'ok' ?" in macro, "an unread Entitle badges nothing"
+    assert "replace(/^user:/i, '')" in macro, "GCP members are matched without user:"
+    tpl = _src("web_dashboard", "templates", "privileged_access", "_entitle.html")
+    assert "Alpine.store('entitleRisk').fetch(this.loaded)" in tpl
+    assert "API.get('/api/entitle-privileged')" not in tpl, "one request, through the store"
+    page = _src("web_dashboard", "templates", "privileged_access", "index.html")
+    assert '{{ risk("a.principal_login") }}' in page and "{{ risk_store() }}" in page
+    aws = _src("web_dashboard", "templates", "privileged_access", "_aws.html")
+    gcp = _src("web_dashboard", "templates", "privileged_access", "_gcp.html")
+    assert '{{ risk("u.name") }}' in aws and '{{ risk("m.member") }}' in gcp
+    for src in (aws, gcp):
+        assert 'import risk with context' in src
+
+
 def test_a_cached_body_without_users_leaves_its_card_unchecked():
     body, _ = _read()
     body.pop("users")

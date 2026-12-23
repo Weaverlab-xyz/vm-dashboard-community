@@ -116,6 +116,12 @@ Give it a separate identity rather than widening the dashboard's own. The permis
 are listed at the top of the script. Config Management cannot run it: an AWS account is not
 one of its targets.
 
+## Risky users, from Entitle
+
+With [Entitle requestable access](entitle-requestable.md) on too, a person Insights rates
+risky is badged on their row. See
+[On the other sections' rows](entitle-requestable.md#on-the-other-sections-rows).
+
 ## Limits
 
 - **Can assume** is what the trust policy allows. A principal in the same account usually

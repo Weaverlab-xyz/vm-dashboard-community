@@ -46,6 +46,24 @@ its Insights integration: Entitle and Insights on the same Pathfinder organizati
 feature flag Entitle turns on. If no user carries either rating, the part says so instead of
 showing *no risky users*.
 
+### On the other sections' rows
+
+The same ratings mark people on the rest of the page. A row whose person Insights rates
+risk 3 or 4 gets a **Risky · 3** or **Risky · 4** badge (4 in red), with the sensitivity on
+hover:
+
+| Section | Matched on |
+|---|---|
+| Entra ID, active and eligible roles | The user's UPN |
+| GCP, members | A `user:` member's email |
+| AWS, users with admin | The IAM user's name, only when it is an email address |
+
+Matching is by email, ignoring case. A UPN that differs from the user's email in Entitle is
+not matched, and most AWS IAM users have no email, so a row without a badge is not a
+statement that the person is safe. Groups, roles, apps and service accounts are never
+badged. With Entitle unread or unassessed, nothing is badged, and the Entitle section says
+why. The page fetches Entitle once for the section and the badges.
+
 A risky user's held roles come from the permissions already read for *Held now*, matched by
 email, and count only roles Entitle granted (`jit` or `policy`). A grant Entitle reports
 but did not make (`external`) is not listed. The page shows up to 50 risky users and reads
