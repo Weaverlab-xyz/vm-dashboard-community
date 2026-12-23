@@ -408,6 +408,115 @@ def test_aws_admin_users_entitle_granted_are_labelled_and_not_counted():
 
 # ── wiring ─────────────────────────────────────────────────────────────────────
 
+# ── policy reach: people behind each group, from the registered Entra directories ─
+
+class _Dir:
+    def __init__(self, name):
+        self.name = name
+
+
+def _reach_body():
+    pol = lambda gs, priv=True: {"groups": gs, "roles": [{"privileged": priv}]}  # noqa: E731
+    return {"state": "ok", "policies_state": "ok", "policies": [
+        pol(["sre", "Platform"]), pol(["platform", "sre", ""]), pol(["readers"], priv=False)]}
+
+
+def test_reach_names_are_the_groups_behind_privileged_policies():
+    assert ep.reach_names(_reach_body()) == ["Platform", "platform", "sre"]
+    assert ep.reach_names({**_reach_body(), "policies_state": "error"}) == []
+    assert ep.reach_names({**_reach_body(), "state": "no_permission"}) == []
+
+
+def test_reach_counts_in_the_first_directory_that_finds_each_group():
+    seen = []
+
+    async def call(row, fn, names):
+        assert fn == "group_reach"
+        seen.append((row.name, list(names)))
+        if row.name == "Contoso":
+            return {"sre": {"state": "ok", "count": 12}, "platform": {"state": "not_found"},
+                    "Platform": {"state": "ambiguous"}}
+        return {"platform": {"state": "ok", "count": 3}, "Platform": {"state": "not_found"}}
+    out = asyncio.run(ep.reach(_reach_body(), [_Dir("Contoso"), _Dir("Fabrikam"), _Dir("Spare")],
+                               call))
+    assert seen == [("Contoso", ["Platform", "platform", "sre"]),
+                    ("Fabrikam", ["Platform", "platform"]),
+                    ("Spare", ["Platform"])], "only what is still uncounted is asked"
+    g = out["groups"]
+    assert g["sre"] == {"state": "ok", "count": 12, "directory": "Contoso"}
+    assert g["platform"] == {"state": "ok", "count": 3, "directory": "Fabrikam"}
+    assert g["Platform"] == {"state": "ambiguous", "directory": "Contoso"}, "first answer kept"
+    assert out["state"] == "ok" and out["errors"] == []
+
+
+def test_reach_stops_asking_once_every_group_is_counted():
+    asked = []
+
+    async def call(row, fn, names):
+        asked.append(row.name)
+        return {n: {"state": "ok", "count": 1} for n in names}
+    out = asyncio.run(ep.reach(_reach_body(), [_Dir("Contoso"), _Dir("Fabrikam")], call))
+    assert asked == ["Contoso"] and {g["directory"] for g in out["groups"].values()} == {"Contoso"}
+
+
+def test_reach_reports_a_failing_directory_never_a_zero():
+    async def call(row, fn, names):
+        if row.name == "Down":
+            raise RuntimeError("Entra ID: the credential lacks a permission this needs (HTTP 403)")
+        return {"sre": {"state": "ok", "count": 2}}
+    out = asyncio.run(ep.reach(_reach_body(), [_Dir("Down"), _Dir("Up")], call))
+    assert out["errors"] == ["Down: Entra ID: the credential lacks a permission this needs (HTTP 403)"]
+    assert out["groups"]["sre"]["count"] == 2
+    assert out["groups"]["platform"] == {"state": "error", "directory": ""}
+    found_none = asyncio.run(ep.reach(_reach_body(), [_Dir("Up")], call))
+    assert found_none["groups"]["platform"] == {"state": "not_found", "directory": ""}
+
+
+def test_reach_without_directories_or_groups():
+    async def never(*a):
+        raise AssertionError("no call")
+    none = asyncio.run(ep.reach(_reach_body(), [], never))
+    assert none["state"] == "unchecked" and "No Entra ID directory" in none["detail"]
+    assert asyncio.run(ep.reach({"state": "ok", "policies_state": "ok", "policies": []},
+                                [_Dir("x")], never)) == {
+        "state": "ok", "detail": "", "groups": {}, "errors": []}
+
+
+def test_the_reach_route_reads_the_catalogue_and_entra_directories_through_the_cache():
+    from web_dashboard.api import entitle_privileged as api
+    from web_dashboard.services import cache_service, directory_service
+
+    class _Row:
+        def __init__(self, name, provider):
+            self.name, self.provider = name, provider
+    keys = []
+
+    async def cached(key, ttl, fetch):
+        keys.append(key)
+        assert ttl == api._TTL
+        if key == "entitle_privileged":
+            return _reach_body(), "t0"
+        return await fetch(), "t1"
+
+    async def call(row, fn, names):
+        return {n: {"state": "ok", "count": 1} for n in names}
+    saved = cache_service.get_or_refresh, directory_service.list_directories, directory_service.idp_call
+    try:
+        cache_service.get_or_refresh = cached
+        directory_service.list_directories = lambda db: [_Row("Okta", "okta"), _Row("Contoso", "entra_id")]
+        directory_service.idp_call = call
+        out = asyncio.run(api.reach(db=None, _=None))
+    finally:
+        cache_service.get_or_refresh, directory_service.list_directories, directory_service.idp_call = saved
+    assert keys == ["entitle_privileged", "entitle_reach"]
+    assert out["cached_at"] == "t1" and out["groups"]["sre"]["directory"] == "Contoso"
+
+
+def test_the_page_shows_reach_from_its_own_request():
+    html = _src("web_dashboard", "templates", "privileged_access", "_entitle.html")
+    assert "API.get('/api/entitle-privileged/reach')" in html and "reachText(g)" in html
+
+
 def _src(*parts):
     with open(os.path.join(_ROOT, *parts), encoding="utf-8") as fh:
         return fh.read()
@@ -415,7 +524,7 @@ def _src(*parts):
 
 def test_the_route_is_admin_only_get_only_and_behind_its_flag():
     src = _src("web_dashboard", "api", "entitle_privileged.py")
-    assert src.count("@router.") == src.count("@router.get(") == 1
+    assert src.count("@router.") == src.count("@router.get(") == 2
     assert "Depends(require_admin)" in src
     main = _src("web_dashboard", "main.py")
     assert '_feature_gate("entitle_privileged_enabled")' in main

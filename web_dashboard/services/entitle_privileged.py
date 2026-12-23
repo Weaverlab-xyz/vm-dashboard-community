@@ -112,6 +112,46 @@ def _policy_row(body: dict, clouds: dict) -> dict:
             "bundles": [_name(b) for b in p.get("bundles") or [] if isinstance(b, dict)]}
 
 
+def reach_names(body: dict) -> list:
+    """The groups Entitle's policies grant a privileged cloud role to, sorted."""
+    if body.get("state") != "ok" or body.get("policies_state") != "ok":
+        return []
+    return sorted({g for p in body.get("policies") or [] if any(r["privileged"] for r in p["roles"])
+                   for g in p["groups"] if g}, key=lambda g: (g.lower(), g))
+
+
+async def reach(body: dict, directories: list, call) -> dict:
+    """How many people each of those groups reaches, counted in the registered Entra
+    directories through Graph (``call(row, "group_reach", names)``). The first directory
+    that finds a group counts it. A directory's failure is reported, never a zero."""
+    names = reach_names(body)
+    if not names:
+        return {"state": "ok", "detail": "", "groups": {}, "errors": []}
+    if not directories:
+        return {"state": "unchecked", "groups": {}, "errors": [],
+                "detail": "No Entra ID directory is registered, so the people these policies "
+                          "reach were not counted."}
+    groups: dict = {}
+    errors = []
+    for row in directories:
+        left = [n for n in names if groups.get(n, {}).get("state") != "ok"]
+        if not left:
+            break
+        try:
+            got = await call(row, "group_reach", left)
+        except Exception as exc:  # noqa: BLE001 — DirectoryError, reported per directory
+            errors.append(f"{row.name}: {exc}")
+            continue
+        for n, g in got.items():
+            if n not in left or not isinstance(g, dict):
+                continue    # only what was asked, still uncounted
+            if g.get("state") == "ok" or n not in groups:
+                groups[n] = {**g, "directory": row.name}
+    for n in names:
+        groups.setdefault(n, {"state": "error" if errors else "not_found", "directory": ""})
+    return {"state": "ok", "detail": "", "groups": groups, "errors": errors}
+
+
 def users_part(state="unchecked", detail="", risky=None, count=0, assessed=0, users=0,
                truncated=False, ratings=None) -> dict:
     """Users Insights rates risky, each with the privileged roles they hold through Entitle.

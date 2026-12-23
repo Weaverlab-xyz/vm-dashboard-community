@@ -236,6 +236,35 @@ async def remove_member(conn, header, gid, uid) -> dict:
     return {"changed": True}
 
 
+MAX_REACH_GROUPS = 50
+
+
+async def group_reach(conn, header, names) -> dict:
+    """How many users each named group reaches, nested groups included
+    (``entitle_privileged.reach``). A name matching no group, or more than one, is said so,
+    never counted. Read-only: a filter and a ``$count`` per group."""
+    out = {}
+    for name in list(dict.fromkeys(n for n in names if n))[:MAX_REACH_GROUPS]:
+        resp = await request(f"{LABEL} find group", "GET", f"{_BASE}/groups", headers=_h(header),
+                             params={"$filter": "displayName eq '%s'" % name.replace("'", "''"),
+                                     "$select": "id,displayName", "$top": "2"})
+        found = resp.json().get("value") or []
+        if len(found) != 1:
+            out[name] = {"state": "ambiguous" if found else "not_found"}
+            continue
+        gid = str(found[0].get("id") or "")
+        resp = await request(f"{LABEL} count members", "GET",
+                             f"{_BASE}/groups/{_id(gid, 'group')}/transitiveMembers/"
+                             "microsoft.graph.user/$count", headers=_h(header, search=True))
+        try:
+            count = int(resp.text.strip())
+        except ValueError:
+            out[name] = {"state": "not_counted"}
+            continue
+        out[name] = {"state": "ok", "id": gid, "count": count}
+    return out
+
+
 async def governance(conn, header) -> dict:
     """PIM role assignments and Conditional Access, read-only (``entra_governance``).
     Here so ``directory_idp.call`` gives it the cached header and the one re-sign-in."""

@@ -197,6 +197,46 @@ def test_entra_signs_in_searches_and_pages():
         _uninstall()
 
 
+def test_entra_group_reach_counts_users_through_nested_groups():
+    other = "77777777-8888-7777-6666-555555555555"
+
+    def groups(r):
+        name = r.url.params["$filter"]
+        found = {"displayName eq 'sre'": [{"id": GID}],
+                 "displayName eq 'o''brien'": [{"id": other}],
+                 "displayName eq 'twins'": [{"id": GID}, {"id": other}]}.get(name, [])
+        return httpx.Response(200, json={"value": found})
+    m = _Mock([
+        (lambda r: r.url.path == "/v1.0/groups", groups),
+        (lambda r: r.url.path == f"/v1.0/groups/{GID}/transitiveMembers/microsoft.graph.user/$count",
+         lambda r: httpx.Response(200, text="12")),
+        (lambda r: r.url.path.startswith(f"/v1.0/groups/{other}/"),
+         lambda r: httpx.Response(200, text="<html>")),
+    ]).install()
+    try:
+        out = _run(entra.group_reach(_conn("entra_id"), "Bearer AT",
+                                     ["sre", "sre", "", "o'brien", "twins", "gone"]))
+    finally:
+        _uninstall()
+    assert out == {"sre": {"state": "ok", "id": GID, "count": 12},
+                   "o'brien": {"state": "not_counted"},
+                   "twins": {"state": "ambiguous"}, "gone": {"state": "not_found"}}
+    count = next(c for c in m.calls if c.url.path.endswith("/$count"))
+    assert count.headers["ConsistencyLevel"] == "eventual", "Graph refuses $count without it"
+    assert all(c.method == "GET" for c in m.calls)
+    assert sum(c.url.path == "/v1.0/groups" for c in m.calls) == 4, "a repeated name is asked once"
+
+
+def test_entra_group_reach_is_capped():
+    m = _Mock([(lambda r: True, lambda r: httpx.Response(200, json={"value": []}))]).install()
+    try:
+        out = _run(entra.group_reach(_conn("entra_id"), "Bearer AT",
+                                     [f"g{i}" for i in range(entra.MAX_REACH_GROUPS + 5)]))
+    finally:
+        _uninstall()
+    assert len(out) == len(m.calls) == entra.MAX_REACH_GROUPS
+
+
 def test_entra_group_editability():
     ok = {"groupTypes": [], "securityEnabled": True, "mailEnabled": False}
     assert entra.group_editable(ok) == ""
