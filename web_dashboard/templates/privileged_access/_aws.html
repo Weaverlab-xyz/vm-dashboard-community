@@ -2,7 +2,7 @@
    when aws_privileged_access_enabled is on; reads /api/aws-privileged-access. #}
 {% from "privileged_access/_insights.html" import badge, note, outside, jit with context %}
 {% from "privileged_access/_entitle_risk.html" import risk with context %}
-<section class="mb-10" x-data="awsPrivilegedAccess()">
+<section id="pa-aws" class="mb-10" x-data="awsPrivilegedAccess()">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
     <h2 class="text-xl font-semibold text-gray-800">AWS</h2>
     <button @click="load()" :disabled="loading"
@@ -163,6 +163,15 @@ function awsPrivilegedAccess() {
         this.error = e.message || 'The request failed.';
       }
       this.loading = false; this.loaded = true;
+      const ok = !this.error && this.data.state === 'ok';
+      Alpine.store('paSummary').set('aws', {
+        label: 'AWS' + (this.data.account ? ' · ' + this.data.account : ''), anchor: 'pa-aws',
+        state: ok ? 'ok' : (this.error ? 'error' : this.data.state),
+        detail: this.error || this.data.detail,
+        high: Alpine.store('paSummary').high(this.data.findings),
+        unchecked: (this.data.unchecked || []).length,
+        standing: ok ? this.data.users.filter(u => !u.entitle).map(u => [u.name]) : null,
+      });
       {% if insights_privileged_enabled %}
       if (!this.error && this.data.state === 'ok') {
         this.ins = await InsightsPA.load('aws', this.data.account,

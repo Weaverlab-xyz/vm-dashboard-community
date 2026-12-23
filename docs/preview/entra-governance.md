@@ -132,6 +132,12 @@ are not read. The policies are still read. If the directory's sign-in itself fai
 rejected secret, an expired consent), its card shows **Read failed** and the other
 directories still load.
 
+## In the summary at the top
+
+The page's summary has a cell for this section: its high-severity findings, and how many of
+its standing admins Insights rates risky. See
+[The summary at the top](aws-privileged-access.md#the-summary-at-the-top).
+
 ## Risky users, from Entitle
 
 With [Entitle requestable access](entitle-requestable.md) on too, a person Insights rates
