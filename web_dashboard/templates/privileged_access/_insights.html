@@ -6,7 +6,9 @@
    note(ins): under a section, how many rows matched, and why not, or why Insights was
    not checked. `ins` names where the section component holds the answer.
    outside(ins): the card for Insights' paths into the section's scope that lead to
-   something not among its rows, opening the drawer on them. #}
+   something not among its rows, opening the drawer on them.
+   jit(ins): with Entitle on too, the standing paths into admin in the scope beside the
+   privileged roles Entitle offers there on request. #}
 
 {% macro badge(name_expr, ins='ins') -%}
 {% if insights_privileged_enabled %}
@@ -50,6 +52,39 @@
        x-text="'Insights\' paths into this scope not checked: ' + {{ ins }}.outside.detail"></p>
     <p x-show="{{ ins }}.outside.state === 'ok' && ({{ ins }}.outside.unconfirmed || {{ ins }}.outside.capped)" class="text-xs text-gray-500 mt-1"
        x-text="({{ ins }}.outside.unconfirmed ? {{ ins }}.outside.unconfirmed + ' more lead to nodes Insights puts in another scope, and are left out. ' : '') + ({{ ins }}.outside.capped ? 'Insights\' list was capped, so some may be missed.' : '')"></p>
+  </div>
+</template>
+{% endif %}
+{%- endmacro %}
+
+{% macro jit(ins='ins') -%}
+{% if insights_privileged_enabled and entitle_privileged_enabled %}
+<template x-if="{{ ins }} && {{ ins }}.jit">
+  <div class="mb-4">
+    <div x-show="{{ ins }}.jit.state === 'ok' && {{ ins }}.jit.count && {{ ins }}.jit.role_count"
+         class="border rounded-lg px-4 py-3 text-sm bg-amber-50 border-amber-200 text-amber-900">
+      <div class="flex items-baseline justify-between gap-2">
+        <span class="font-medium">Standing paths into admin that Entitle could make just-in-time</span>
+        <span class="text-lg font-semibold" x-text="{{ ins }}.jit.count"></span>
+      </div>
+      <p class="text-xs mt-1" x-text="'Insights finds ' + {{ ins }}.jit.count + ' standing path' + ({{ ins }}.jit.count === 1 ? '' : 's') + ' into admin here, and Entitle already offers ' + {{ ins }}.jit.role_count + ' privileged role' + ({{ ins }}.jit.role_count === 1 ? '' : 's') + ' for this scope on request. Grant that access through Entitle, then remove the standing access each path relies on.'"></p>
+      <ul class="text-xs mt-2 list-disc pl-5">
+        <template x-for="r in {{ ins }}.jit.roles" :key="r.integration + r.resource + r.name">
+          <li class="break-all">
+            <span x-text="r.name + (r.resource ? ' on ' + r.resource : '') + ' · ' + (r.workflow || 'no workflow named')"></span>
+            <span x-show="r.auto_approves" class="text-red-700 font-medium"> · approves itself</span>
+          </li>
+        </template>
+      </ul>
+      <p x-show="{{ ins }}.jit.assumed" class="text-xs mt-1 text-amber-800">No Entitle role names this scope; this cloud has one Entitle integration, so its roles are taken as this scope's.</p>
+      <p x-show="{{ ins }}.jit.auto_approved" class="text-xs mt-1 text-red-700" x-text="{{ ins }}.jit.auto_approved + ' of them approve themselves, by workflow name: moving access there would not add an approval.'"></p>
+      <button type="button" class="mt-2 text-xs underline"
+              @click="$dispatch('insights-open', { name: 'admin in this scope, standing', row: { outside: true, count: {{ ins }}.jit.count, paths: {{ ins }}.jit.paths } })">Show the paths</button>
+    </div>
+    <p x-show="{{ ins }}.jit.state === 'ok' && {{ ins }}.jit.count && !{{ ins }}.jit.role_count" class="text-xs text-gray-500"
+       x-text="'Entitle offers no privileged role for this scope, so the ' + {{ ins }}.jit.count + ' standing path' + ({{ ins }}.jit.count === 1 ? '' : 's') + ' into admin here have no just-in-time replacement yet.'"></p>
+    <p x-show="{{ ins }}.jit.state !== 'ok' && {{ ins }}.jit.state !== 'unchecked'" class="text-xs text-gray-500"
+       x-text="'Just-in-time replacements not checked: ' + {{ ins }}.jit.detail"></p>
   </div>
 </template>
 {% endif %}
@@ -122,9 +157,11 @@
 // such: an unchecked Insights is never "no paths".
 window.InsightsPA = {
   key(name) { return String(name || '').trim().replace(/^(user|group|serviceaccount|domain|principal):/i, '').toLowerCase(); },
-  async load(section, scope, names) {
+  async load(section, scope, names, granted) {
     const p = new URLSearchParams({ section, scope: scope || '' });
     [...new Set(names.filter(Boolean))].slice(0, 300).forEach(n => p.append('name', n));
+    // Rows that hold admin through an Entitle grant: their paths are not standing.
+    [...new Set((granted || []).filter(Boolean))].slice(0, 300).forEach(n => p.append('granted', n));
     try {
       return await API.get('/api/insights-privileged?' + p.toString());
     } catch (e) {
