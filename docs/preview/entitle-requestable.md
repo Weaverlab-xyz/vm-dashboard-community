@@ -28,10 +28,30 @@ changes a policy or revokes a grant.
   requested, the **workflow** that approves a request (the role's own, or else the
   integration's), and how many people hold each now. *Privileged only* is on by default.
 - **Granted automatically, by policy.** Each Entitle policy that grants a cloud role: the
-  groups it grants to, the roles, and any bundles.
+  groups it grants to, the roles, and any bundles. Beside each group behind a privileged
+  role: **how many people it reaches**, from the registered Entra directories (below).
 - **Risky users (from Insights).** Each Entitle user whose Insights **risk** is 3 or 4
   (Entitle's *Risky*), with their **sensitivity** and the privileged cloud roles they hold
   through Entitle now. Those holding one come first.
+
+## How many people a policy reaches
+
+Entitle names a policy's groups, not their members. For each group behind a policy that
+grants a privileged role, the page asks each registered Entra ID directory (Settings →
+Directories) for a group of that **display name**, and counts its users through nested
+groups (Graph `transitiveMembers/microsoft.graph.user/$count`). The first directory that
+finds the group counts it, and its name is shown beside the count.
+
+| Shown | Means |
+|---|---|
+| **12 people (Contoso)** | One group of that name in Contoso, reaching 12 users |
+| **not in a registered Entra directory** | No registered Entra directory has a group of that name: an Okta or Google group, say |
+| **more than one Entra group has this name** | Not counted: a name does not tell which |
+| **not counted** | Graph answered with something other than a number, or the directory failed (named above the table) |
+
+This is its own request, after the catalogue: a slow or refused Graph read never holds up
+the section. It needs nothing beyond what browsing a registered Entra directory needs
+(`Group.Read.All` or `GroupMember.Read.All`). Up to 50 groups per directory are counted.
 
 ## Risky users
 
@@ -128,6 +148,9 @@ token. All calls are `GET`.
 
 - Who may **request** a role is not shown: the roles list names the workflow, not who is
   eligible.
+- A policy's reach is matched by group **name**. Entitle's directory groups list
+  (`GET /public/v1/directoryGroups`) has an email and an origin but no Entra object id, so a
+  group renamed in Entra after Entitle synced it is not found.
 - Up to 2,000 roles per integration and 50 policies are read; a larger tenant says the lists
   were capped.
 - Nothing has run against a real Entitle tenant. The calls follow Entitle's API reference and

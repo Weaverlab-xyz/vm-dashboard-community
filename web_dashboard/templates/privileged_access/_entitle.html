@@ -105,6 +105,12 @@
         <p x-show="data.policies_state === 'ok' && !data.policies.length" class="px-4 py-4 text-sm text-gray-500">
           No policy grants a cloud role.
         </p>
+        <template x-if="reach && (reach.detail || reach.errors.length)">
+          <div class="px-4 pt-3 text-xs text-amber-800">
+            <p x-show="reach.detail" x-text="reach.detail"></p>
+            <template x-for="e in reach.errors" :key="e"><p x-text="'People not counted in ' + e"></p></template>
+          </div>
+        </template>
         <div x-show="data.policies.length" class="overflow-x-auto">
           <table class="min-w-full text-sm">
             <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
@@ -118,7 +124,15 @@
               <template x-for="p in data.policies" :key="p.id">
                 <tr>
                   <td class="px-4 py-2 text-gray-600" x-text="'#' + (p.number ?? p.id)"></td>
-                  <td class="px-4 py-2 text-gray-600" x-text="p.groups.join(', ') || '—'"></td>
+                  <td class="px-4 py-2 text-gray-600">
+                    <span x-show="!p.groups.length">—</span>
+                    <template x-for="g in p.groups" :key="g">
+                      <span class="block">
+                        <span x-text="g"></span>
+                        <span class="text-xs text-gray-500" x-text="reachText(g)"></span>
+                      </span>
+                    </template>
+                  </td>
                   <td class="px-4 py-2">
                     <template x-for="r in p.roles" :key="r.integration + r.name + r.resource">
                       <span class="block" :class="r.privileged ? 'text-red-700' : 'text-gray-600'"
@@ -190,7 +204,7 @@
 <script>
 function entitlePrivileged() {
   return {
-    loading: false, loaded: false, error: '', privilegedOnly: true,
+    loading: false, loaded: false, error: '', privilegedOnly: true, reach: null,
     data: { state: '', detail: '', integrations: [], roles: [], policies: [],
             policies_state: '', truncated: false, findings: [], unchecked: [], users: null },
 
@@ -214,6 +228,29 @@ function entitlePrivileged() {
         high: Alpine.store('paSummary').high(this.data.findings),
         unchecked: (this.data.unchecked || []).length, standing: null,
       });
+      this.loadReach();
+    },
+
+    // How many people each group behind a privileged policy reaches, from the registered
+    // Entra directories. Its own request: Graph being slow or refused never holds up the
+    // catalogue, and a failure says so, never a zero.
+    async loadReach() {
+      if (this.data.policies_state !== 'ok' || !this.data.policies.length) { this.reach = null; return; }
+      try {
+        this.reach = await API.get('/api/entitle-privileged/reach');
+      } catch (e) {
+        this.reach = { state: 'error', detail: 'People not counted: ' + (e.message || 'the request failed.'),
+                       groups: {}, errors: [] };
+      }
+    },
+
+    reachText(g) {
+      const r = this.reach && this.reach.groups[g];
+      if (!r) return '';
+      if (r.state === 'ok') return '· ' + r.count + (r.count === 1 ? ' person' : ' people') + ' (' + r.directory + ')';
+      if (r.state === 'not_found') return '· not in a registered Entra directory';
+      if (r.state === 'ambiguous') return '· more than one Entra group has this name: not counted';
+      return '· not counted';
     },
 
     shown() {

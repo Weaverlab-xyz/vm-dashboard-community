@@ -139,6 +139,11 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   - The same user is badged **Risky** on their Entra role row (matched by UPN or mail) and
     their GCP `user:` member row. Include a guest with an admin role: matched by mail. Write down any risky user with a row who is not
     badged, and what that row shows instead of their Entitle email.
+- **Then, policy reach:** register the Entra directory the policy's test group lives in
+  (Settings → Directories), with a nested group inside the test group. Reload. Expect the
+  group shown as **N people (that directory)**, N counting the nested group's users. Write
+  down whether Entitle's group name matches the Entra display name exactly; if it does not,
+  the page says *not in a registered Entra directory*.
 - **Then:** revoke the token's admin rights. The section says **Not read**, not empty, and the
   AWS and GCP sections say Entitle was not checked.
 - **Broken if:** an integration is missing because its application name did not match (write
