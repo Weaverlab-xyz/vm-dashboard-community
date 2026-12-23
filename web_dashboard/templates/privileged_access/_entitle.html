@@ -134,13 +134,13 @@
         </div>
       </section>
 
-      <section x-show="data.users" class="bg-white border border-gray-200 rounded-lg mb-6">
+      <template x-if="data.users">
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
         <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
           <h3 class="text-sm font-semibold text-gray-800">Risky users (from Insights)</h3>
-          <span x-show="data.users && data.users.state === 'ok'" class="text-xs text-gray-500"
-                x-text="data.users ? data.users.count : ''"></span>
+          <span x-show="data.users.state === 'ok'" class="text-xs text-gray-500"
+                x-text="data.users.count"></span>
         </div>
-        <template x-if="data.users">
           <div>
             <p x-show="data.users.state === 'ok'" class="px-4 pt-3 text-xs text-gray-500"
                x-text="'Users Insights rates risk ' + data.users.threshold + ' or 4 (high or critical): the highest severity among their open detections. ' + data.users.assessed + ' of ' + data.users.users + ' Entitle users carry a rating. Those holding a privileged role through Entitle now come first.' + (data.users.truncated ? ' Entitle\'s user list was capped.' : '')"></p>
@@ -181,8 +181,8 @@
               </table>
             </div>
           </div>
-        </template>
       </section>
+      </template>
     </div>
   </template>
 </section>
