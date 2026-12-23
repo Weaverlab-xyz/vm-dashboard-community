@@ -42,6 +42,11 @@
     The one token subject -GitHubRole may trust, exactly as GitHub issues it, for example
     repo:acme/app:ref:refs/heads/main or repo:acme/app:environment:production.
 
+.PARAMETER BackupPath
+    Folder for the policy saved before a change, created if missing. The default is
+    posture-backups in your home folder, because the file names real accounts and must not
+    end up in a repository.
+
 .EXAMPLE
     ./Repair-AwsPosture.ps1 -ExpectedAccountId 111122223333 -AwsProfile demo
 
@@ -58,7 +63,7 @@ param(
     [string[]]$DetachUserPolicy = @(),
     [string]$GitHubRole,
     [string]$GitHubSubject,
-    [string]$BackupPath = '.',
+    [string]$BackupPath = (Join-Path $HOME 'posture-backups'),
     [switch]$Apply
 )
 $ErrorActionPreference = 'Stop'
@@ -238,6 +243,7 @@ foreach ($step in $plan) {
     $call = $step.call; $file = $null
     try {
         if ($step.after) {
+            $null = New-Item -ItemType Directory -Path $BackupPath -Force
             $backup = Join-Path $BackupPath "$GitHubRole-trust-$([datetime]::UtcNow.ToString('yyyyMMddHHmmss')).json"
             Set-Content -Path $backup -Value $step.before
             Write-Host "  previous trust policy saved to $backup"

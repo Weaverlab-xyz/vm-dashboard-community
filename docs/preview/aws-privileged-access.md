@@ -104,6 +104,9 @@ profile reaches, not only the dashboard's.
 
 3. **Add `-Apply`** to make them.
 
+The old policy is saved in `posture-backups` in your home folder, or in `-BackupPath`. It names
+real accounts, so keep it out of any repository.
+
 Every run stops if the credentials are for an account other than `-ExpectedAccountId`. Changes
 are refused in the organization's **management account** and to the user the script signs in
 as. If any requested change is refused, none is made. Inline policies are reported, never
