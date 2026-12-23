@@ -25,6 +25,7 @@
 {% block content %}
 {% from "privileged_access/_insights.html" import badge, note, outside, jit, drawer with context %}
 {% from "privileged_access/_entitle_risk.html" import risk, risk_store with context %}
+{% from "privileged_access/_summary.html" import summary with context %}
 <div class="max-w-6xl mx-auto py-8 px-4">
   <h1 class="text-2xl font-bold text-gray-800 mb-1">Privileged access</h1>
   <p class="text-sm text-gray-500 mb-8">
@@ -32,8 +33,10 @@
     Read-only: this page never changes a role, a policy or a user.
   </p>
 
+{{ summary() }}
+
 {% if entra_governance_enabled %}
-<section class="mb-10" x-data="entraGovernancePage()">
+<section id="pa-entra" class="mb-10" x-data="entraGovernancePage()">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
     <h2 class="text-xl font-semibold text-gray-800">Entra ID</h2>
     <button @click="load()" :disabled="loading"
@@ -279,6 +282,8 @@ function entraGovernancePage() {
       } catch (e) {
         this.error = e.message || 'The request failed.';
         this.dirs = [];
+        Alpine.store('paSummary').set('entra', { label: 'Entra ID', anchor: 'pa-entra',
+          state: 'error', detail: this.error, high: 0, unchecked: 0, standing: null });
       }
       this.loading = false; this.loaded = true;
       // One directory failing (no consent, a rejected secret) leaves the others shown.
@@ -292,6 +297,7 @@ function entraGovernancePage() {
         d.error = e.message || 'The request failed.';
       }
       d.loading = false;
+      this.summarize(d);
       {% if insights_privileged_enabled %}
       if (d.read) {
         const names = [], granted = [];
@@ -305,6 +311,21 @@ function entraGovernancePage() {
         d.ins = await InsightsPA.load('entra', d.tenant_id, names, granted);
       }
       {% endif %}
+    },
+
+    summarize(d) {
+      const r = d.read || {}, active = r.active || {};
+      Alpine.store('paSummary').set('entra:' + d.id, {
+        label: 'Entra ID · ' + d.name, anchor: 'pa-entra',
+        state: d.error ? 'error' : 'ok', detail: d.error,
+        high: Alpine.store('paSummary').high(r.findings), unchecked: (r.unchecked || []).length,
+        // As the permanent-privilege finding counts them.
+        standing: active.state === 'ok'
+          ? active.items.filter(a => a.privileged === true && a.permanent
+              && a.assignment_type !== 'Activated' && !(a.entitle || []).length)
+              .map(a => [a.principal_login, a.principal_mail])
+          : null,
+      });
     },
 
     howText(a) {

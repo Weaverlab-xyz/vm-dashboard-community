@@ -110,6 +110,12 @@ Give it a separate identity rather than widening the dashboard's own. The permis
 are listed at the top of the script. Config Management cannot run it: a Google Cloud project
 is not one of its targets. The script is tested against a fake gcloud, not a real project.
 
+## In the summary at the top
+
+The page's summary has a cell for this section: its high-severity findings, and how many of
+its standing admins Insights rates risky. See
+[The summary at the top](aws-privileged-access.md#the-summary-at-the-top).
+
 ## Risky users, from Entitle
 
 With [Entitle requestable access](entitle-requestable.md) on too, a person Insights rates

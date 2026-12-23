@@ -99,6 +99,16 @@ where you can. Nothing here asks for an identity that can read a secret's value.
 - **Write down** what Entitle returned as `account.euid` and `role.externalId` (the docs do not say).
 - **Broken if:** the Microsoft 365 integration is not among those checked (its application name did not match), or the grant is still counted.
 
+## Privileged access: the summary at the top
+
+**Doc:** [The summary at the top](aws-privileged-access.md#the-summary-at-the-top).
+
+- **Expect:** one cell per section that is on, and one per Entra directory. Each cell's high
+  count is the number of red finding cards in its section; clicking it scrolls there.
+- **Then:** with Entitle on and a risky user holding standing admin in Entra or GCP, that
+  cell counts them. Turn Entitle's token off: the risky lines disappear, the rest stays.
+- **Broken if:** a section that failed to read shows *No high-severity findings*.
+
 ## Privileged access: Entitle
 
 **Turn on:** *Entitle requestable access*, at `/privileged-access`. **Doc:** [Entitle requestable access](entitle-requestable.md).

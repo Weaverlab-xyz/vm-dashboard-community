@@ -1,6 +1,6 @@
 {# The Entitle section of the Privileged access page. Included by privileged_access/index.html
    when entitle_privileged_enabled is on; reads /api/entitle-privileged. #}
-<section class="mb-10" x-data="entitlePrivileged()">
+<section id="pa-entitle" class="mb-10" x-data="entitlePrivileged()">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
     <h2 class="text-xl font-semibold text-gray-800">Requestable through Entitle</h2>
     <button @click="load()" :disabled="loading"
@@ -207,6 +207,13 @@ function entitlePrivileged() {
         this.error = e.message || 'The request failed.';
       }
       this.loading = false; this.loaded = true;
+      // Entitle's grants are requested or by policy, never standing: no risky count here.
+      Alpine.store('paSummary').set('entitle', {
+        label: 'Entitle', anchor: 'pa-entitle',
+        state: this.error ? 'error' : this.data.state, detail: this.error || this.data.detail,
+        high: Alpine.store('paSummary').high(this.data.findings),
+        unchecked: (this.data.unchecked || []).length, standing: null,
+      });
     },
 
     shown() {

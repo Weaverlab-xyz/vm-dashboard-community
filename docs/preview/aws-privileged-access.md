@@ -13,6 +13,28 @@ toggle of its own: it is on when any section's flag is.
 It reads the **dashboard's own AWS account**, with the dashboard's AWS identity. Nothing on
 the page, or behind it, changes a role, a policy or a user.
 
+## The summary at the top
+
+Above the sections, one cell per section that is on. Each links to its section and shows:
+
+- its **high-severity findings**, or **Not read** with the reason;
+- how many of its findings were **not checked**;
+- with [Entitle requestable access](entitle-requestable.md) on and read, how many of its
+  **standing admins** Insights rates risky, matched by email as the
+  [risk badges](entitle-requestable.md#on-the-other-sections-rows) are.
+
+*Standing* is each section's own rule:
+
+| Section | Standing admins |
+|---|---|
+| Entra ID | Permanent, privileged assignments that are not an activation and not Entitle's: the ones the permanent-privilege finding counts |
+| AWS | Users with admin that Entitle did not grant |
+| GCP | Members the section marks standing |
+| Entitle | None: its grants are requested or by policy |
+
+The strip reads nothing of its own; each section fills its cell once it has read. Each Entra
+directory has its own cell.
+
 ## AWS has no PIM: what this shows instead
 
 | Entra PIM | AWS | Shown here as |
