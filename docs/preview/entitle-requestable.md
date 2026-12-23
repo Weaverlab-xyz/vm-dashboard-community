@@ -54,12 +54,13 @@ hover:
 
 | Section | Matched on |
 |---|---|
-| Entra ID, active and eligible roles | The user's UPN |
+| Entra ID, active and eligible roles | The user's UPN, or else their mail address |
 | GCP, members | A `user:` member's email |
 | AWS, users with admin | The IAM user's name, only when it is an email address |
 
-Matching is by email, ignoring case. A UPN that differs from the user's email in Entitle is
-not matched, and most AWS IAM users have no email, so a row without a badge is not a
+Matching is by email, ignoring case. An Entra user whose UPN is not their address, a guest
+(`alice_example.com#EXT#@tenant`) for one, is matched by their mail. One whose UPN and mail
+both differ from Entitle's email is not matched, and most AWS IAM users have no email, so a row without a badge is not a
 statement that the person is safe. Groups, roles, apps and service accounts are never
 badged. With Entitle unread or unassessed, nothing is badged, and the Entitle section says
 why. The page fetches Entitle once for the section and the badges.

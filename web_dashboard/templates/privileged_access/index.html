@@ -149,8 +149,8 @@
                                 class="ml-1 text-[11px] bg-blue-50 text-blue-700 border border-blue-200 rounded px-1">via Entitle</span>
                         </td>
                         <td class="px-4 py-2">
-                          <span x-text="a.principal"></span>{{ badge("a.principal", "d.ins") }}{{ risk("a.principal_login") }}
-                          <span class="block text-xs text-gray-400" x-text="a.principal_type + (a.principal_login ? ' · ' + a.principal_login : '')"></span>
+                          <span x-text="a.principal"></span>{{ badge("a.principal", "d.ins") }}{{ risk("a.principal_login", "a.principal_mail") }}
+                          <span class="block text-xs text-gray-400" x-text="a.principal_type + (a.principal_login ? ' · ' + a.principal_login : '') + (a.principal_mail && a.principal_mail.toLowerCase() !== (a.principal_login || '').toLowerCase() ? ' · ' + a.principal_mail : '')"></span>
                         </td>
                         <td class="px-4 py-2 text-gray-600" x-text="howText(a)"></td>
                         <td class="px-4 py-2 font-mono text-xs text-gray-600" x-text="a.scope === '/' ? 'tenant' : a.scope"></td>
