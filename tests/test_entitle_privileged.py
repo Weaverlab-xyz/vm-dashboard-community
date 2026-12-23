@@ -417,7 +417,8 @@ class _Dir:
 
 
 def _reach_body():
-    pol = lambda gs, priv=True: {"groups": gs, "roles": [{"privileged": priv}]}  # noqa: E731
+    pol = lambda gs, priv=True: {"groups": gs, "roles": [  # noqa: E731
+        {"integration": "Prod AWS", "name": "Admin", "privileged": priv}]}
     return {"state": "ok", "policies_state": "ok", "policies": [
         pol(["sre", "Platform"]), pol(["platform", "sre", ""]), pol(["readers"], priv=False)]}
 
@@ -458,6 +459,37 @@ def test_reach_stops_asking_once_every_group_is_counted():
         return {n: {"state": "ok", "count": 1} for n in names}
     out = asyncio.run(ep.reach(_reach_body(), [_Dir("Contoso"), _Dir("Fabrikam")], call))
     assert asked == ["Contoso"] and {g["directory"] for g in out["groups"].values()} == {"Contoso"}
+
+
+def test_the_policy_finding_names_each_groups_people_widest_first():
+    r = lambda name, priv=True: {"integration": "Prod AWS", "name": name, "privileged": priv}  # noqa: E731
+    body = {"policies": [
+        {"groups": ["okta-ops"], "roles": [r("Unknown reach")]},
+        {"groups": ["sre", "solo"], "roles": [r("AdministratorAccess"), r("ReadOnly", False)]},
+        {"groups": ["big"], "roles": [r("Owner")]},
+        {"groups": [], "roles": [r("Nobody")]},
+        {"groups": ["solo"], "roles": [r("Small")]}]}
+    groups = {"sre": {"state": "ok", "count": 12}, "solo": {"state": "ok", "count": 1},
+              "big": {"state": "ok", "count": 40}, "okta-ops": {"state": "not_found"}}
+    assert ep.policy_examples(body, groups) == [
+        "Prod AWS: Owner → big (40 people)",
+        "Prod AWS: AdministratorAccess → sre (12 people), solo (1 person)",
+        "Prod AWS: Small → solo (1 person)",
+        "Prod AWS: Unknown reach → okta-ops",          # unknown is not small: last,
+        "Prod AWS: Nobody → no group named"]           # in the catalogue's order
+    many = {"policies": [{"groups": ["big"], "roles": [r(f"R{i}") for i in range(9)]}]}
+    assert len(ep.policy_examples(many, groups)) == ep._EXAMPLES
+
+
+def test_reach_carries_the_ranked_examples_for_the_card():
+    async def call(row, fn, names):
+        return {n: {"state": "ok", "count": 2} for n in names}
+    out = asyncio.run(ep.reach(_reach_body(), [_Dir("Contoso")], call))
+    # Equal reach keeps the catalogue's order; an empty group name is dropped.
+    assert out["policy_examples"] == ["Prod AWS: Admin → sre (2 people), Platform (2 people)",
+                                      "Prod AWS: Admin → platform (2 people), sre (2 people)"]
+    html = _src("web_dashboard", "templates", "privileged_access", "_entitle.html")
+    assert "examplesOf(f)" in html and "f.id === 'policy_privileged'" in html
 
 
 def test_reach_reports_a_failing_directory_never_a_zero():

@@ -35,7 +35,7 @@
             </div>
             <p class="text-xs mt-1" x-text="f.hint"></p>
             <ul class="text-xs mt-2 list-disc pl-5">
-              <template x-for="e in f.examples" :key="e"><li class="break-all" x-text="e"></li></template>
+              <template x-for="e in examplesOf(f)" :key="e"><li class="break-all" x-text="e"></li></template>
               <li x-show="f.count > f.examples.length" x-text="'and ' + (f.count - f.examples.length) + ' more'"></li>
             </ul>
           </div>
@@ -242,6 +242,12 @@ function entitlePrivileged() {
         this.reach = { state: 'error', detail: 'People not counted: ' + (e.message || 'the request failed.'),
                        groups: {}, errors: [] };
       }
+    },
+
+    // The automatic-policy finding, once the counts are in: each group's people, widest first.
+    examplesOf(f) {
+      const re = this.reach && this.reach.policy_examples;
+      return f.id === 'policy_privileged' && re && re.length ? re : f.examples;
     },
 
     reachText(g) {
