@@ -53,6 +53,33 @@ The card lists the first five as *source → destination (privilege)*. **Show** 
 in the same drawer, up to 50, highest privilege first, each with its steps and **Explain**.
 If this part is not read, the section says so, and its rows' badges stay.
 
+## Paths Entitle could make just-in-time
+
+With [Entitle requestable access](entitle-requestable.md) on as well, each section adds a
+second card, **Standing paths into admin that Entitle could make just-in-time**. It puts
+two things side by side for the section's scope:
+
+- the **standing paths into admin**: every path of privilege 8 or more to a row, plus the
+  paths on the card above, counted once each. A row the section marks *via Entitle* holds
+  admin through an Entitle grant, so its paths are left out;
+- the **privileged roles Entitle offers here on request**, with the workflow that approves
+  each. A workflow whose name says it approves itself is listed first and in red: moving
+  access there adds no approval.
+
+Each path is access someone has now. Each role is a way to get the same scope's admin for a
+while, approved. Grant the access through Entitle, then remove the standing access the
+path relies on. **Show the paths** opens them in the drawer, with **Explain**.
+
+A role counts for the scope when its resource, external id or integration names the AWS
+account, the GCP project or the Entra tenant. When nothing names it and the cloud has
+exactly one Entitle integration, that integration's roles are taken as the scope's, and
+the card says so. Neither tool says which role a path's destination holds, so this is a
+match by scope, not by role.
+
+With paths but no such role, the section says the paths have no just-in-time
+replacement yet. A failed Entitle read is a line of its own. The card makes no call of its
+own: it reuses the Entitle section's cached catalogue.
+
 ## The AI explanation
 
 **Explain** asks Insights' AI to explain that one path. It is shown under the path,

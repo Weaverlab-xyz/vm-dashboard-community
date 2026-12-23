@@ -45,6 +45,12 @@ there, as the [Entra section does](entra-governance.md):
 Each section says how many it labelled, or why Entitle was not checked. An unchecked Entitle
 leaves the counts as they were.
 
+## Beside Insights' paths
+
+With [Insights on Privileged access](insights-privileged.md) on too, each cloud section
+shows which of Insights' standing paths into admin a role listed here could replace. See
+[Paths Entitle could make just-in-time](insights-privileged.md#paths-entitle-could-make-just-in-time).
+
 ## Findings
 
 | Finding | Counted when | Severity |

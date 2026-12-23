@@ -23,7 +23,7 @@
    docs/design/identity-and-platform-gaps.md §3.6. Every call goes through window.API. #}
 
 {% block content %}
-{% from "privileged_access/_insights.html" import badge, note, outside, drawer with context %}
+{% from "privileged_access/_insights.html" import badge, note, outside, jit, drawer with context %}
 <div class="max-w-6xl mx-auto py-8 px-4">
   <h1 class="text-2xl font-bold text-gray-800 mb-1">Privileged access</h1>
   <p class="text-sm text-gray-500 mb-8">
@@ -94,6 +94,7 @@
           <p x-show="d.read.entitle" class="mb-4 text-xs text-gray-500" x-text="entitleText(d.read.entitle)"></p>
           {{ note("d.ins") }}
           {{ outside("d.ins") }}
+          {{ jit("d.ins") }}
           <p x-show="(d.read.unchecked || []).length" class="mb-4 text-xs text-gray-500"
              x-text="'Not checked, because its section was not read: ' + (d.read.unchecked || []).map(u => u.label).join('; ') + '.'"></p>
           <template x-for="sec in sections.filter(s => d.read[s.key])" :key="sec.key">
@@ -291,12 +292,15 @@ function entraGovernancePage() {
       d.loading = false;
       {% if insights_privileged_enabled %}
       if (d.read) {
-        const names = [];
+        const names = [], granted = [];
         for (const sec of this.sections) {
           const part = d.read[sec.key];
-          if ((sec.key === 'active' || sec.key === 'eligible') && part && part.state === 'ok') names.push(...part.items.map(a => a.principal));
+          if ((sec.key === 'active' || sec.key === 'eligible') && part && part.state === 'ok') {
+            names.push(...part.items.map(a => a.principal));
+            granted.push(...part.items.filter(a => a.entitle).map(a => a.principal));
+          }
         }
-        d.ins = await InsightsPA.load('entra', d.tenant_id, names);
+        d.ins = await InsightsPA.load('entra', d.tenant_id, names, granted);
       }
       {% endif %}
     },

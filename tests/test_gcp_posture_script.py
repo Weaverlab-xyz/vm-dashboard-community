@@ -52,13 +52,15 @@ def _run(args):
     with tempfile.TemporaryDirectory() as tmp:
         log, wrapper = os.path.join(tmp, "calls"), os.path.join(tmp, "run.ps1")
         with open(wrapper, "w", encoding="utf-8") as fh:
-            fh.write(f"{_FAKE}\n& '{_SCRIPT}' -ProjectId demo-project -BackupPath '{tmp}' {args}\n")
-        env = dict(os.environ, FAKE_LOG=log, NO_COLOR="1",
+            fh.write(f"{_FAKE}\n& '{_SCRIPT}' -ProjectId demo-project {args}\n")
+        env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, FAKE_LOG=log, NO_COLOR="1",
                    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT="1")
         p = subprocess.run([pwsh, "-NoProfile", "-File", wrapper], env=env, text=True,
                            capture_output=True, timeout=120)
         calls = open(log, encoding="utf-8").read() if os.path.exists(log) else ""
-        saved = [f for f in os.listdir(tmp) if f.startswith("demo-project-iam-policy-")]
+        # Saved by default in the home folder, never in the folder it runs from.
+        backups = os.path.join(tmp, "posture-backups")
+        saved = os.listdir(backups) if os.path.isdir(backups) else []
         return p.returncode, p.stdout + p.stderr, calls, saved
 
 

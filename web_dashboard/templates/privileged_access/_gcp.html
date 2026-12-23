@@ -1,6 +1,6 @@
 {# The GCP section of the Privileged access page. Included by privileged_access/index.html
    when gcp_privileged_access_enabled is on; reads /api/gcp-privileged-access. #}
-{% from "privileged_access/_insights.html" import badge, note, outside with context %}
+{% from "privileged_access/_insights.html" import badge, note, outside, jit with context %}
 <section class="mb-10" x-data="gcpPrivilegedAccess()">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
     <h2 class="text-xl font-semibold text-gray-800">GCP</h2>
@@ -59,6 +59,7 @@
          x-text="entitleNote(data.entitle, 'privileged grant', 'counted as standing')"></p>
       {{ note() }}
       {{ outside() }}
+      {{ jit() }}
 
       <section class="bg-white border border-gray-200 rounded-lg mb-6">
         <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
@@ -205,7 +206,8 @@ function gcpPrivilegedAccess() {
       {% if insights_privileged_enabled %}
       if (!this.error && this.data.state === 'ok') {
         this.ins = await InsightsPA.load('gcp', this.data.project,
-          [...this.data.members.items.map(m => m.member), ...this.data.accounts.items.map(a => a.email)]);
+          [...this.data.members.items.map(m => m.member), ...this.data.accounts.items.map(a => a.email)],
+          this.data.members.items.filter(m => !m.standing && m.grants.some(g => g.entitle)).map(m => m.member));
       }
       {% endif %}
     },

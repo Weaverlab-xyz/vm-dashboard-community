@@ -195,6 +195,11 @@ where you can. Nothing here asks for an identity that can read a secret's value.
 - **Write down**, for one node of each cloud, the `properties` keys Insights returns
   (`GET /v1/nodes/{id}`): which holds the ARN, the GCP member and the Entra object id.
   That lets rows match by id instead of by name.
+- **With Entitle requestable access on too:** offer `AdministratorAccess` on the same
+  account through Entitle, with an approval workflow. Expect **Standing paths into admin
+  that Entitle could make just-in-time** on the AWS section, with the role listed and the
+  paths from both cards counted. Then grant the IAM user that role through Entitle: its row
+  turns *via Entitle*, and its paths leave the count.
 - **Then:** turn off the site's `insights_ai`. Explain says why, and the paths still show.
 - **Broken if:** a row Insights has under the same name is *not found* (write down both
   names), or its cloud's provider is not found (write down the ids `/v1/node-providers`

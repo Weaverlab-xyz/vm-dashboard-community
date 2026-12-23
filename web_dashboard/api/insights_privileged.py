@@ -2,7 +2,10 @@
 Insights on the Privileged access page (preview): paths to privilege for a section's rows.
 
 GET  /api/insights-privileged?section=&scope=&name=…  — for each named row, its Insights
-                                                       node and the paths to it
+                                                       node and the paths to it; with
+                                                       Entitle on, the standing paths into
+                                                       admin that a role Entitle offers here
+                                                       could replace (``jit``)
 POST /api/insights-privileged/explain                — Insights' AI explanation of one
                                                        path, on request, cached by version
 
@@ -21,7 +24,7 @@ from pydantic import BaseModel
 
 from .auth import require_admin
 from ..database import User
-from ..services import cache_service, insights_privileged as ip
+from ..services import cache_service, feature_flags, insights_entitle, insights_privileged as ip
 from ..services.insights_service import InsightsError
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,7 @@ _TTL = 600
 @router.get("", summary="Insights' paths to privilege for a Privileged access section's rows")
 async def read(section: str = Query(...), scope: str = Query("", max_length=200),
                name: list[str] = Query(default=[]),
+               granted: list[str] = Query(default=[]),
                _: User = Depends(require_admin)) -> dict:
     if section not in ip.SECTIONS:
         raise HTTPException(status_code=400, detail="section must be aws, gcp or entra")
@@ -46,7 +50,16 @@ async def read(section: str = Query(...), scope: str = Query("", max_length=200)
     async def fetch():
         return await ip.read(section, scope, names)
     body, cached_at = await cache_service.get_or_refresh(f"insights_pa:{digest}", _TTL, fetch)
-    return {**body, "cached_at": cached_at}
+    body = {**body, "cached_at": cached_at}
+    if feature_flags.enabled("entitle_privileged_enabled"):
+        # The same cached catalogue the Entitle section reads: no call of its own.
+        from ..services import entitle_privileged
+        from .entitle_privileged import _TTL as ENTITLE_TTL
+        catalogue, _at = await cache_service.get_or_refresh(
+            "entitle_privileged", ENTITLE_TTL, entitle_privileged.read)
+        body["jit"] = insights_entitle.jit(section, scope, body, catalogue,
+                                           [g for g in granted if g and len(g) <= 400][:ip.MAX_NAMES])
+    return body
 
 
 class ExplainRequest(BaseModel):

@@ -63,12 +63,16 @@ def _run(args, account="111122223333", master="999999999999"):
     with tempfile.TemporaryDirectory() as tmp:
         log, wrapper = os.path.join(tmp, "calls"), os.path.join(tmp, "run.ps1")
         with open(wrapper, "w", encoding="utf-8") as fh:
-            fh.write(f"{_FAKE}\n& '{_SCRIPT}' -ExpectedAccountId {account} -BackupPath '{tmp}' {args}\n")
-        env = dict(os.environ, FAKE_LOG=log, FAKE_MASTER=master, NO_COLOR="1",
+            fh.write(f"{_FAKE}\n& '{_SCRIPT}' -ExpectedAccountId {account} {args}\n")
+        env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, FAKE_LOG=log, FAKE_MASTER=master, NO_COLOR="1",
                    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT="1")
         p = subprocess.run([pwsh, "-NoProfile", "-File", wrapper], env=env, text=True,
                            capture_output=True, timeout=120)
         calls = open(log, encoding="utf-8").read() if os.path.exists(log) else ""
+        # Saved by default in the home folder, never in the folder it runs from.
+        backups = os.path.join(tmp, "posture-backups")
+        saved = os.listdir(backups) if os.path.isdir(backups) else []
+        assert len(saved) == calls.count("update-assume-role-policy"), (saved, calls)
         return p.returncode, p.stdout + p.stderr, calls
 
 

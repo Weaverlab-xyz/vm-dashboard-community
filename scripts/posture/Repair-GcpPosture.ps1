@@ -35,6 +35,11 @@
     roles/editor=serviceAccount:app@my-project.iam.gserviceaccount.com. The project's
     current policy is saved to -BackupPath first. Bindings with a condition are refused.
 
+.PARAMETER BackupPath
+    Folder for the policy saved before a change, created if missing. The default is
+    posture-backups in your home folder, because the file names real accounts and must not
+    end up in a repository.
+
 .EXAMPLE
     ./Repair-GcpPosture.ps1 -ProjectId my-demo-project
 
@@ -49,7 +54,7 @@ param(
     [ValidateRange(1, 3650)][int]$StaleKeyDays = 90,
     [string[]]$DisableKey = @(),
     [string[]]$RemoveBinding = @(),
-    [string]$BackupPath = '.',
+    [string]$BackupPath = (Join-Path $HOME 'posture-backups'),
     [switch]$Apply
 )
 $ErrorActionPreference = 'Stop'
@@ -158,6 +163,7 @@ if ($refused.Count) {
 if (-not $plan.Count) { return }
 if (-not $Apply) { Write-Host 'Nothing was changed. Add -Apply to make these changes.' -ForegroundColor Yellow; return }
 if (@($plan | Where-Object { $_.policy }).Count) {
+    $null = New-Item -ItemType Directory -Path $BackupPath -Force
     $backup = Join-Path $BackupPath "$($ProjectId -replace ':', '_')-iam-policy-$([datetime]::UtcNow.ToString('yyyyMMddHHmmss')).json"
     $policy | ConvertTo-Json -Depth 50 | Set-Content -Path $backup
     Write-Host "  previous project policy saved to $backup"
