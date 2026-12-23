@@ -57,9 +57,9 @@ def _defs():
     ]
 
 
-def _user(oid, name, upn):
+def _user(oid, name, upn, mail=None):
     return {"@odata.type": "#microsoft.graph.user", "id": oid, "displayName": name,
-            "userPrincipalName": upn}
+            "userPrincipalName": upn, "mail": mail}
 
 
 def _active():
@@ -70,7 +70,8 @@ def _active():
          "principal": _user(BOB, "Bob", "bob@example.test")},
         {"roleDefinitionId": GA, "directoryScopeId": "/", "memberType": "Direct",
          "assignmentType": "Assigned", "startDateTime": "2025-01-01T00:00:00Z",
-         "endDateTime": None, "principal": _user(ALICE, "Alice", "alice@example.test")},
+         "endDateTime": None,
+         "principal": _user(ALICE, "Alice", "alice@example.test", "alice.smith@example.test")},
         {"roleDefinitionId": GA, "directoryScopeId": "/", "memberType": "Group",
          "assignmentType": "Activated", "startDateTime": "2026-12-21T08:00:00Z",
          "endDateTime": "2026-12-21T16:00:00Z",
@@ -214,6 +215,8 @@ def test_active_assignments_name_role_principal_and_permanence():
     alice, bot, bob = rows
     assert alice["privileged"] is True and alice["permanent"] and alice["end"] == ""
     assert alice["principal_type"] == "user" and alice["principal_login"] == "alice@example.test"
+    assert alice["principal_mail"] == "alice.smith@example.test"
+    assert bob["principal_mail"] == "" and bot["principal_mail"] == "", "no mail is not a guess"
     assert alice["assignment_type"] == "Assigned" and alice["member_type"] == "Direct"
     assert bot["principal_type"] == "service principal" and bot["principal_login"] == "app-1"
     assert bot["assignment_type"] == "Activated" and bot["member_type"] == "Group"

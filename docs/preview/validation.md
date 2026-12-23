@@ -99,6 +99,16 @@ where you can. Nothing here asks for an identity that can read a secret's value.
 - **Write down** what Entitle returned as `account.euid` and `role.externalId` (the docs do not say).
 - **Broken if:** the Microsoft 365 integration is not among those checked (its application name did not match), or the grant is still counted.
 
+## Privileged access: the summary at the top
+
+**Doc:** [The summary at the top](aws-privileged-access.md#the-summary-at-the-top).
+
+- **Expect:** one cell per section that is on, and one per Entra directory. Each cell's high
+  count is the number of red finding cards in its section; clicking it scrolls there.
+- **Then:** with Entitle on and a risky user holding standing admin in Entra or GCP, that
+  cell counts them. Turn Entitle's token off: the risky lines disappear, the rest stays.
+- **Broken if:** a section that failed to read shows *No high-severity findings*.
+
 ## Privileged access: Entitle
 
 **Turn on:** *Entitle requestable access*, at `/privileged-access`. **Doc:** [Entitle requestable access](entitle-requestable.md).
@@ -126,8 +136,8 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   listed, and the *Risky users holding privileged access* card counting them. Write down
   whether `risk` and `sensitivity` came back on `GET /public/v1/users` with an API token, or
   only through Pathfinder.
-  - The same user is badged **Risky** on their Entra role row (if their UPN is their email)
-    and their GCP `user:` member row. Write down any risky user with a row who is not
+  - The same user is badged **Risky** on their Entra role row (matched by UPN or mail) and
+    their GCP `user:` member row. Include a guest with an admin role: matched by mail. Write down any risky user with a row who is not
     badged, and what that row shows instead of their Entitle email.
 - **Then, policy reach:** register the Entra directory the policy's test group lives in
   (Settings → Directories), with a nested group inside the test group. Reload. Expect the
@@ -155,6 +165,11 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   - the cross-account role under *another account*, marked conditional;
   - the conditional `Allow *` role not listed;
   - service-linked roles absent.
+- **Then, can grant themselves admin:** give a test user an inline policy allowing
+  `iam:PutUserPolicy` on `*`, and a test role a customer managed policy allowing `iam:Attach*`
+  on `*`. Expect both under *Can grant themselves admin* with the action and policy, and the
+  *Users and roles that can grant themselves admin* card counting them. Scope one to
+  `arn:aws:iam::<account>:role/app-*`: it drops off.
 - **Broken if:** a role or user the IAM console shows as admin is missing, or the account id is wrong (the page then calls this account's own principals *another account*).
 
 ## Privileged access: GCP
@@ -186,6 +201,10 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   page assumes it is `request.time < timestamp("…")`.
 - **Then:** disable the Privileged Access Manager API. The entitlements part must say it is
   not enabled, not *Not permitted* and not empty.
+- **Then, can grant themselves admin:** give a test user Role Administrator on the project,
+  and a test group a custom role with `resourcemanager.projects.setIamPolicy`. Expect both
+  under *Can grant themselves admin*, the custom role's permission named. With the admin
+  service account above, the Token Creator group is listed too.
 - **Broken if:** a binding the console shows is missing; a PAM grant is counted as standing
   (its condition is in another form); or a group that the console shows can impersonate the
   account is missing.

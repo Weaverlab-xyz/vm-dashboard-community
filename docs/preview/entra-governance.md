@@ -86,7 +86,7 @@ Entitle's API is set up under Settings → Integrations → Entitle:
   documents the permissions list as administrator-only, so the dashboard's Entitle token or
   identity needs that.
 - An active assignment is **Entitle's** when Entitle has a permission for the same person
-  (Entra object id or user principal name) and the same role (role id or name) of type
+  (Entra object id, user principal name, or the user's mail address) and the same role (role id or name) of type
   `jit` (an approved request) or `policy` (an automatic policy). Type `external` alone means
   Entitle only synced what Entra already has, so it is not counted as Entitle's.
 - An Entitle assignment is labelled **via Entitle**. Its end shows as *When the Entitle
@@ -131,6 +131,12 @@ If the role definitions are refused, both role sections show that refusal and th
 are not read. The policies are still read. If the directory's sign-in itself fails (a
 rejected secret, an expired consent), its card shows **Read failed** and the other
 directories still load.
+
+## In the summary at the top
+
+The page's summary has a cell for this section: its high-severity findings, and how many of
+its standing admins Insights rates risky. See
+[The summary at the top](aws-privileged-access.md#the-summary-at-the-top).
 
 ## Risky users, from Entitle
 

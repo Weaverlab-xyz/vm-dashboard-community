@@ -179,6 +179,12 @@ def test_matching_by_object_id_and_role_id_too():
     assert next(r for r in out["active"]["items"] if r["principal"] == "Alice")["entitle"] == ["policy"]
 
 
+def test_matching_by_the_users_mail_when_it_is_not_their_upn():
+    # Entitle knows Alice by her mail; her UPN is another name.
+    out = ee.annotate(_body(), _check(_Entitle([_perm("Alice.Smith@example.test")])))
+    assert _permanent(out) is None and out["entitle"]["matched"] == 1
+
+
 def test_another_person_another_role_or_external_only_still_counts():
     for perm in (_perm("bob@example.test"), _perm(role="Global Reader"),
                  _perm(types=("external",))):

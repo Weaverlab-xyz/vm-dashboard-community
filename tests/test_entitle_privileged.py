@@ -311,13 +311,14 @@ def test_risk_badges_share_one_fetch_and_sit_on_each_sections_people():
     macro = _src("web_dashboard", "templates", "privileged_access", "_entitle_risk.html")
     assert macro.count("{% if entitle_privileged_enabled %}") == 2
     assert "API.get('/api/entitle-privileged')" in macro and "API.post" not in macro
-    assert "this.state === 'ok' ?" in macro, "an unread Entitle badges nothing"
+    assert "if (this.state !== 'ok') return null;" in macro, "an unread Entitle badges nothing"
+    assert "for (const n of names)" in macro and 'varargs | join(", ")' in macro
     assert "replace(/^user:/i, '')" in macro, "GCP members are matched without user:"
     tpl = _src("web_dashboard", "templates", "privileged_access", "_entitle.html")
     assert "Alpine.store('entitleRisk').fetch(this.loaded)" in tpl
     assert "API.get('/api/entitle-privileged')" not in tpl, "one request, through the store"
     page = _src("web_dashboard", "templates", "privileged_access", "index.html")
-    assert '{{ risk("a.principal_login") }}' in page and "{{ risk_store() }}" in page
+    assert '{{ risk("a.principal_login", "a.principal_mail") }}' in page and "{{ risk_store() }}" in page
     aws = _src("web_dashboard", "templates", "privileged_access", "_aws.html")
     gcp = _src("web_dashboard", "templates", "privileged_access", "_gcp.html")
     assert '{{ risk("u.name") }}' in aws and '{{ risk("m.member") }}' in gcp

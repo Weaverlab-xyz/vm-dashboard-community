@@ -20,6 +20,14 @@ back), ``serviceAccounts.list``, ``serviceAccounts.getIamPolicy`` and
 ``entitlements.list``. ``roles/iam.securityReviewer`` covers all but the last, which wants
 ``roles/privilegedaccessmanager.viewer``. No call returns a key or a secret.
 
+**Can grant itself admin** is a principal that is not privileged here but holds, without
+an end, a role one step from it: Role Administrator (it can add any permission to a custom
+role it holds), or, when the project has an admin service account to reach, Service Account
+Admin, Service Account Key Admin, or Token Creator, Service Account User or Workload
+Identity User on the whole project. Custom roles count by their permissions
+(``resourcemanager.projects.setIamPolicy``, ``iam.roles.update``, and the service-account
+ones), read with ``projects.roles.list``, which ``roles/iam.securityReviewer`` also covers.
+
 **The project only.** Admin granted on a parent folder or the organisation is not read, and
 the page says so.
 """
@@ -48,6 +56,30 @@ IMPERSONATE = {
     "roles/iam.serviceAccountTokenCreator": "Token Creator",
     "roles/iam.serviceAccountUser": "Service Account User",
     "roles/iam.workloadIdentityUser": "Workload Identity User",
+}
+
+# Predefined roles one step from admin. ``needs_sa``: only a path when the project has an
+# admin service account to reach.
+SELF_GRANT_ROLES = {
+    "roles/iam.roleAdmin": ("Role Administrator: can add any permission to a custom role "
+                            "it holds", False),
+    "roles/iam.serviceAccountAdmin": ("Service Account Admin: can let itself act as any "
+                                      "service account, an admin one included", True),
+    "roles/iam.serviceAccountKeyAdmin": ("Service Account Key Admin: can create a key for "
+                                         "any service account, an admin one included", True),
+    **{role: (f"{name} on the whole project: can act as every service account, an admin "
+              "one included", True) for role, name in IMPERSONATE.items()},
+}
+# The same, as permissions in a custom role.
+SELF_GRANT_PERMISSIONS = {
+    "resourcemanager.projects.setIamPolicy": ("can grant any role on the project", False),
+    "iam.roles.update": ("can add any permission to a custom role it holds", False),
+    "iam.serviceAccounts.setIamPolicy": ("can let itself act as any service account", True),
+    "iam.serviceAccounts.getAccessToken": ("can act as any service account", True),
+    "iam.serviceAccounts.signJwt": ("can act as any service account", True),
+    "iam.serviceAccounts.signBlob": ("can act as any service account", True),
+    "iam.serviceAccounts.implicitDelegation": ("can act as any service account", True),
+    "iam.serviceAccountKeys.create": ("can create a key for any service account", True),
 }
 
 MAX_ACCOUNTS = 500
@@ -177,6 +209,44 @@ def project_impersonators(policy: dict, project: str) -> list:
     return out
 
 
+def custom_roles(call, project: str) -> dict:
+    """Project custom role name → its permissions that are one step from admin."""
+    out = {}
+    for r in _paged(call, f"{_IAM}/projects/{project}/roles?view=FULL&pageSize=100", "roles"):
+        perms = [p for p in r.get("includedPermissions") or [] if p in SELF_GRANT_PERMISSIONS]
+        if perms:
+            out[str(r.get("name") or "")] = perms
+    return out
+
+
+def self_grant_part(policy: dict, project: str, members: list, roles: dict) -> dict:
+    """Principals not privileged here who hold, with no end, a role one step from admin."""
+    privileged = {r["member"] for r in members}
+    admin_sa = any(r["kind"] == KIND_SA and r["standing"] for r in members)
+    rows: dict = {}
+    for b in _bindings(policy):
+        role = b.get("role") or ""
+        if until(b.get("condition")):
+            continue    # temporary: a PAM grant, or one with an end
+        ways = []
+        if role in SELF_GRANT_ROLES:
+            how, needs_sa = SELF_GRANT_ROLES[role]
+            if admin_sa or not needs_sa:
+                ways.append({"role": role, "how": how, "permission": ""})
+        for perm in roles.get(role, []):
+            how, needs_sa = SELF_GRANT_PERMISSIONS[perm]
+            if admin_sa or not needs_sa:
+                ways.append({"role": role, "how": how, "permission": perm})
+        for m in b["members"]:
+            m = str(m)
+            if not ways or m in privileged:
+                continue
+            row = rows.setdefault(m, {"member": m, "kind": member_kind(m, project), "via": []})
+            row["via"] += [dict(w, conditional=bool(b.get("condition"))) for w in ways]
+    items = sorted(rows.values(), key=lambda r: (r["kind"] != KIND_PERSON, r["member"].lower()))
+    return part(items=items)
+
+
 def accounts_part(call, project: str, members: list, everywhere: list) -> dict:
     """The project's own service accounts that hold admin, who can act as each, and
     whether each has a downloaded key."""
@@ -272,8 +342,16 @@ def read_sync(call, project: str) -> dict:
                         "roles/iam.securityReviewer has them).")
     except Failed as exc:
         accounts = part("error", f"GCP IAM returned HTTP {exc.status} reading service accounts.")
+    try:
+        grants = self_grant_part(policy, project, members["items"], custom_roles(call, project))
+    except Denied:
+        grants = part("no_permission", "The dashboard's GCP identity cannot list the project's "
+                      "custom roles (iam.roles.list; roles/iam.securityReviewer has it), so who "
+                      "can grant themselves admin was not checked.")
+    except Failed as exc:
+        grants = part("error", f"GCP IAM returned HTTP {exc.status} listing custom roles.")
     return result(project=project, members=members, accounts=accounts,
-                  entitlements=entitlements_part(call, project))
+                  entitlements=entitlements_part(call, project), self_grant=grants)
 
 
 # ── findings ───────────────────────────────────────────────────────────────────
@@ -285,6 +363,11 @@ FINDINGS = (
      "Remove the standing grant and make the role an eligible Privileged Access Manager "
      "entitlement, or give it a time condition. A grant PAM made has an end and is not "
      "counted."),
+    ("self_grant", "self_grant", "high",
+     "Principals that can grant themselves admin",
+     "Each holds a role one step from admin: it can grant roles, widen a custom role, or act "
+     "as an admin service account. Grant it on the resources it is for, through Privileged "
+     "Access Manager, or with a time condition."),
     ("admin_sa_public", "accounts", "high",
      "Admin service accounts anyone, or a whole domain, can act as",
      "Remove allUsers, allAuthenticatedUsers or domain: from the account's Token Creator, "
@@ -306,6 +389,8 @@ def _hits(fid: str, body: dict) -> list:
                 + (" (conditional)" if any(g["conditional"] for g in r["grants"]) else "")
                 for r in body["members"]["items"]
                 if r["standing"] and r["kind"] in (KIND_PERSON, KIND_DOMAIN, KIND_ANYONE)]
+    if fid == "self_grant":
+        return [f"{r['member']} — {r['via'][0]['how']}" for r in body["self_grant"]["items"]]
     accounts = body["accounts"]["items"]
     if fid == "admin_sa_public":
         return [f"{a['email']} ← {i['member']}" for a in accounts for i in a["impersonators"]
@@ -321,8 +406,9 @@ def _hits(fid: str, body: dict) -> list:
 def findings(body: dict) -> tuple:
     found, unchecked = [], []
     for fid, need, severity, label, hint in FINDINGS:
-        if body["state"] != "ok" or body[need]["state"] != "ok":
-            state = body["state"] if body["state"] != "ok" else body[need]["state"]
+        have = body.get(need) or part("unchecked")
+        if body["state"] != "ok" or have["state"] != "ok":
+            state = body["state"] if body["state"] != "ok" else have["state"]
             unchecked.append({"id": fid, "label": label, "state": state})
             continue
         hit = _hits(fid, body)
@@ -334,10 +420,10 @@ def findings(body: dict) -> tuple:
 
 def result(*, state: str = "ok", detail: str = "", project: str = "",
            members: Optional[dict] = None, accounts: Optional[dict] = None,
-           entitlements: Optional[dict] = None) -> dict:
+           entitlements: Optional[dict] = None, self_grant: Optional[dict] = None) -> dict:
     empty = part(state if state != "ok" else "ok", "")
     body = {"state": state, "detail": detail, "project": project,
             "members": members or empty, "accounts": accounts or empty,
-            "entitlements": entitlements or empty}
+            "entitlements": entitlements or empty, "self_grant": self_grant or empty}
     body["findings"], body["unchecked"] = findings(body)
     return body

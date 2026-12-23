@@ -3,11 +3,14 @@
    Entitle's users carry Insights' risk and sensitivity (1 to 4). Every user rated risk 3 or
    4 is in the Entitle body's users.ratings, by lowercased email. One Alpine store fetches
    /api/entitle-privileged once for the page; the Entitle section reads the same fetch.
-   A row is badged when its email (an Entra UPN, a GCP user: member, or an AWS IAM user
-   named by email) matches. An unread or unassessed Entitle badges nothing, and the
+   A row is badged when one of its addresses (an Entra user's UPN or mail, a GCP user:
+   member, or an AWS IAM user named by email) matches. An unread or unassessed Entitle badges nothing, and the
    Entitle section says why. #}
 
-{% macro risk(name_expr) -%}
+{% macro risk() -%}
+{# Each argument is an expression for one of the row's addresses; the first that matches
+   a risky user is used. #}
+{% set name_expr = varargs | join(", ") %}
 {% if entitle_privileged_enabled %}
 <template x-if="$store.entitleRisk && $store.entitleRisk.of({{ name_expr }})">
   <span class="ml-1 text-[11px] rounded px-1 border"
@@ -39,7 +42,11 @@ document.addEventListener('alpine:init', () => {
       this.ratings = u.ratings || {};
     },
     key(name) { return String(name || '').trim().replace(/^user:/i, '').toLowerCase(); },
-    of(name) { return this.state === 'ok' ? (this.ratings[this.key(name)] || null) : null; },
+    of(...names) {
+      if (this.state !== 'ok') return null;
+      for (const n of names) { const r = this.ratings[this.key(n)]; if (r) return r; }
+      return null;
+    },
   });
 });
 </script>
