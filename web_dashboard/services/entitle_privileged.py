@@ -124,6 +124,7 @@ async def reach(body: dict, directories: list, call) -> dict:
     """How many people each of those groups reaches, counted in the registered Entra
     directories through Graph (``call(row, "group_reach", names)``). The first directory
     that finds a group counts it. A directory's failure is reported, never a zero."""
+    from .directory_service import DirectoryError
     names = reach_names(body)
     if not names:
         return {"state": "ok", "detail": "", "groups": {}, "errors": []}
@@ -139,7 +140,7 @@ async def reach(body: dict, directories: list, call) -> dict:
             break
         try:
             got = await call(row, "group_reach", left)
-        except Exception as exc:  # noqa: BLE001 — DirectoryError, reported per directory
+        except DirectoryError as exc:     # reported per directory, never a zero
             errors.append(f"{row.name}: {exc}")
             continue
         for n, g in got.items():

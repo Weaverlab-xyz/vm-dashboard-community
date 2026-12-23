@@ -462,7 +462,8 @@ def test_reach_stops_asking_once_every_group_is_counted():
 def test_reach_reports_a_failing_directory_never_a_zero():
     async def call(row, fn, names):
         if row.name == "Down":
-            raise RuntimeError("Entra ID: the credential lacks a permission this needs (HTTP 403)")
+            from web_dashboard.services.directory_service import DirectoryError
+            raise DirectoryError("Entra ID: the credential lacks a permission this needs (HTTP 403)")
         return {"sre": {"state": "ok", "count": 2}}
     out = asyncio.run(ep.reach(_reach_body(), [_Dir("Down"), _Dir("Up")], call))
     assert out["errors"] == ["Down: Entra ID: the credential lacks a permission this needs (HTTP 403)"]
