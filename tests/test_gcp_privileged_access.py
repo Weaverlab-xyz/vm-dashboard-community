@@ -35,6 +35,8 @@ GONE_SA = f"gone@{P}.iam.gserviceaccount.com"
 OUTSIDE_SA = "ci@other-proj.iam.gserviceaccount.com"
 CRM = f"https://cloudresourcemanager.googleapis.com/v1/projects/{P}:getIamPolicy"
 IAM = f"https://iam.googleapis.com/v1/projects/{P}/serviceAccounts"
+ROLES = f"https://iam.googleapis.com/v1/projects/{P}/roles?view=FULL&pageSize=100"
+CUSTOM = f"projects/{P}/roles/deployer"
 PAM = (f"https://privilegedaccessmanager.googleapis.com/v1/projects/{P}/locations/global/"
        "entitlements?pageSize=100")
 
@@ -63,7 +65,21 @@ def _policy():
         {"role": "roles/iam.serviceAccountTokenCreator", "members": ["group:sre@example.test"]},
         {"role": "roles/iam.serviceAccountUser", "members": ["user:temp@example.test"],
          "condition": {"expression": 'request.time < timestamp("2027-01-01T00:00:00Z")'}},
+        # One step from admin.
+        {"role": "roles/iam.roleAdmin", "members": ["user:rita@example.test",
+                                                    "user:alice@example.test"]},
+        {"role": CUSTOM, "members": [f"serviceAccount:ci@{P}.iam.gserviceaccount.com"]},
+        {"role": "roles/iam.serviceAccountKeyAdmin", "members": ["user:kim@example.test"],
+         "condition": {"expression": 'request.time < timestamp("2027-01-01T00:00:00Z")'}},
     ]}
+
+
+def _roles():
+    return {"roles": [
+        {"name": CUSTOM, "includedPermissions": ["storage.buckets.get",
+                                                 "resourcemanager.projects.setIamPolicy",
+                                                 "iam.serviceAccounts.getAccessToken"]},
+        {"name": f"projects/{P}/roles/reader", "includedPermissions": ["storage.objects.get"]}]}
 
 
 def _sa_policy(email):
@@ -116,6 +132,8 @@ class _GCP:
             return 200, ({"keys": [{"name": "k1"}, {"name": "k2"}]} if m.group(1) == ADMIN_SA else {})
         if method == "GET" and url == PAM:
             return 200, _entitlements()
+        if method == "GET" and url == ROLES:
+            return 200, _roles()
         raise AssertionError(f"unexpected call {method} {url}")
 
 
@@ -211,8 +229,9 @@ def test_entitlements_are_listed_and_pam_off_is_its_own_state():
 def test_findings():
     out = _out()
     f = _found(out)
-    assert [x["id"] for x in out["findings"]] == ["standing_admin_member", "admin_sa_public",
-                                                  "admin_sa_keys", "default_sa_admin"]
+    assert [x["id"] for x in out["findings"]] == ["standing_admin_member", "self_grant",
+                                                  "admin_sa_public", "admin_sa_keys",
+                                                  "default_sa_admin"]
     assert f["standing_admin_member"]["examples"] == [
         "group:ops@example.test — Security Admin (can grant any role) (conditional)",
         "user:alice@example.test — Owner"]
@@ -233,13 +252,57 @@ def test_a_clean_project_has_no_findings():
     assert out["findings"] == [] and out["unchecked"] == []
 
 
+# ── can grant itself admin ─────────────────────────────────────────────────────
+
+def test_principals_one_step_from_admin():
+    out = _out()
+    rows = {r["member"]: r for r in out["self_grant"]["items"]}
+    # Alice is Owner already; Kim's grant has an end; temp's too.
+    assert set(rows) == {"user:rita@example.test", "group:sre@example.test",
+                         f"serviceAccount:ci@{P}.iam.gserviceaccount.com"}, rows.keys()
+    assert rows["user:rita@example.test"]["via"] == [{
+        "role": "roles/iam.roleAdmin", "permission": "", "conditional": False,
+        "how": gpa.SELF_GRANT_ROLES["roles/iam.roleAdmin"][0]}]
+    assert rows["group:sre@example.test"]["via"][0]["role"] == "roles/iam.serviceAccountTokenCreator"
+    ci = rows[f"serviceAccount:ci@{P}.iam.gserviceaccount.com"]
+    assert [v["permission"] for v in ci["via"]] == ["resourcemanager.projects.setIamPolicy",
+                                                     "iam.serviceAccounts.getAccessToken"]
+    # People first.
+    assert out["self_grant"]["items"][-1]["kind"] == gpa.KIND_SA
+    f = _found(out)["self_grant"]
+    assert f["severity"] == "high" and f["count"] == 3
+
+
+def test_service_account_routes_need_an_admin_service_account():
+    pol = {"bindings": [
+        {"role": "roles/iam.serviceAccountTokenCreator", "members": ["group:sre@example.test"]},
+        {"role": "roles/iam.roleAdmin", "members": ["user:rita@example.test"]},
+        {"role": CUSTOM, "members": ["user:ci@example.test"]}]}
+    out = _out(**{CRM: (200, pol)})
+    rows = {r["member"]: r for r in out["self_grant"]["items"]}
+    assert set(rows) == {"user:rita@example.test", "user:ci@example.test"}
+    assert [v["permission"] for v in rows["user:ci@example.test"]["via"]] == [
+        "resourcemanager.projects.setIamPolicy"], "no admin account to act as"
+
+
+def test_a_refused_roles_list_unchecks_only_its_card():
+    out = _out(**{ROLES: (403, {})})
+    assert out["self_grant"]["state"] == "no_permission" and "iam.roles.list" in out["self_grant"]["detail"]
+    assert {u["id"] for u in out["unchecked"]} == {"self_grant"}
+    assert "standing_admin_member" in _found(out)
+    assert _out(**{ROLES: (500, {})})["self_grant"]["state"] == "error"
+    body = _out()
+    body.pop("self_grant")
+    assert "self_grant" in {u["id"] for u in gpa.findings(body)[1]}, "a cached body unchecks it"
+
+
 # ── refusals ───────────────────────────────────────────────────────────────────
 
 def test_a_refused_project_policy_names_the_permission_and_checks_nothing():
     out = _out(**{CRM: (403, {})})
     assert out["state"] == "no_permission" and "getIamPolicy" in out["detail"]
     assert out["members"]["items"] == [] and out["findings"] == []
-    assert len(out["unchecked"]) == 4
+    assert len(out["unchecked"]) == 5
 
 
 def test_a_refused_account_read_leaves_the_project_part():
@@ -281,7 +344,9 @@ def test_the_module_only_reads():
     src = _read("web_dashboard", "services", "gcp_privileged_access.py")
     posts = re.findall(r'_get\(call, "POST", ([^,]+)', src)
     assert all(":getIamPolicy" in p for p in posts), posts
-    assert "setIamPolicy" not in src and '"DELETE"' not in src and '"PATCH"' not in src
+    # ":setIamPolicy" is the call; the bare name is also a permission the module looks for.
+    assert ":setIamPolicy" not in src and '"DELETE"' not in src and '"PATCH"' not in src
+    assert set(re.findall(r'_get\(call, "([A-Z]+)"', src)) <= {"GET", "POST"}
 
 
 # ── wrapper, route, flag, page ─────────────────────────────────────────────────
