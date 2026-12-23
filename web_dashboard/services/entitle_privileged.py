@@ -120,18 +120,24 @@ def reach_names(body: dict) -> list:
                    for g in p["groups"] if g}, key=lambda g: (g.lower(), g))
 
 
+# Directory providers that can count a group's people (``group_reach``), in the order
+# they are asked.
+REACH_PROVIDERS = ("entra_id", "okta", "google_workspace")
+
+
 async def reach(body: dict, directories: list, call) -> dict:
-    """How many people each of those groups reaches, counted in the registered Entra
-    directories through Graph (``call(row, "group_reach", names)``). The first directory
-    that finds a group counts it. A directory's failure is reported, never a zero."""
+    """How many people each of those groups reaches, counted in the registered Entra ID,
+    Okta and Google Workspace directories (``call(row, "group_reach", names)``). The first
+    directory that finds a group counts it. A directory's failure is reported, never a
+    zero."""
     from .directory_service import DirectoryError
     names = reach_names(body)
     if not names:
         return {"state": "ok", "detail": "", "groups": {}, "errors": []}
     if not directories:
         return {"state": "unchecked", "groups": {}, "errors": [],
-                "detail": "No Entra ID directory is registered, so the people these policies "
-                          "reach were not counted."}
+                "detail": "No Entra ID, Okta or Google Workspace directory is registered, so "
+                          "the people these policies reach were not counted."}
     groups: dict = {}
     errors = []
     for row in directories:
@@ -154,8 +160,9 @@ async def reach(body: dict, directories: list, call) -> dict:
             "policy_examples": policy_examples(body, groups)}
 
 
-def _people(n: int) -> str:
-    return f"{n} {'person' if n == 1 else 'people'}"
+def _people(g: dict) -> str:
+    n = g["count"]
+    return f"{'at least ' if g.get('at_least') else ''}{n} {'person' if n == 1 else 'people'}"
 
 
 def policy_examples(body: dict, groups: dict) -> list:
@@ -166,7 +173,7 @@ def policy_examples(body: dict, groups: dict) -> list:
         named = [g for g in p["groups"] if g]
         counted = [groups[g]["count"] for g in named
                    if (groups.get(g) or {}).get("state") == "ok"]
-        names = ", ".join(f"{g} ({_people(groups[g]['count'])})"
+        names = ", ".join(f"{g} ({_people(groups[g])})"
                           if (groups.get(g) or {}).get("state") == "ok" else g
                           for g in named) or "no group named"
         for r in p["roles"]:

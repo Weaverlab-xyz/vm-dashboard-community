@@ -563,6 +563,46 @@ def test_options_endpoint_and_catalog_know_the_provider():
     assert "google workspace" in entitle_directory_link.APPLICATION_HINTS["google_workspace"]
 
 
+def test_group_reach_counts_users_through_nested_groups_and_pages():
+    big = "bigid"
+    calls = []
+
+    def handler(r):
+        calls.append(r)
+        p, q = r.url.path, r.url.params
+        if p.endswith("/groups"):
+            assert q["customer"] == "my_customer"
+            rows = {"name:'Lab Admins'": [{"id": GID, "name": "Lab Admins"},
+                                          {"id": "other", "name": "Lab Admins Old"}],
+                    "name:'Twins'": [{"id": "t1", "name": "Twins"}, {"id": "t2", "name": "twins"}],
+                    "name:'Big'": [{"id": big, "name": "Big"}]}.get(q["query"], [])
+            return httpx.Response(200, json={"groups": rows})
+        if p.endswith(f"/groups/{GID}/members"):
+            assert q["includeDerivedMembership"] == "true"
+            if q.get("pageToken") == "p2":
+                return httpx.Response(200, json={"members": [{"id": "u3", "type": "USER"}]})
+            return httpx.Response(200, json={"nextPageToken": "p2", "members": [
+                {"id": "u1", "type": "USER"}, {"id": "u2", "type": "user"},
+                {"id": "nest", "type": "GROUP"}, {"id": "c", "type": "CUSTOMER"}]})
+        if p.endswith(f"/groups/{big}/members"):
+            return httpx.Response(200, json={"nextPageToken": "more",
+                                             "members": [{"id": "u", "type": "USER"}]})
+        return httpx.Response(404, json={"error": {"code": 404, "message": "Resource Not Found"}})
+    _install(handler)
+    try:
+        out = _run(gws.group_reach(_conn(), "Bearer t",
+                                   ["Lab Admins", "Twins", "Gone", "Big", "bad:name", "Lab Admins"]))
+    finally:
+        _uninstall()
+    # "Lab Admins Old" matched the word search but is not the name: one exact match.
+    assert out["Lab Admins"] == {"state": "ok", "id": GID, "count": 3, "at_least": False}
+    assert out["Twins"] == {"state": "ambiguous"} and out["Gone"] == {"state": "not_found"}
+    assert out["bad:name"] == {"state": "not_counted"}
+    assert out["Big"] == {"state": "ok", "id": big, "count": gws.MAX_REACH_PAGES, "at_least": True}
+    assert sum(c.url.path.endswith(f"/groups/{big}/members") for c in calls) == gws.MAX_REACH_PAGES
+    assert all(c.method == "GET" for c in calls)
+
+
 if __name__ == "__main__":
     import traceback
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
@@ -576,3 +616,4 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {e}")
             traceback.print_exc()
     sys.exit(1 if failures else 0)
+

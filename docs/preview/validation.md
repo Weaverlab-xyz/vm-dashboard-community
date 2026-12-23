@@ -143,7 +143,11 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   (Settings → Directories), with a nested group inside the test group. Reload. Expect the
   group shown as **N people (that directory)**, N counting the nested group's users. Write
   down whether Entitle's group name matches the Entra display name exactly; if it does not,
-  the page says *not in a registered Entra directory*.
+  the page says *not in a registered directory*.
+  - With Okta or Google Workspace synced into Entitle: register that directory too, and
+    expect its group counted under its name. For Google, put a nested group inside the test
+    group: its users are counted. Write down whether Entitle's name for a Google group is
+    its name or its email; only the name is matched.
 - **Then:** revoke the token's admin rights. The section says **Not read**, not empty, and the
   AWS and GCP sections say Entitle was not checked.
 - **Broken if:** an integration is missing because its application name did not match (write

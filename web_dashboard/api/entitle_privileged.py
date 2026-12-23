@@ -7,7 +7,8 @@ GET /api/entitle-privileged       — Entitle's cloud integrations, their roles 
                                     now, and the policies that grant cloud roles automatically
 GET /api/entitle-privileged/reach — how many people each group those policies grant a
                                     privileged role to reaches, counted in the registered
-                                    Entra ID directories (Graph, read-only)
+                                    Entra ID, Okta and Google Workspace directories
+                                    (read-only)
 
 Gated behind ``entitle_privileged_enabled`` at router-include time (``main.py``).
 
@@ -44,7 +45,9 @@ async def read(_: User = Depends(require_admin)) -> dict:
 async def reach(db: Session = Depends(get_db), _: User = Depends(require_admin)) -> dict:
     body, _at = await cache_service.get_or_refresh(
         "entitle_privileged", _TTL, entitle_privileged.read)
-    rows = [r for r in directory_service.list_directories(db) if r.provider == "entra_id"]
+    order = entitle_privileged.REACH_PROVIDERS
+    rows = sorted((r for r in directory_service.list_directories(db) if r.provider in order),
+                  key=lambda r: order.index(r.provider))
 
     async def fetch():
         return await entitle_privileged.reach(body, rows, directory_service.idp_call)

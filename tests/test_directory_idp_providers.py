@@ -326,6 +326,31 @@ def test_okta_ssws_search_and_link_paging():
         _uninstall()
 
 
+def test_okta_group_reach_reads_users_count_from_stats():
+    def groups(r):
+        assert r.url.params["expand"] == "stats"
+        name = r.url.params["search"]
+        found = {'profile.name eq "ops"': [{"id": "00g1", "_embedded": {"stats": {"usersCount": 7}}}],
+                 'profile.name eq "twins"': [{"id": "00g2"}, {"id": "00g3"}],
+                 'profile.name eq "nostats"': [{"id": "00g4"}],
+                 'profile.name eq "oddstats"': [{"id": "00g5", "_embedded": {"stats": {"usersCount": "7"}}}]
+                 }.get(name, [])
+        return httpx.Response(200, json=found)
+    m = _Mock([(lambda r: r.url.path == "/api/v1/groups", groups)]).install()
+    try:
+        conn = _conn("okta", endpoint="https://acme.okta.com", auth_mode="ssws", secret="tok")
+        out = _run(okta.group_reach(conn, "SSWS tok",
+                                    ["ops", "ops", "twins", "gone", "nostats", "oddstats", 'a"b', ""]))
+    finally:
+        _uninstall()
+    assert out == {"ops": {"state": "ok", "id": "00g1", "count": 7},
+                   "twins": {"state": "ambiguous"}, "gone": {"state": "not_found"},
+                   "nostats": {"state": "not_counted"}, "oddstats": {"state": "not_counted"},
+                   'a"b': {"state": "not_counted"}}
+    assert len(m.calls) == 5, "a repeated name is asked once; an unsearchable one never"
+    assert all(c.method == "GET" and c.url.host == "acme.okta.com" for c in m.calls)
+
+
 def test_okta_group_types_and_writes():
     assert okta.group_editable({"type": "OKTA_GROUP"}) == ""
     assert "source" in okta.group_editable({"type": "APP_GROUP"})

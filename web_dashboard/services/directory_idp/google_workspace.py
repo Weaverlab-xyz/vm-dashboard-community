@@ -343,3 +343,43 @@ async def remove_member(conn, header, gid, uid) -> dict:
             return {"changed": False}
         raise
     return {"changed": True}
+
+
+MAX_REACH_GROUPS = 50
+# Members are paged to count them (nested groups expanded by Google); past this many
+# pages a group is counted as "at least".
+MAX_REACH_PAGES = 10
+
+
+async def group_reach(conn, header, names) -> dict:
+    """How many users each named group reaches, nested groups included
+    (``entitle_privileged.reach``): ``members.list`` with ``includeDerivedMembership``,
+    counting ``USER`` members. A name matching no group, or more than one, is said so,
+    never counted. Read-only."""
+    out = {}
+    for name in list(dict.fromkeys(n for n in names if n))[:MAX_REACH_GROUPS]:
+        if _term(name) != name.strip() or not name.strip():
+            out[name] = {"state": "not_counted"}    # characters the query syntax refuses
+            continue
+        # ``name:`` matches by word, as list_groups uses it; only an exact name counts.
+        body, _ = await _get(conn, header, "/groups",
+                             {"customer": _CUSTOMER, "query": f"name:'{name.strip()}'",
+                              "maxResults": "20"}, "", "find group")
+        found = [g for g in body.get("groups") or []
+                 if (g.get("name") or "").strip().lower() == name.strip().lower()]
+        if len(found) != 1:
+            out[name] = {"state": "ambiguous" if found else "not_found"}
+            continue
+        gid = _id(str(found[0].get("id") or ""), "group")
+        count, token, pages = 0, "", 0
+        while True:
+            body, token = await _get(conn, header, f"/groups/{gid}/members",
+                                     {"includeDerivedMembership": "true", "maxResults": "200"},
+                                     token, "count members")
+            count += sum(1 for m in body.get("members") or []
+                         if (m.get("type") or "").upper() == "USER")
+            pages += 1
+            if not token or pages >= MAX_REACH_PAGES:
+                break
+        out[name] = {"state": "ok", "id": gid, "count": count, "at_least": bool(token)}
+    return out

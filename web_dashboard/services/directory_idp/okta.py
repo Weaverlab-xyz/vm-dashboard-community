@@ -211,3 +211,33 @@ async def remove_member(conn, header, gid, uid) -> dict:
     await request(f"{LABEL} remove member", "DELETE",
                   f"{_api(conn)}/groups/{gid}/users/{uid}", headers=_h(header))
     return {"changed": True}
+
+
+MAX_REACH_GROUPS = 50
+
+
+async def group_reach(conn, header, names) -> dict:
+    """How many users each named group has (``entitle_privileged.reach``). Okta groups do
+    not nest, so the group's own ``usersCount`` (``expand=stats``) is the whole answer. A
+    name matching no group, or more than one, is said so, never counted. Read-only."""
+    out = {}
+    for name in list(dict.fromkeys(n for n in names if n))[:MAX_REACH_GROUPS]:
+        if _quote_term(name) != name:
+            out[name] = {"state": "not_counted"}    # a quote or backslash: not searchable
+            continue
+        resp = await request(f"{LABEL} find group", "GET", f"{_api(conn)}/groups",
+                             headers=_h(header),
+                             params={"search": f'profile.name eq "{name}"', "expand": "stats",
+                                     "limit": "2"})
+        found = resp.json()
+        found = found if isinstance(found, list) else []
+        if len(found) != 1:
+            out[name] = {"state": "ambiguous" if found else "not_found"}
+            continue
+        stats = ((found[0].get("_embedded") or {}).get("stats") or {})
+        count = stats.get("usersCount")
+        if not isinstance(count, int) or isinstance(count, bool):
+            out[name] = {"state": "not_counted"}
+            continue
+        out[name] = {"state": "ok", "id": str(found[0].get("id") or ""), "count": count}
+    return out

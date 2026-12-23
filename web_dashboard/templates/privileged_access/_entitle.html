@@ -232,7 +232,8 @@ function entitlePrivileged() {
     },
 
     // How many people each group behind a privileged policy reaches, from the registered
-    // Entra directories. Its own request: Graph being slow or refused never holds up the
+    // Entra ID, Okta and Google Workspace directories. Its own request: a directory being
+    // slow or refused never holds up the
     // catalogue, and a failure says so, never a zero.
     async loadReach() {
       if (this.data.policies_state !== 'ok' || !this.data.policies.length) { this.reach = null; return; }
@@ -253,9 +254,9 @@ function entitlePrivileged() {
     reachText(g) {
       const r = this.reach && this.reach.groups[g];
       if (!r) return '';
-      if (r.state === 'ok') return '· ' + r.count + (r.count === 1 ? ' person' : ' people') + ' (' + r.directory + ')';
-      if (r.state === 'not_found') return '· not in a registered Entra directory';
-      if (r.state === 'ambiguous') return '· more than one Entra group has this name: not counted';
+      if (r.state === 'ok') return '· ' + (r.at_least ? 'at least ' : '') + r.count + (r.count === 1 ? ' person' : ' people') + ' (' + r.directory + ')';
+      if (r.state === 'not_found') return '· not in a registered directory';
+      if (r.state === 'ambiguous') return '· more than one group has this name: not counted';
       return '· not counted';
     },
 
