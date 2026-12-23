@@ -56,12 +56,30 @@ and not counted ([Entitle requestable access](entitle-requestable.md#labels-on-t
   *Conditional* means the statement has a condition besides MFA, such as an external id or
   an organisation id: read the trust policy to see how far it narrows.
 - **IAM users holding admin**, through a policy on the user or on a group.
+- **Can grant themselves admin.** Users and roles that are not admin-equivalent, but whose
+  inline or customer managed policies have an unconditional `Allow`, on every IAM resource
+  (`*`, or every user, group, role or policy in an account), of an action that raises their
+  own rights. Wildcards such as `iam:Put*` or `iam:Attach*` count:
+
+  | Action | What it allows |
+  |---|---|
+  | `iam:AttachUserPolicy`, `iam:AttachGroupPolicy`, `iam:AttachRolePolicy` | Attach any managed policy, AdministratorAccess included |
+  | `iam:PutUserPolicy`, `iam:PutGroupPolicy`, `iam:PutRolePolicy` | Write an inline policy allowing anything |
+  | `iam:CreatePolicyVersion`, `iam:SetDefaultPolicyVersion` | Rewrite a policy it holds, or roll it back to a wider version |
+  | `iam:AddUserToGroup` | Join a group that holds admin |
+  | `iam:UpdateAssumeRolePolicy` | Let itself assume an admin role |
+  | `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `iam:UpdateLoginProfile` | Sign in as another user, an admin included |
+
+  For each: the actions, the policy (and group) they come from, and, for a role, who can
+  assume it. A statement scoped to named resources, such as `role/app-*` or the user's own
+  ARN, or with any condition, is not counted.
 
 ## Findings
 
 | Finding | Counted when | Severity |
 |---|---|---|
 | **IAM users holding admin all the time** | An IAM user is admin-equivalent, directly or through a group | High |
+| **Users and roles that can grant themselves admin** | A user or role that is not admin can raise its own rights, as above | High |
 | **Admin roles another AWS account, or anyone, can assume** | An admin role trusts another account or `*` | High |
 | **Admin roles people in this account can assume without MFA** | An admin role trusts a principal in this account with no MFA condition | Medium |
 
@@ -129,6 +147,10 @@ risky is badged on their row. See
 - Permission boundaries, SCPs and session policies are not applied: this lists what the
   policies grant, not what AWS would allow after them. A conditional `Allow *` is not
   counted as admin.
+- **Can grant themselves admin** reads inline and customer managed policies only: AWS
+  managed policy documents are not in the read. Paths through another service, such as
+  `iam:PassRole` with `lambda:CreateFunction` or `ec2:RunInstances`, are not judged;
+  Insights' escalation paths cover those where it is on.
 - Only the dashboard's own account. Other accounts in the organisation are not read.
 - At most 50 pages. A larger account says the read was capped.
 - Results are cached for two minutes.

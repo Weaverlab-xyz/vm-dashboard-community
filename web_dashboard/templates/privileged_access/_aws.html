@@ -140,6 +140,53 @@
           </table>
         </div>
       </section>
+
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+          <h3 class="text-sm font-semibold text-gray-800">Can grant themselves admin</h3>
+          <span class="text-xs text-gray-500" x-text="(data.self_grant || []).length"></span>
+        </div>
+        <p class="px-4 pt-3 text-xs text-gray-500">
+          Not admin yet, but allowed, on every IAM resource, an action that raises their own rights.
+          Judged from inline and customer managed policies.
+        </p>
+        <p x-show="!(data.self_grant || []).length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+        <div x-show="(data.self_grant || []).length" class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+              <tr>
+                <th class="text-left px-4 py-2">User or role</th>
+                <th class="text-left px-4 py-2">Can</th>
+                <th class="text-left px-4 py-2">Through</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <template x-for="g in (data.self_grant || [])" :key="g.arn">
+                <tr>
+                  <td class="px-4 py-2">
+                    <span x-text="g.name"></span>{{ badge("g.name") }}{{ risk("g.name") }}
+                    <span class="block text-xs text-gray-400" x-text="g.kind === 'role' ? 'role' : 'IAM user'"></span>
+                    <template x-for="e in (g.trust || [])" :key="e.kind + e.who">
+                      <span class="block text-xs" :class="kindClass(e.kind)"
+                            x-text="'Assumable by ' + kindText(e.kind).toLowerCase() + ': ' + e.who"></span>
+                    </template>
+                  </td>
+                  <td class="px-4 py-2 text-gray-600">
+                    <template x-for="v in g.via" :key="v.action + v.policy">
+                      <span class="block"><span class="font-mono text-xs" x-text="v.action"></span>: <span x-text="v.how"></span></span>
+                    </template>
+                  </td>
+                  <td class="px-4 py-2 text-gray-600">
+                    <template x-for="p in [...new Set(g.via.map(v => v.policy))]" :key="p">
+                      <span class="block" x-text="p"></span>
+                    </template>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </template>
 </section>
@@ -149,7 +196,7 @@ function awsPrivilegedAccess() {
   return {
     loading: false, loaded: false, error: '',
     data: { state: '', detail: '', account: '', truncated: false, roles: [], users: [],
-            examined: { roles: 0, users: 0 }, findings: [], unchecked: [] },
+            examined: { roles: 0, users: 0 }, findings: [], unchecked: [], self_grant: [] },
     ins: null,
 
     init() { this.load(); },

@@ -307,14 +307,108 @@ def test_no_findings_on_a_clean_account():
     assert out["findings"] == [] and len(out["roles"]) == 1
 
 
+# ── can grant itself admin ─────────────────────────────────────────────────────
+
+OPS_ARN = f"arn:aws:iam::{ME}:policy/ops"
+
+
+def _user(name, attached=(), inline=(), groups=()):
+    return {"UserName": name, "Arn": f"arn:aws:iam::{ME}:user/{name}",
+            "CreateDate": "2024-01-01T00:00:00+00:00", "AttachedManagedPolicies": list(attached),
+            "UserPolicyList": list(inline), "GroupList": list(groups)}
+
+
+def _grant_details():
+    return {
+        "UserDetailList": [
+            _user("erin", inline=[_inline("self", "iam:PutUserPolicy")]),
+            _user("frank", groups=["Operators"]),
+            _user("gina", inline=[_inline("cond", "iam:AttachUserPolicy",
+                                          condition={"Bool": {"aws:MultiFactorAuthPresent": "true"}})]),
+            _user("hal", inline=[_inline("own-keys", "iam:CreateAccessKey",
+                                         resource=f"arn:aws:iam::{ME}:user/hal")]),
+            # Admin already: listed as admin, not again here.
+            _user("bob", [ADMIN], inline=[_inline("self", "iam:PutUserPolicy")]),
+        ],
+        "GroupDetailList": [
+            {"GroupName": "Operators", "AttachedManagedPolicies": [
+                {"PolicyName": "ops", "PolicyArn": OPS_ARN}], "GroupPolicyList": []}],
+        "RoleDetailList": [
+            _role("Deployer", _trust(_allow({"AWS": f"arn:aws:iam::{ME}:root"})),
+                  inline=[_inline("versions", ["iam:CreatePolicyVersion", "s3:PutObject"],
+                                  resource=f"arn:aws:iam::{ME}:policy/*")]),
+            _role("Scoped", _trust(_allow({"Service": "lambda.amazonaws.com"})),
+                  inline=[_inline("app", "iam:PutRolePolicy",
+                                  resource=f"arn:aws:iam::{ME}:role/app-*")]),
+            _role("AWSServiceRoleForX", _trust(_allow({"Service": "x.amazonaws.com"})),
+                  inline=[_inline("all", "iam:Put*")], path="/aws-service-role/x/"),
+        ],
+        "Policies": [
+            {"PolicyName": "ops", "Arn": OPS_ARN, "PolicyVersionList": [
+                {"VersionId": "v2", "IsDefaultVersion": True,
+                 "Document": quote(json.dumps({"Statement": [
+                     {"Effect": "Allow", "Action": ["iam:Attach*", "ec2:*"], "Resource": "*"}]}))},
+                # An old version, listed after the default: only the default counts.
+                {"VersionId": "v1", "IsDefaultVersion": False,
+                 "Document": {"Statement": [{"Effect": "Allow", "Action": "iam:PutUserPolicy",
+                                             "Resource": "*"}]}}]}],
+    }
+
+
+def test_users_and_roles_that_can_grant_themselves_admin():
+    out = _out(pages=[_grant_details()])
+    rows = {r["name"]: r for r in out["self_grant"]}
+    assert set(rows) == {"erin", "frank", "Deployer"}, rows.keys()
+    assert [(r["kind"], r["name"]) for r in out["self_grant"]] == [
+        ("role", "Deployer"), ("user", "erin"), ("user", "frank")]
+    assert rows["erin"]["via"] == [{"action": "iam:putuserpolicy",
+                                    "how": pa.SELF_GRANT["iam:putuserpolicy"],
+                                    "policy": "self (inline)"}]
+    # A wildcard in a customer managed policy, through a group; only the default version.
+    assert [v["action"] for v in rows["frank"]["via"]] == [
+        "iam:attachuserpolicy", "iam:attachgrouppolicy", "iam:attachrolepolicy"]
+    assert rows["frank"]["via"][0]["policy"] == "ops (customer managed), through group Operators"
+    # Every policy in the account is broad enough; and a role shows who can assume it.
+    assert [v["action"] for v in rows["Deployer"]["via"]] == ["iam:createpolicyversion"]
+    assert rows["Deployer"]["trust"][0]["kind"] == pa.KIND_ACCOUNT
+    assert "trust" not in rows["erin"]
+
+
+def test_scoped_conditional_admin_and_service_linked_are_left_out():
+    rows = {r["name"] for r in _out(pages=[_grant_details()])["self_grant"]}
+    # Scoped to app-* roles; conditional; scoped to its own user; admin already; service-linked.
+    assert not rows & {"Scoped", "gina", "hal", "bob", "AWSServiceRoleForX"}
+
+
+def test_self_grant_is_a_high_finding():
+    out = _out(pages=[_grant_details()])
+    f = next(x for x in out["findings"] if x["id"] == "self_grant")
+    assert f["severity"] == "high" and f["count"] == 3
+    assert f["examples"][0] == "role Deployer — iam:createpolicyversion (versions (inline))"
+    clean = _out()
+    assert clean["self_grant"] == [] and "self_grant" not in {x["id"] for x in clean["findings"]}
+
+
+def test_self_grant_edges():
+    assert pa._grant_actions(["*", "iam:*", "s3:*"]) == []
+    assert pa._grant_actions("IAM:put*Policy") == [
+        "iam:putuserpolicy", "iam:putgrouppolicy", "iam:putrolepolicy"]
+    assert pa._broad(["arn:aws:iam::*:*"]) and pa._broad("arn:aws-us-gov:iam::111111111111:user/*")
+    assert not pa._broad("arn:aws:iam::111111111111:user/ops/*")
+    assert not pa._broad("arn:aws:s3:::*")
+    assert pa.document_self_grants({"Statement": {"Effect": "Deny", "Action": "iam:*Policy",
+                                                  "Resource": "*"}}) == []
+    assert pa.document_self_grants("not json") == []
+
+
 # ── refusals and limits ────────────────────────────────────────────────────────
 
 def test_a_refusal_names_the_permission_and_leaves_findings_unchecked():
     out = _out(fail="AccessDenied")
     assert out["state"] == "no_permission" and pa.ACTION in out["detail"]
     assert out["roles"] == [] and out["findings"] == []
-    assert {u["id"] for u in out["unchecked"]} == {"standing_admin_user", "admin_role_external",
-                                                    "admin_role_no_mfa"}
+    assert {u["id"] for u in out["unchecked"]} == {"standing_admin_user", "self_grant",
+                                                    "admin_role_external", "admin_role_no_mfa"}
     assert all(u["state"] == "no_permission" for u in out["unchecked"])
 
 

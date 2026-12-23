@@ -48,6 +48,19 @@ configured, the section asks it, and labels those **via Entitle**
 
   A project Owner can act as any account without a grant; the page says so where no one else
   is granted.
+- **Can grant themselves admin.** Principals that hold none of those roles but hold, with no
+  end, a role one step from them:
+
+  | Role, or permission in a custom role | What it allows | Counted |
+  |---|---|---|
+  | Role Administrator (`iam.roles.update`) | Add any permission to a custom role it holds | Always |
+  | `resourcemanager.projects.setIamPolicy` in a custom role | Grant any role on the project | Always |
+  | Service Account Admin (`iam.serviceAccounts.setIamPolicy`) | Let itself act as any service account | When an admin service account exists |
+  | Service Account Key Admin (`iam.serviceAccountKeys.create`) | Create a key for any service account | When an admin service account exists |
+  | Token Creator, Service Account User or Workload Identity User on the whole project (`getAccessToken`, `signJwt`, `signBlob`, `implicitDelegation`) | Act as every service account in the project | When an admin service account exists |
+
+  Custom roles are judged by their permissions. A time-bound grant is not counted; another
+  condition is shown as *conditional*.
 - **Eligible through Privileged Access Manager.** Each entitlement: the roles it grants, who
   may request it, the longest grant and whether approval is required. If PAM is not enabled in
   the project, the section says so.
@@ -57,6 +70,7 @@ configured, the section asks it, and labels those **via Entitle**
 | Finding | Counted when | Severity |
 |---|---|---|
 | **People and groups holding admin on the project all the time** | A user, group or domain holds a privileged role with no end | High |
+| **Principals that can grant themselves admin** | A principal holds a role or permission one step from admin, as above | High |
 | **Admin service accounts anyone, or a whole domain, can act as** | `allUsers`, `allAuthenticatedUsers` or `domain:` can act as an admin service account | High |
 | **Admin service accounts with a downloaded key** | An admin service account has a user-managed key | Medium |
 | **Default service accounts holding Editor or Owner** | The Compute Engine or App Engine default account holds Editor or Owner | Medium |
@@ -69,6 +83,7 @@ If a part is refused, its findings are listed as **not checked**, never as zero.
 |---|---|---|
 | The project's policy | `resourcemanager.projects.getIamPolicy` | `roles/iam.securityReviewer` |
 | Admin service accounts | `iam.serviceAccounts.list`, `iam.serviceAccounts.getIamPolicy`, `iam.serviceAccountKeys.list` | `roles/iam.securityReviewer` |
+| Custom roles, for *Can grant themselves admin* | `iam.roles.list` | `roles/iam.securityReviewer` |
 | Entitlements (optional) | `privilegedaccessmanager.entitlements.list` | `roles/privilegedaccessmanager.viewer` |
 
 All are read-only. Listing keys returns their ids and dates, never key material. Without the
@@ -120,7 +135,11 @@ risky is badged on their row. See
 
 - **The project only.** Admin granted on a parent folder or on the organisation is inherited
   but not read. The section says so on every load.
-- Custom roles are not judged: only the four roles above count as privileged.
+- Custom roles are never counted as privileged: only the four roles above are. A custom
+  role's permissions are read only for *Can grant themselves admin*.
+- Paths through another service, such as acting as a service account by deploying code
+  that runs as it (`iam.serviceAccounts.actAs` with Cloud Run or Compute), are not judged;
+  Insights' escalation paths cover those where it is on.
 - A conditional binding's condition is shown, not evaluated.
 - Up to 500 service accounts are listed; a larger project says the list was capped.
 - Nothing has run against a real project. The calls follow Google's discovery documents for

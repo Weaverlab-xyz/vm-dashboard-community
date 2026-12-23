@@ -150,6 +150,50 @@
 
       <section class="bg-white border border-gray-200 rounded-lg mb-6">
         <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+          <h3 class="text-sm font-semibold text-gray-800">Can grant themselves admin</h3>
+          <span x-show="data.self_grant && data.self_grant.state === 'ok'" class="text-xs text-gray-500"
+                x-text="data.self_grant ? data.self_grant.items.length : ''"></span>
+        </div>
+        <template x-if="data.self_grant">
+          <div>
+            <p x-show="data.self_grant.state !== 'ok'" class="px-4 py-4 text-sm text-amber-800"
+               x-text="'Not checked. ' + data.self_grant.detail"></p>
+            <p x-show="data.self_grant.state === 'ok' && !data.self_grant.items.length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+            <div x-show="data.self_grant.state === 'ok' && data.self_grant.items.length" class="overflow-x-auto">
+              <table class="min-w-full text-sm">
+                <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                  <tr>
+                    <th class="text-left px-4 py-2">Principal</th>
+                    <th class="text-left px-4 py-2">Role</th>
+                    <th class="text-left px-4 py-2">Can</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                  <template x-for="r in data.self_grant.items" :key="r.member">
+                    <template x-for="v in r.via" :key="r.member + v.role + v.permission">
+                      <tr>
+                        <td class="px-4 py-2">
+                          <span class="font-mono text-xs break-all" x-text="r.member"></span>{{ badge("r.member") }}{{ risk("r.member") }}
+                          <span class="block text-xs text-gray-400" x-text="kindText(r.kind)"></span>
+                        </td>
+                        <td class="px-4 py-2 font-mono text-xs break-all text-gray-600" x-text="v.role"></td>
+                        <td class="px-4 py-2 text-gray-600">
+                          <span x-text="v.how"></span>
+                          <span x-show="v.permission" class="block font-mono text-xs text-gray-400" x-text="v.permission"></span>
+                          <span x-show="v.conditional" class="block text-xs text-gray-500">conditional</span>
+                        </td>
+                      </tr>
+                    </template>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <section class="bg-white border border-gray-200 rounded-lg mb-6">
+        <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
           <h3 class="text-sm font-semibold text-gray-800">Eligible through Privileged Access Manager</h3>
           <span class="text-xs text-gray-500" x-text="data.entitlements.items.length"></span>
         </div>
@@ -190,7 +234,7 @@ function gcpPrivilegedAccess() {
     loading: false, loaded: false, error: '',
     data: { state: '', detail: '', project: '', findings: [], unchecked: [],
             members: { state: '', items: [] }, accounts: { state: '', items: [] },
-            entitlements: { state: '', items: [] } },
+            entitlements: { state: '', items: [] }, self_grant: null },
     ins: null,
 
     init() { this.load(); },

@@ -150,6 +150,11 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   - the cross-account role under *another account*, marked conditional;
   - the conditional `Allow *` role not listed;
   - service-linked roles absent.
+- **Then, can grant themselves admin:** give a test user an inline policy allowing
+  `iam:PutUserPolicy` on `*`, and a test role a customer managed policy allowing `iam:Attach*`
+  on `*`. Expect both under *Can grant themselves admin* with the action and policy, and the
+  *Users and roles that can grant themselves admin* card counting them. Scope one to
+  `arn:aws:iam::<account>:role/app-*`: it drops off.
 - **Broken if:** a role or user the IAM console shows as admin is missing, or the account id is wrong (the page then calls this account's own principals *another account*).
 
 ## Privileged access: GCP
@@ -181,6 +186,10 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   page assumes it is `request.time < timestamp("…")`.
 - **Then:** disable the Privileged Access Manager API. The entitlements part must say it is
   not enabled, not *Not permitted* and not empty.
+- **Then, can grant themselves admin:** give a test user Role Administrator on the project,
+  and a test group a custom role with `resourcemanager.projects.setIamPolicy`. Expect both
+  under *Can grant themselves admin*, the custom role's permission named. With the admin
+  service account above, the Token Creator group is listed too.
 - **Broken if:** a binding the console shows is missing; a PAM grant is counted as standing
   (its condition is in another form); or a group that the console shows can impersonate the
   account is missing.

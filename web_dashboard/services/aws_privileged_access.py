@@ -20,6 +20,13 @@ managed policy with an unconditional ``Allow`` of ``*`` or ``iam:*`` on resource
 Permission boundaries, SCPs and session policies are not applied, so this lists what the
 policies grant, not what an evaluation would allow.
 
+**Can grant itself admin** means a user or role that is not admin-equivalent but has an
+unconditional ``Allow``, on a broad IAM resource, of an action that raises its own rights:
+attaching or writing a policy, rewriting or rolling back a policy version, joining a group,
+widening a role's trust, or signing in as another user. Wildcards such as ``iam:Put*``
+count. Judged from inline and customer managed policies; AWS managed policies other than
+the two above are not read (their documents are not in this call's filter).
+
 **Can assume** is what the role's trust policy allows. A principal in the same account
 usually also needs its own policy to allow ``sts:AssumeRole``; that half is not
 evaluated. Service-linked roles (path ``/aws-service-role/``) are left out: no person
@@ -27,6 +34,7 @@ can assume one.
 
 Design: ``docs/design/identity-and-platform-gaps.md`` §3.6 (AWS).
 """
+import fnmatch
 import json
 import logging
 import re
@@ -136,6 +144,82 @@ def admin_reasons(attached: list, inline: list, local: dict) -> list:
         if found:
             reasons.append(f"{p.get('PolicyName') or 'inline'} (inline) allows {found} on *")
     return reasons
+
+
+# ── can grant itself admin ─────────────────────────────────────────────────────
+
+# IAM actions (lowercased) that let an identity raise its own rights, each with how.
+SELF_GRANT = {
+    "iam:attachuserpolicy": "attach any managed policy, AdministratorAccess included, to a user",
+    "iam:attachgrouppolicy": "attach any managed policy to a group",
+    "iam:attachrolepolicy": "attach any managed policy to a role",
+    "iam:putuserpolicy": "write an inline policy allowing anything on a user",
+    "iam:putgrouppolicy": "write an inline policy allowing anything on a group",
+    "iam:putrolepolicy": "write an inline policy allowing anything on a role",
+    "iam:createpolicyversion": "rewrite a customer managed policy to allow anything",
+    "iam:setdefaultpolicyversion": "switch a policy back to an older, wider version",
+    "iam:addusertogroup": "join a group that holds admin",
+    "iam:updateassumerolepolicy": "let itself assume an admin role",
+    "iam:createaccesskey": "create keys for another user, an admin included",
+    "iam:createloginprofile": "set a console password for another user",
+    "iam:updateloginprofile": "change another user's console password",
+}
+# Resources broad enough to include the identity itself, or an admin one: everything, or
+# every IAM user, group, role or policy in an account.
+_BROAD_IAM_RE = re.compile(r"^arn:aws[\w-]*:iam::(\*|\d{12}):(\*|(user|group|role|policy)/\*)$")
+
+
+def _broad(resources) -> bool:
+    return any(str(r) == "*" or _BROAD_IAM_RE.match(str(r)) for r in _as_list(resources))
+
+
+def _grant_actions(actions) -> list:
+    """The SELF_GRANT actions a statement's actions match, wildcards included. ``*`` and
+    ``iam:*`` are admin-equivalent already and listed as admin, not here."""
+    out = []
+    for a in _as_list(actions):
+        low = str(a).lower()
+        if low in ("*", "*:*", "iam:*") or not low.startswith("iam:"):
+            continue
+        out += [act for act in SELF_GRANT if fnmatch.fnmatchcase(act, low)]
+    return out
+
+
+def document_self_grants(document) -> list:
+    """The SELF_GRANT actions an unconditional Allow on a broad IAM resource grants."""
+    found: list = []
+    for st in _as_list(_doc(document).get("Statement")):
+        if not isinstance(st, dict) or st.get("Effect") != "Allow" or st.get("Condition"):
+            continue
+        if _broad(st.get("Resource")):
+            found += [a for a in _grant_actions(st.get("Action")) if a not in found]
+    return found
+
+
+def _local_grants(policies: list) -> dict:
+    """Customer managed policy ARN → the SELF_GRANT actions its default version allows."""
+    out = {}
+    for p in policies:
+        for v in p.get("PolicyVersionList") or []:
+            if v.get("IsDefaultVersion"):
+                found = document_self_grants(v.get("Document"))
+                if found:
+                    out[p.get("Arn") or ""] = found
+    return out
+
+
+def grant_reasons(attached: list, inline: list, local: dict) -> list:
+    """``[{action, how, policy}]``: each way a principal's policies let it raise itself."""
+    out = []
+    for a in attached or []:
+        for act in local.get(a.get("PolicyArn") or "", []):
+            out.append({"action": act, "how": SELF_GRANT[act],
+                        "policy": f"{a.get('PolicyName') or ''} (customer managed)"})
+    for p in inline or []:
+        for act in document_self_grants(p.get("PolicyDocument")):
+            out.append({"action": act, "how": SELF_GRANT[act],
+                        "policy": f"{p.get('PolicyName') or 'inline'} (inline)"})
+    return out
 
 
 # ── trust policies ─────────────────────────────────────────────────────────────
@@ -251,6 +335,21 @@ def _user_row(u: dict, groups: dict, local: dict):
             "groups": list(u.get("GroupList") or [])}
 
 
+def _grant_row(kind: str, item: dict, attached_key: str, inline_key: str, local: dict,
+               groups: dict, account: str):
+    """A user or role that can raise its own rights; None when it cannot."""
+    via = grant_reasons(item.get(attached_key), item.get(inline_key), local)
+    for g in item.get("GroupList") or []:
+        via += [dict(r, policy=f"{r['policy']}, through group {g}") for r in groups.get(g, [])]
+    if not via:
+        return None
+    name = item.get("UserName" if kind == "user" else "RoleName") or ""
+    row = {"kind": kind, "name": name, "arn": item.get("Arn") or "", "via": via}
+    if kind == "role":
+        row["trust"] = trust_entries(item.get("AssumeRolePolicyDocument"), account)
+    return row
+
+
 def _role_order(row: dict) -> tuple:
     kinds = [e["kind"] for e in row["trust"]]
     first = min((_KIND_ORDER.index(k) for k in kinds), default=len(_KIND_ORDER))
@@ -292,9 +391,22 @@ def read_sync(iam, sts) -> dict:
     role_rows = [row for r in roles if _SERVICE_LINKED not in (r.get("Path") or "")
                  for row in [_role_row(r, local, account)] if row]
     user_rows = [row for u in users for row in [_user_row(u, group_admin, local)] if row]
+    # Who can raise their own rights, among those not already admin-equivalent.
+    grants = _local_grants(policies)
+    group_grants = {g.get("GroupName") or "": grant_reasons(
+        g.get("AttachedManagedPolicies"), g.get("GroupPolicyList"), grants) for g in groups}
+    admins = {r["arn"] for r in role_rows} | {u["arn"] for u in user_rows}
+    self_grant = [row for kind, items, attached, inline in (
+        ("user", users, "AttachedManagedPolicies", "UserPolicyList"),
+        ("role", [r for r in roles if _SERVICE_LINKED not in (r.get("Path") or "")],
+         "AttachedManagedPolicies", "RolePolicyList"))
+        for item in items if (item.get("Arn") or "") not in admins
+        for row in [_grant_row(kind, item, attached, inline, grants, group_grants, account)]
+        if row]
     return result(state="ok", account=account, truncated=truncated,
                   roles=sorted(role_rows, key=_role_order),
                   users=sorted(user_rows, key=lambda u: u["name"].lower()),
+                  self_grant=sorted(self_grant, key=lambda r: (r["kind"], r["name"].lower())),
                   examined={"roles": len(roles), "users": len(users)})
 
 
@@ -304,6 +416,10 @@ FINDINGS = (
     ("standing_admin_user", "high", "IAM users holding admin all the time",
      "An IAM user's admin is always on. Move the person to a role they assume (with MFA), "
      "or to IAM Identity Center, and remove the policy."),
+    ("self_grant", "high", "Users and roles that can grant themselves admin",
+     "Each can attach or write a policy, rewrite a policy version, join a group, widen a "
+     "trust policy or sign in as another user, on every IAM resource: one step from admin. "
+     "Scope the action to the resources it is for, or add a condition."),
     ("admin_role_external", "high",
      "Admin roles another AWS account, or anyone, can assume",
      "Check each account is one you own and expect. A wildcard principal with no condition "
@@ -323,6 +439,9 @@ def _hits(fid: str, body: dict) -> list:
     if fid == "standing_admin_user":
         return [f"{u['name']} — {u['admin'][0]}" for u in body["users"]
                 if not u.get("entitle")]
+    if fid == "self_grant":
+        return [f"{r['kind']} {r['name']} — {r['via'][0]['action']} ({r['via'][0]['policy']})"
+                for r in body.get("self_grant") or []]
     out = []
     for r in body["roles"]:
         if fid == "admin_role_external":
@@ -348,9 +467,9 @@ def findings(body: dict) -> tuple:
 
 
 def result(*, state: str, account: str = "", detail: str = "", truncated: bool = False,
-           roles=None, users=None, examined=None) -> dict:
+           roles=None, users=None, examined=None, self_grant=None) -> dict:
     body = {"state": state, "detail": detail, "account": account, "truncated": truncated,
-            "roles": roles or [], "users": users or [],
+            "roles": roles or [], "users": users or [], "self_grant": self_grant or [],
             "examined": examined or {"roles": 0, "users": 0}}
     body["findings"], body["unchecked"] = findings(body)
     return body
