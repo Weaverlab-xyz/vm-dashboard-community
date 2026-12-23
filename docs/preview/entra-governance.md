@@ -132,6 +132,12 @@ are not read. The policies are still read. If the directory's sign-in itself fai
 rejected secret, an expired consent), its card shows **Read failed** and the other
 directories still load.
 
+## Risky users, from Entitle
+
+With [Entitle requestable access](entitle-requestable.md) on too, a person Insights rates
+risky is badged on their row. See
+[On the other sections' rows](entitle-requestable.md#on-the-other-sections-rows).
+
 ## Limits
 
 - At most 2,000 rows per section. A section past that shows `(capped)`.

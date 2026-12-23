@@ -126,6 +126,9 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   listed, and the *Risky users holding privileged access* card counting them. Write down
   whether `risk` and `sensitivity` came back on `GET /public/v1/users` with an API token, or
   only through Pathfinder.
+  - The same user is badged **Risky** on their Entra role row (if their UPN is their email)
+    and their GCP `user:` member row. Write down any risky user with a row who is not
+    badged, and what that row shows instead of their Entitle email.
 - **Then:** revoke the token's admin rights. The section says **Not read**, not empty, and the
   AWS and GCP sections say Entitle was not checked.
 - **Broken if:** an integration is missing because its application name did not match (write

@@ -1,0 +1,47 @@
+{# Insights' risk, through Entitle, on the other sections' rows (preview).
+
+   Entitle's users carry Insights' risk and sensitivity (1 to 4). Every user rated risk 3 or
+   4 is in the Entitle body's users.ratings, by lowercased email. One Alpine store fetches
+   /api/entitle-privileged once for the page; the Entitle section reads the same fetch.
+   A row is badged when its email (an Entra UPN, a GCP user: member, or an AWS IAM user
+   named by email) matches. An unread or unassessed Entitle badges nothing, and the
+   Entitle section says why. #}
+
+{% macro risk(name_expr) -%}
+{% if entitle_privileged_enabled %}
+<template x-if="$store.entitleRisk && $store.entitleRisk.of({{ name_expr }})">
+  <span class="ml-1 text-[11px] rounded px-1 border"
+        :class="$store.entitleRisk.of({{ name_expr }}).risk >= 4 ? 'bg-red-50 text-red-700 border-red-200' : 'bg-amber-50 text-amber-800 border-amber-200'"
+        :title="'Insights rates this user risk ' + $store.entitleRisk.of({{ name_expr }}).risk + ' of 4 (highest open detection), sensitivity ' + ($store.entitleRisk.of({{ name_expr }}).sensitivity ?? 'not rated') + '. From Entitle, matched by email.'"
+        x-text="'Risky · ' + $store.entitleRisk.of({{ name_expr }}).risk"></span>
+</template>
+{% endif %}
+{%- endmacro %}
+
+{% macro risk_store() -%}
+{% if entitle_privileged_enabled %}
+<script>
+document.addEventListener('alpine:init', () => {
+  Alpine.store('entitleRisk', {
+    state: '', ratings: {}, _p: null,
+    init() { this.fetch(false).catch(() => { this.state = 'error'; }); },
+    // One request for the page: the Entitle section's first load shares it, and its
+    // Reload button forces a new one, which refreshes the badges too.
+    fetch(force) {
+      if (!this._p || force) {
+        this._p = API.get('/api/entitle-privileged').then(b => { this.take(b); return b; });
+      }
+      return this._p;
+    },
+    take(b) {
+      const u = (b && b.users) || {};
+      this.state = u.state || 'unchecked';
+      this.ratings = u.ratings || {};
+    },
+    key(name) { return String(name || '').trim().replace(/^user:/i, '').toLowerCase(); },
+    of(name) { return this.state === 'ok' ? (this.ratings[this.key(name)] || null) : null; },
+  });
+});
+</script>
+{% endif %}
+{%- endmacro %}
