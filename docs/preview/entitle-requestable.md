@@ -29,6 +29,27 @@ changes a policy or revokes a grant.
   integration's), and how many people hold each now. *Privileged only* is on by default.
 - **Granted automatically, by policy.** Each Entitle policy that grants a cloud role: the
   groups it grants to, the roles, and any bundles.
+- **Risky users (from Insights).** Each Entitle user whose Insights **risk** is 3 or 4
+  (Entitle's *Risky*), with their **sensitivity** and the privileged cloud roles they hold
+  through Entitle now. Those holding one come first.
+
+## Risky users
+
+Entitle's `GET /public/v1/users` carries two ratings that Entitle takes from Identity
+Security Insights, each 1 to 4, or empty for none or not assessed:
+
+- **Risk**: the highest severity among the user's open Insights detections.
+- **Sensitivity**: how privileged the user's access is, across all their accounts.
+
+They are what Entitle shows as risk and sensitivity on its user nodes, and a feature of
+its Insights integration: Entitle and Insights on the same Pathfinder organization, and a
+feature flag Entitle turns on. If no user carries either rating, the part says so instead of
+showing *no risky users*.
+
+A risky user's held roles come from the permissions already read for *Held now*, matched by
+email, and count only roles Entitle granted (`jit` or `policy`). A grant Entitle reports
+but did not make (`external`) is not listed. The page shows up to 50 risky users and reads
+up to 5,000 users.
 
 ## Labels on the other sections
 
@@ -57,9 +78,11 @@ shows which of Insights' standing paths into admin a role listed here could repl
 |---|---|---|
 | **Privileged roles that can be requested with an auto-approving workflow** | A privileged, requestable role's workflow is named as auto-approving | High |
 | **Privileged roles Entitle grants automatically, by policy** | A policy grants a privileged cloud role | High |
+| **Risky users holding privileged access through Entitle** | A user Insights rates risk 3 or 4 holds a privileged cloud role that Entitle granted | High |
 | **Privileged roles that can be requested** | A privileged role can be requested | Info |
 
-If the policies are not read, their card is listed as **not checked**, and the rest stays.
+If the policies or the users are not read, their card is listed as **not checked**, and the
+rest stays.
 
 ## Two judgements by name
 
@@ -79,7 +102,8 @@ another name is not caught: check it in Entitle.
 ## Permissions
 
 An Entitle API token belonging to an **administrator**: Entitle documents the integrations,
-roles, permissions and policies lists as admin-only. All calls are `GET`.
+roles, permissions and policies lists as admin-only. The users list is read with the same
+token. All calls are `GET`.
 
 ## Limits
 

@@ -11,7 +11,10 @@ administrator-only):
 * ``GET /public/v1/policies`` then ``/policies/{id}``: what Entitle grants automatically, to
   which groups (``inGroups``), as ``roles`` and ``bundles``;
 * ``GET /public/v1/permissions?integrationId=``: what is granted now, through
-  ``entra_entitle.read``'s reading of it.
+  ``entra_entitle.read``'s reading of it;
+* ``GET /public/v1/users``: each user's ``risk`` and ``sensitivity``, which Entitle takes
+  from Identity Security Insights (1 to 4; ``null`` is none or not assessed). Joined to who
+  holds a privileged role now, by email.
 
 **Two judgements are by name, and say so.** Entitle does not say which role is privileged,
 so a role counts when its name or external id looks like an admin role
@@ -46,6 +49,10 @@ _AUTO = re.compile(r"auto[\s_-]*approv|no[\s_-]*approv|automatic|self[\s_-]*appr
 
 MAX_ROLE_PAGES = 20
 MAX_POLICIES = 50
+MAX_USER_PAGES = 50          # 5,000 users
+# Entitle's own bands: risk 3 to 4 is "Risky" (red), sensitivity 3 to 4 is "High".
+RISKY = 3
+SHOWN_RISKY = 50
 _EXAMPLES = 5
 
 
@@ -105,11 +112,54 @@ def _policy_row(body: dict, clouds: dict) -> dict:
             "bundles": [_name(b) for b in p.get("bundles") or [] if isinstance(b, dict)]}
 
 
+def users_part(state="unchecked", detail="", risky=None, count=0, assessed=0, users=0,
+               truncated=False) -> dict:
+    """Users Insights rates risky, each with the privileged roles they hold through Entitle."""
+    return {"state": state, "detail": detail, "risky": risky or [], "count": count,
+            "assessed": assessed, "users": users, "truncated": truncated,
+            "threshold": RISKY}
+
+
+def _rating(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 4 else None
+
+
+def risky_users(users: list, held: list) -> dict:
+    """Join Entitle's users (with Insights' ratings) to the privileged roles held now.
+
+    ``held``: ``(email, integration, role, types)`` for each privileged role granted through
+    Entitle (``jit`` or ``policy``). A user counts when their risk is RISKY or more."""
+    holds: dict = {}
+    for email, integration, role, types in held:
+        holds.setdefault(_low(email), []).append(
+            {"integration": integration, "role": role, "types": types})
+    rows, assessed = [], 0
+    for u in users:
+        risk, sens = _rating(u.get("risk")), _rating(u.get("sensitivity"))
+        if risk is not None or sens is not None:
+            assessed += 1
+        if risk is None or risk < RISKY:
+            continue
+        email = str(u.get("email") or "")
+        name = " ".join(str(u.get(k) or "") for k in ("givenName", "familyName")).strip()
+        rows.append({"email": email, "name": name or email, "risk": risk,
+                     "sensitivity": sens, "holds": holds.get(_low(email), [])})
+    rows.sort(key=lambda r: (not r["holds"], -r["risk"], -(r["sensitivity"] or 0),
+                             r["email"].lower()))
+    if users and not assessed:
+        return users_part("unassessed", "Entitle returned no Insights rating for any of its "
+                          f"{len(users)} users. Its Insights integration may be off for this "
+                          "organization: it needs both on the same Pathfinder organization, and "
+                          "a feature flag Entitle turns on.", users=len(users))
+    return users_part("ok", "", rows[:SHOWN_RISKY], len(rows), assessed, len(users))
+
+
 def result(state="ok", detail="", integrations=None, roles=None, policies=None,
-           policies_state="ok", truncated=False) -> dict:
+           policies_state="ok", truncated=False, users=None) -> dict:
     body = {"state": state, "detail": detail, "integrations": integrations or [],
             "roles": roles or [], "policies": policies or [],
-            "policies_state": policies_state, "truncated": truncated}
+            "policies_state": policies_state, "truncated": truncated,
+            "users": users or users_part(state if state != "ok" else "unchecked", detail)}
     body["findings"], body["unchecked"] = findings(body)
     return body
 
@@ -131,7 +181,7 @@ async def read(*, cfg=None, tp=None) -> dict:
                                      "application": _name(i.get("application")),
                                      "requestable": i.get("requestable") is not False,
                                      "workflow": _name(i.get("workflow"))})
-        roles, truncated = [], False
+        roles, truncated, held_privileged = [], False, []
         for integ in integrations:
             items = await api.get_paged("/public/v1/roles", {"integrationId": integ["id"]},
                                         what="roles", cfg=cfg, tp=tp, max_pages=MAX_ROLE_PAGES)
@@ -142,10 +192,17 @@ async def read(*, cfg=None, tp=None) -> dict:
                                        what="permissions", cfg=cfg, tp=tp,
                                        max_pages=entra_entitle.MAX_PAGES)
             counts: dict = {}
+            privileged = {r["id"] for r in rows if r["privileged"]}
             for p in held:
                 role = _obj(p.get("role"))
                 rid = str(role.get("id") or "")
                 counts[rid] = counts.get(rid, 0) + 1
+                s = entra_entitle.summarize(p)
+                managed = [t for t in s["types"] if t in entra_entitle.MANAGED]
+                if (rid in privileged or is_privileged(s["role"], s["role_external_id"])) \
+                        and managed and s["account_email"]:
+                    held_privileged.append((s["account_email"], integ["name"], s["role"],
+                                            managed))
             for r in rows:
                 r["held_now"] = counts.get(r["id"], 0)
     except api.EntitleApiError as exc:
@@ -166,9 +223,18 @@ async def read(*, cfg=None, tp=None) -> dict:
     except api.EntitleApiError as exc:
         logger.info("Entitle policies read failed: %s", exc)
         pstate = "error"
+    # Users are their own part too: Insights' ratings are an extra, not the catalogue.
+    try:
+        users = await api.get_paged("/public/v1/users", what="users", cfg=cfg, tp=tp,
+                                    max_pages=MAX_USER_PAGES)
+        upart = risky_users(users, held_privileged)
+        upart["truncated"] = len(users) >= MAX_USER_PAGES * api.PER_PAGE
+    except api.EntitleApiError as exc:
+        logger.info("Entitle users read failed: %s", exc)
+        upart = users_part("error", str(exc))
     roles.sort(key=lambda r: (not r["privileged"], r["cloud"], r["integration"].lower(),
                               r["name"].lower()))
-    return result("ok", "", integrations, roles, policies, pstate, truncated)
+    return result("ok", "", integrations, roles, policies, pstate, truncated, upart)
 
 
 # ── findings ───────────────────────────────────────────────────────────────────
@@ -182,6 +248,11 @@ FINDINGS = (
      "Privileged roles Entitle grants automatically, by policy",
      "A policy grant is standing privilege delivered through Entitle. Make the role "
      "requestable instead, unless the group is small and meant to hold it."),
+    ("risky_privileged", "users", "high",
+     "Risky users holding privileged access through Entitle",
+     "Insights has an open detection of high or critical severity on each of these users, "
+     "and Entitle has granted them a privileged role now. Review the detection in Insights, "
+     "and revoke the grant in Entitle until it is resolved."),
     ("privileged_requestable", "roles", "info",
      "Privileged roles that can be requested",
      "The eligible side: each is approved by the workflow shown. Remove any no one should "
@@ -193,6 +264,10 @@ def _hits(fid: str, body: dict) -> list:
     if fid == "auto_approved_privileged":
         return [f"{r['integration']}: {r['name']} — {r['workflow']}" for r in body["roles"]
                 if r["privileged"] and r["requestable"] and r["auto_approves"]]
+    if fid == "risky_privileged":
+        return [f"{u['name']} (risk {u['risk']}): "
+                + ", ".join(f"{h['integration']}: {h['role']}" for h in u["holds"])
+                for u in body["users"]["risky"] if u["holds"]]
     if fid == "policy_privileged":
         return [f"{r['integration']}: {r['name']} → {', '.join(p['groups']) or 'no group named'}"
                 for p in body["policies"] for r in p["roles"] if r["privileged"]]
@@ -204,7 +279,8 @@ def findings(body: dict) -> tuple:
     found, unchecked = [], []
     for fid, need, severity, label, hint in FINDINGS:
         state = body["state"] if body["state"] != "ok" else (
-            body["policies_state"] if need == "policies" else "ok")
+            body["policies_state"] if need == "policies" else
+            (body.get("users") or {}).get("state", "unchecked") if need == "users" else "ok")
         if state != "ok":
             unchecked.append({"id": fid, "label": label, "state": state})
             continue
