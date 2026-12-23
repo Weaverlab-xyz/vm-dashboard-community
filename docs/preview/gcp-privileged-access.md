@@ -98,6 +98,9 @@ gcloud account reaches, not only the dashboard's.
 
 3. **Add `-Apply`** to make them.
 
+The old policy is saved in `posture-backups` in your home folder, or in `-BackupPath`. It names
+real accounts, so keep it out of any repository.
+
 Changes are refused to the identity the script signs in as, to service agents Google manages,
 to bindings with a condition, and when no user or group would be left as Owner. If any
 requested change is refused, none is made. Access the script's identity holds through a group
