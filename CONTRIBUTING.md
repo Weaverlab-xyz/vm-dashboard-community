@@ -325,7 +325,7 @@ Each has a script, or a single command, that runs the same way locally:
 | Check | What it catches | Run it locally |
 |---|---|---|
 | Skip guard (in `run_tests.sh`) | A test file that passed only because its tests printed `SKIP`, from a missing stub or dependency | `scripts/ci/run_tests.sh` |
-| `browser-smoke` | A page that throws a JavaScript error in a real browser: a binding that reads a still-null object, a name the component never defines. Also a failure the page catches and hides: a `console.error`, or an `/api/` call answering a 5xx other than 503 (503 is the deliberate "provider unavailable" answer). Every page is loaded, every tab clicked, every Settings panel opened. Then: the built Tailwind CSS is fresh, and every class a page carried has a rule | `scripts/ci/browser_smoke.sh` (needs `npm install playwright@1.56.1` and `npx playwright install chromium`) |
+| `browser-smoke` | A page that throws a JavaScript error in a real browser: a binding that reads a still-null object, a name the component never defines. Also a failure the page catches and hides: a `console.error`, or an `/api/` call answering a 5xx other than 503 (503 is the deliberate "provider unavailable" answer). Every page is loaded, every tab clicked, every Settings panel opened. Then: the built Tailwind CSS is fresh, and every class a page carried has a rule. Last, `tests/browser_privileged_access.js` drives the Privileged access page with its APIs faked and checks what it shows: risk badges, the summary strip, one Entitle request | `scripts/ci/browser_smoke.sh` (needs `npm install playwright@1.56.1` and `npx playwright install chromium`) |
 | `diff-coverage` (pull requests) | Lines a pull request adds to `web_dashboard/` that no test runs. It runs only the test files that name a changed module, under coverage, and fails when fewer than `diff_minimum` percent (`scripts/ci/coverage_baseline.json`, 70) of the added statement lines ran. Lines a pull request only moves, as a module split does, are excused; the split tool's `_az.NAME` rewrites are not, because those are the lines a split can break. The failure lists the lines. If they really cannot run here, add a `Coverage: none — <reason>` trailer to a commit | `python scripts/ci/diff_coverage.py select origin/main > sel.txt`, then `COVERAGE=1 scripts/ci/run_tests.sh $(cat sel.txt)`, then `python scripts/ci/diff_coverage.py check origin/main` (needs `pip install coverage==7.6.10`) |
 | `ruff` | Bug rules only: undefined names, a dict key written twice, a closure over a loop variable, a mutable default (`ruff.toml`) | `ruff check` |
 | `ansible-syntax` | A playbook Ansible cannot load: an unknown module, a malformed task. The BeyondTrust collections come from Galaxy through `scripts/ci/galaxy_collections.sh`, which falls back to the set main last cached when Galaxy is down | `scripts/ci/galaxy_collections.sh beyondtrust.secrets_safe beyondtrust.password_safe`, then `scripts/ci/ansible_syntax.sh` (needs `pip install ansible`) |
@@ -359,7 +359,10 @@ bump Tailwind, change `VERSION` in `scripts/build_css.sh` and rebuild, and to bu
 replace the vendored file and the `static_url` reference on the four pages that own their
 `<head>`. A page error, `console.error` or 5xx the smoke test
 should tolerate goes in `tests/browser_smoke_allow.json`, scoped to its page, with the
-reason.
+reason. A page whose behaviour depends on data no test install has (cloud accounts, a
+tenant) can get a script like `tests/browser_privileged_access.js`: it runs against the
+smoke test's demo instance, fakes only that page's APIs with Playwright routes, and names
+each expectation it fails.
 
 When a skip is expected in the `tests` job, because another job runs the file with what
 `tests` lacks (a real OPA binary, a PostgreSQL server), add the file to
