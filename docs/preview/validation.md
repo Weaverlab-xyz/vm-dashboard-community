@@ -72,17 +72,19 @@ where you can. Nothing here asks for an identity that can read a secret's value.
 
 **Turn on:** *Entra privileged access* and *Directories*, at `/privileged-access`. **Doc:** [Entra privileged access](entra-governance.md).
 
-- **Grant:** `RoleManagement.Read.Directory` and `Policy.Read.All` (application permissions, admin-consented) on the directory's app.
+- **Grant:** `RoleManagement.Read.Directory`, `Policy.Read.All` and `Application.Read.All` (application permissions, admin-consented) on the directory's app.
 - **Set up:**
   - a user with a permanent Global Administrator assignment;
   - a user eligible for one role through PIM, who then activates it;
   - a break-glass account named as one;
-  - one Conditional Access policy in report-only mode, and one enforced that excludes the break-glass account.
+  - one Conditional Access policy in report-only mode, and one enforced that excludes the break-glass account;
+  - a throwaway app registration with `RoleManagement.ReadWrite.Directory` (application, admin-consented), and no credential on it.
 - **Expect:**
   - the permanent assignment is counted under *Privileged roles held permanently*;
   - the activation shows as *Activated* with its end, and is not counted;
   - the break-glass account is not counted there, and is listed under the exclusion card;
-  - the report-only policy is counted.
+  - the report-only policy is counted;
+  - the throwaway app is listed under *Graph permissions that can grant privilege* and counted under *Apps that can grant themselves any role*. Delete it afterwards.
 - **Then:** in a tenant without Entra ID P2, the role section must say **Unlicensed**.
 - **Broken if:** an assignment the Entra admin center shows is missing, or an activation is counted as permanent.
 

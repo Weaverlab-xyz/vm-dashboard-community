@@ -17,7 +17,7 @@ first. Nothing on this page, or behind it, changes a role or a policy: every Gra
 
 ## What it lists
 
-For each registered Entra directory, three sections:
+For each registered Entra directory, four sections:
 
 - **Active role assignments.** Who holds a directory role now: the role (marked
   **privileged** when Entra classifies it so), the user, group or service principal, how
@@ -30,6 +30,21 @@ For each registered Entra directory, three sections:
   **Off**), the users and apps it includes and excludes, its other conditions (client apps,
   platforms, locations, risk levels), and what it requires (MFA, a compliant device, an
   authentication strength, a block) and any session controls.
+
+- **Graph permissions that can grant privilege.** Each app or service principal that holds
+  one of the Microsoft Graph *application* permissions below, with what it allows and since
+  when. Each lets the app make any principal privileged, Global Administrator included,
+  with no person involved:
+
+  | Permission | Allows |
+  |---|---|
+  | `RoleManagement.ReadWrite.Directory` | assigning any directory role |
+  | `AppRoleAssignment.ReadWrite.All` | granting any app any Graph permission, the ones here included |
+  | `Application.ReadWrite.All` | adding a credential to any app, then signing in as it |
+  | `RoleAssignmentSchedule.ReadWrite.Directory` | creating active PIM role assignments |
+  | `RoleEligibilitySchedule.ReadWrite.Directory` | making any principal eligible for any role |
+
+  Delegated permissions are not listed: they act with the signed-in user's own rights.
 
 Privileged roles come first, and permanent assignments come first among them. Policies that
 are on come first, then report-only, then off.
@@ -45,6 +60,7 @@ Above each directory's lists, a card for each finding that has at least one hit:
 |---|---|---|
 | **Privileged roles held permanently, not through PIM** | An active assignment of a role Entra marks privileged, *Assigned* (not activated through PIM) and with no end date | High |
 | **Conditional Access policies in report-only mode** | A policy's state is report-only: it logs and enforces nothing | Medium |
+| **Apps that can grant themselves any role** | An app or service principal holds one of the Graph application permissions above. A leaked secret or certificate of that app is a tenant takeover | High |
 | **Enforced policies that exclude a break-glass account** | A policy that is on excludes a user or group whose name looks like an emergency account | Info |
 
 **Break-glass accounts** are recognised by name, because Entra has no property for them:
@@ -93,6 +109,7 @@ the dashboard's Azure identity, for a directory using it), and grant admin conse
 |---|---|---|
 | `RoleManagement.Read.Directory` | Role names, active and eligible assignments | The least-privileged permission that reads role definitions. The narrower `RoleAssignmentSchedule.Read.Directory` and `RoleEligibilitySchedule.Read.Directory` read the schedules but not the role names, so this one covers all three. Read-only. |
 | `Policy.Read.All` | Conditional Access policies | The only application permission that lists Conditional Access policies. Read-only, and it also reads the tenant's other policies. |
+| `Application.Read.All` | Graph permissions that can grant privilege | Reads the Microsoft Graph service principal's `appRoleAssignedTo`, which lists who holds each Graph application permission. Read-only. Without it, that section says **Not permitted** and its finding is not checked; the other sections are unaffected. |
 
 A registered directory already has `User.Read.All` and `Group.Read.All`, which the name
 lookups use. Do **not** grant `RoleManagement.ReadWrite.Directory`,
@@ -121,3 +138,5 @@ directories still load.
 - Group membership is not expanded: a role held through a group shows the group.
 - A policy's named locations, authentication contexts and applications are shown by id.
 - Results are cached for two minutes. **Reload** reads them again after that.
+- Graph permissions are checked on Microsoft Graph only. The same kind of permission on
+  another API (an Exchange or SharePoint app role) is not listed.
