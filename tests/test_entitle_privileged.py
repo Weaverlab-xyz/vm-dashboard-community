@@ -469,10 +469,10 @@ def test_the_policy_finding_names_each_groups_people_widest_first():
         {"groups": ["big"], "roles": [r("Owner")]},
         {"groups": [], "roles": [r("Nobody")]},
         {"groups": ["solo"], "roles": [r("Small")]}]}
-    groups = {"sre": {"state": "ok", "count": 12}, "solo": {"state": "ok", "count": 1},
-              "big": {"state": "ok", "count": 40}, "okta-ops": {"state": "not_found"}}
+    groups = {"sre": {"state": "ok", "count": 12}, "solo": {"state": "ok", "count": 1, "at_least": False},
+              "big": {"state": "ok", "count": 40, "at_least": True}, "okta-ops": {"state": "not_found"}}
     assert ep.policy_examples(body, groups) == [
-        "Prod AWS: Owner → big (40 people)",
+        "Prod AWS: Owner → big (at least 40 people)",
         "Prod AWS: AdministratorAccess → sre (12 people), solo (1 person)",
         "Prod AWS: Small → solo (1 person)",
         "Prod AWS: Unknown reach → okta-ops",          # unknown is not small: last,
@@ -510,7 +510,7 @@ def test_reach_without_directories_or_groups():
     async def never(*a):
         raise AssertionError("no call")
     none = asyncio.run(ep.reach(_reach_body(), [], never))
-    assert none["state"] == "unchecked" and "No Entra ID directory" in none["detail"]
+    assert none["state"] == "unchecked" and "No Entra ID, Okta or Google Workspace" in none["detail"]
     assert asyncio.run(ep.reach({"state": "ok", "policies_state": "ok", "policies": []},
                                 [_Dir("x")], never)) == {
         "state": "ok", "detail": "", "groups": {}, "errors": []}
@@ -532,17 +532,34 @@ def test_the_reach_route_reads_the_catalogue_and_entra_directories_through_the_c
             return _reach_body(), "t0"
         return await fetch(), "t1"
 
+    asked = []
+
     async def call(row, fn, names):
-        return {n: {"state": "ok", "count": 1} for n in names}
+        asked.append(row.name)
+        return {n: {"state": "ok", "count": 1} for n in names if row.name == "Contoso" or n == "sre"}
     saved = cache_service.get_or_refresh, directory_service.list_directories, directory_service.idp_call
     try:
         cache_service.get_or_refresh = cached
-        directory_service.list_directories = lambda db: [_Row("Okta", "okta"), _Row("Contoso", "entra_id")]
+        directory_service.list_directories = lambda db: [
+            _Row("Workspace", "google_workspace"), _Row("Okta", "okta"), _Row("Ping", "pingone"),
+            _Row("Contoso", "entra_id")]
         directory_service.idp_call = call
         out = asyncio.run(api.reach(db=None, _=None))
     finally:
         cache_service.get_or_refresh, directory_service.list_directories, directory_service.idp_call = saved
     assert keys == ["entitle_privileged", "entitle_reach"]
+    # Entra, then Okta, then Google; a provider that cannot count is not asked. Contoso
+    # counted everything, so no one else was.
+    assert asked == ["Contoso"]
+    directory_service.list_directories = lambda db: [
+        _Row("Workspace", "google_workspace"), _Row("Okta", "okta"), _Row("Ping", "pingone")]
+    try:
+        cache_service.get_or_refresh, directory_service.idp_call = cached, call
+        asked.clear()
+        asyncio.run(api.reach(db=None, _=None))
+    finally:
+        cache_service.get_or_refresh, directory_service.list_directories, directory_service.idp_call = saved
+    assert asked == ["Okta", "Workspace"], asked
     assert out["cached_at"] == "t1" and out["groups"]["sre"]["directory"] == "Contoso"
 
 

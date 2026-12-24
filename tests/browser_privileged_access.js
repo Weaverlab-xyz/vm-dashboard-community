@@ -63,9 +63,9 @@ function bodies(scenario) {
     ...(scenario === 'reach-failed' ? {} : { '/api/entitle-privileged/reach': {
       state: 'ok', detail: '', errors: [],
       groups: { sre: { state: 'ok', count: 12, directory: 'Contoso' },
-                big: { state: 'ok', count: 40, directory: 'Contoso' },
+                big: { state: 'ok', count: 2000, at_least: true, directory: 'Workspace' },
                 'okta-ops': { state: 'not_found', directory: '' } },
-      policy_examples: ['Prod AWS: Owner → big (40 people), okta-ops',
+      policy_examples: ['Prod AWS: Owner → big (at least 2000 people), okta-ops',
                         'Prod AWS: AdministratorAccess → sre (12 people)'] } }),
     '/api/entra-governance': { directories: [{ id: 'd1', name: 'Contoso', tenant_id: 't1' }] },
     '/api/entra-governance/d1': {
@@ -163,8 +163,9 @@ const EXPECT = {
     [r.awsGrant && /erin.*through group Operators/.test(r.awsGrant[1]), 'the user shows the group it comes through'],
     [r.gcpGrant && r.gcpGrant.length === 1 && /rita.*resourcemanager\.projects\.setIamPolicy/.test(r.gcpGrant[0]), `the GCP row names the custom role's permission: ${JSON.stringify(r.gcpGrant)}`],
     [r.policies && r.policies.some(t => t.includes('sre · 12 people (Contoso)')), `the policy group is counted: ${JSON.stringify(r.policies)}`],
-    [r.policies && r.policies.some(t => t.includes('okta-ops · not in a registered Entra directory')), 'a group no Entra directory has says so'],
-    [(i => i.owner >= 0 && i.owner < i.admin)({ owner: r.card.indexOf('Prod AWS: Owner → big (40 people), okta-ops'),
+    [r.policies && r.policies.some(t => t.includes('okta-ops · not in a registered directory')), 'a group no registered directory has says so'],
+    [r.policies && r.policies.some(t => t.includes('big · at least 2000 people (Workspace)')), `a capped count says at least: ${JSON.stringify(r.policies)}`],
+    [(i => i.owner >= 0 && i.owner < i.admin)({ owner: r.card.indexOf('Prod AWS: Owner → big (at least 2000 people), okta-ops'),
                                                admin: r.card.indexOf('Prod AWS: AdministratorAccess → sre (12 people)') }),
      `the policy finding is counted and ranked widest first: ${JSON.stringify(r.card)}`],
     [r.reached === 1, `one count request, got ${r.reached}`],

@@ -37,26 +37,34 @@ changes a policy or revokes a grant.
 ## How many people a policy reaches
 
 Entitle names a policy's groups, not their members. For each group behind a policy that
-grants a privileged role, the page asks each registered Entra ID directory (Settings →
-Directories) for a group of that **display name**, and counts its users through nested
-groups (Graph `transitiveMembers/microsoft.graph.user/$count`). The first directory that
-finds the group counts it, and its name is shown beside the count.
+grants a privileged role, the page asks the registered directories (Settings → Directories)
+for a group of that **name**: Entra ID first, then Okta, then Google Workspace. The first
+directory that finds the group counts it, and its name is shown beside the count.
+
+| Directory | How a group is counted | Nested groups |
+|---|---|---|
+| Entra ID | Graph `transitiveMembers/microsoft.graph.user/$count` | Counted through |
+| Okta | The group's `usersCount` (`GET /api/v1/groups?expand=stats`) | Okta groups do not nest |
+| Google Workspace | `members.list` with `includeDerivedMembership`, counting `USER` members | Counted through; past 2,000 members (10 pages), **at least** |
 
 | Shown | Means |
 |---|---|
 | **12 people (Contoso)** | One group of that name in Contoso, reaching 12 users |
-| **not in a registered Entra directory** | No registered Entra directory has a group of that name: an Okta or Google group, say |
-| **more than one Entra group has this name** | Not counted: a name does not tell which |
-| **not counted** | Graph answered with something other than a number, or the directory failed (named above the table) |
+| **at least 2000 people (Workspace)** | A Google group larger than the 10 pages counted |
+| **not in a registered directory** | No registered Entra ID, Okta or Google Workspace directory has a group of that name |
+| **more than one group has this name** | Not counted: a name does not tell which |
+| **not counted** | The directory answered without a count, the name has characters its search refuses, or the directory failed (named above the table) |
 
 Once the counts are in, the **Privileged roles Entitle grants automatically, by policy**
 card names each group's people too, widest grant first: "Prod AWS: Owner → big (40
 people)". A grant whose groups were not counted goes last, since unknown is not small. If
 the count fails, the card keeps its examples as read.
 
-This is its own request, after the catalogue: a slow or refused Graph read never holds up
-the section. It needs nothing beyond what browsing a registered Entra directory needs
-(`Group.Read.All` or `GroupMember.Read.All`). Up to 50 groups per directory are counted.
+This is its own request, after the catalogue: a slow or refused directory never holds up
+the section. It needs nothing beyond what browsing each directory already needs: Entra
+`Group.Read.All` or `GroupMember.Read.All`; Okta `okta.groups.read` (or an API token's admin
+role); Google Workspace's delegated group read scope. Up to 50 groups per directory are
+counted. Other directory kinds (PingOne, Keycloak, IAM Identity Center) are not asked.
 
 ## Risky users
 
@@ -154,8 +162,9 @@ token. All calls are `GET`.
 - Who may **request** a role is not shown: the roles list names the workflow, not who is
   eligible.
 - A policy's reach is matched by group **name**. Entitle's directory groups list
-  (`GET /public/v1/directoryGroups`) has an email and an origin but no Entra object id, so a
-  group renamed in Entra after Entitle synced it is not found.
+  (`GET /public/v1/directoryGroups`) has an email and an origin but no directory's own
+  group id, so a group renamed after Entitle synced it is not found. Two directories with a
+  group of the same name: the first asked (Entra ID, then Okta, then Google) counts it.
 - Up to 2,000 roles per integration and 50 policies are read; a larger tenant says the lists
   were capped.
 - Nothing has run against a real Entitle tenant. The calls follow Entitle's API reference and
