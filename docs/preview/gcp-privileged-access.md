@@ -57,7 +57,7 @@ configured, the section asks it, and labels those **via Entitle**
   | `resourcemanager.projects.setIamPolicy` in a custom role | Grant any role on the project | Always |
   | Service Account Admin (`iam.serviceAccounts.setIamPolicy`) | Let itself act as any service account | When an admin service account exists |
   | Service Account Key Admin (`iam.serviceAccountKeys.create`) | Create a key for any service account | When an admin service account exists |
-  | Token Creator, Service Account User or Workload Identity User on the whole project (`getAccessToken`, `signJwt`, `signBlob`, `implicitDelegation`) | Act as every service account in the project | When an admin service account exists |
+  | Token Creator, Service Account User or Workload Identity User on the whole project (`getAccessToken`, `signJwt`, `signBlob`, `implicitDelegation`, `actAs`) | Act as every service account in the project, or deploy code that runs as one | When an admin service account exists |
 
   Custom roles are judged by their permissions. A time-bound grant is not counted; another
   condition is shown as *conditional*.
@@ -143,9 +143,11 @@ risky is badged on their row. See
   but not read. The section says so on every load.
 - Custom roles are never counted as privileged: only the four roles above are. A custom
   role's permissions are read only for *Can grant themselves admin*.
-- Paths through another service, such as acting as a service account by deploying code
-  that runs as it (`iam.serviceAccounts.actAs` with Cloud Run or Compute), are not judged;
-  Insights' escalation paths cover those where it is on.
+- Deploying code that runs as a service account (`iam.serviceAccounts.actAs`, which Service
+  Account User or a custom role carries) is counted without checking that the principal can
+  also deploy (Cloud Run, Compute, Functions): it may list someone who cannot use it. Other
+  paths through a service are not judged; Insights' escalation paths cover those where it
+  is on.
 - A conditional binding's condition is shown, not evaluated.
 - Up to 500 service accounts are listed; a larger project says the list was capped.
 - Nothing has run against a real project. The calls follow Google's discovery documents for

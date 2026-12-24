@@ -69,6 +69,7 @@ def _policy():
         {"role": "roles/iam.roleAdmin", "members": ["user:rita@example.test",
                                                     "user:alice@example.test"]},
         {"role": CUSTOM, "members": [f"serviceAccount:ci@{P}.iam.gserviceaccount.com"]},
+        {"role": f"projects/{P}/roles/runner", "members": ["user:dev@example.test"]},
         {"role": "roles/iam.serviceAccountKeyAdmin", "members": ["user:kim@example.test"],
          "condition": {"expression": 'request.time < timestamp("2027-01-01T00:00:00Z")'}},
     ]}
@@ -79,7 +80,9 @@ def _roles():
         {"name": CUSTOM, "includedPermissions": ["storage.buckets.get",
                                                  "resourcemanager.projects.setIamPolicy",
                                                  "iam.serviceAccounts.getAccessToken"]},
-        {"name": f"projects/{P}/roles/reader", "includedPermissions": ["storage.objects.get"]}]}
+        {"name": f"projects/{P}/roles/reader", "includedPermissions": ["storage.objects.get"]},
+        {"name": f"projects/{P}/roles/runner", "includedPermissions": ["run.services.create",
+                                                                        "iam.serviceAccounts.actAs"]}]}
 
 
 def _sa_policy(email):
@@ -258,8 +261,9 @@ def test_principals_one_step_from_admin():
     out = _out()
     rows = {r["member"]: r for r in out["self_grant"]["items"]}
     # Alice is Owner already; Kim's grant has an end; temp's too.
-    assert set(rows) == {"user:rita@example.test", "group:sre@example.test",
+    assert set(rows) == {"user:rita@example.test", "group:sre@example.test", "user:dev@example.test",
                          f"serviceAccount:ci@{P}.iam.gserviceaccount.com"}, rows.keys()
+    assert [v["permission"] for v in rows["user:dev@example.test"]["via"]] == ["iam.serviceAccounts.actAs"]
     assert rows["user:rita@example.test"]["via"] == [{
         "role": "roles/iam.roleAdmin", "permission": "", "conditional": False,
         "how": gpa.SELF_GRANT_ROLES["roles/iam.roleAdmin"][0]}]
@@ -270,7 +274,7 @@ def test_principals_one_step_from_admin():
     # People first.
     assert out["self_grant"]["items"][-1]["kind"] == gpa.KIND_SA
     f = _found(out)["self_grant"]
-    assert f["severity"] == "high" and f["count"] == 3
+    assert f["severity"] == "high" and f["count"] == 4
 
 
 def test_service_account_routes_need_an_admin_service_account():

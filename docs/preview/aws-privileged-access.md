@@ -92,9 +92,27 @@ and not counted ([Entitle requestable access](entitle-requestable.md#labels-on-t
   | `iam:UpdateAssumeRolePolicy` | Let itself assume an admin role |
   | `iam:CreateAccessKey`, `iam:CreateLoginProfile`, `iam:UpdateLoginProfile` | Sign in as another user, an admin included |
 
+  **Or through `iam:PassRole`:** allowed to pass an admin role (by `*` or a pattern its ARN
+  matches) and to launch something that runs as that role, where the role's trust policy
+  lets that service assume it. The identity then runs its own code as admin:
+
+  | Launch action | Service the admin role must trust |
+  |---|---|
+  | `lambda:CreateFunction` | `lambda.amazonaws.com` |
+  | `ec2:RunInstances` | `ec2.amazonaws.com` |
+  | `ecs:RunTask` | `ecs-tasks.amazonaws.com` |
+  | `cloudformation:CreateStack` | `cloudformation.amazonaws.com` |
+  | `codebuild:CreateProject` | `codebuild.amazonaws.com` |
+  | `glue:CreateDevEndpoint` | `glue.amazonaws.com` |
+  | `sagemaker:CreateNotebookInstance` | `sagemaker.amazonaws.com` |
+
+  The pass and the launch may come from different policies, or a group; both are named.
+  Shown as, for example, `iam:passrole + lambda:createfunction`: *create a Lambda function
+  that runs as admin role LambdaAdmin*.
+
   For each: the actions, the policy (and group) they come from, and, for a role, who can
   assume it. A statement scoped to named resources, such as `role/app-*` or the user's own
-  ARN, or with any condition, is not counted.
+  ARN, or with any condition (including `iam:PassedToService`), is not counted.
 
 ## Findings
 
@@ -170,9 +188,11 @@ risky is badged on their row. See
   policies grant, not what AWS would allow after them. A conditional `Allow *` is not
   counted as admin.
 - **Can grant themselves admin** reads inline and customer managed policies only: AWS
-  managed policy documents are not in the read. Paths through another service, such as
-  `iam:PassRole` with `lambda:CreateFunction` or `ec2:RunInstances`, are not judged;
-  Insights' escalation paths cover those where it is on.
+  managed policy documents are not in the read. Of the paths through another service, only
+  `iam:PassRole` with the launch actions above is judged; others (an existing Lambda's code
+  updated, an SSM command on an instance with an admin profile, and so on) are not, and
+  Insights' escalation paths cover those where it is on. A role passed to EC2 also needs an
+  instance profile holding it; that is not checked.
 - Only the dashboard's own account. Other accounts in the organisation are not read.
 - At most 50 pages. A larger account says the read was capped.
 - Results are cached for two minutes.

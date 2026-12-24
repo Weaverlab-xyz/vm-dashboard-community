@@ -222,6 +222,95 @@ def grant_reasons(attached: list, inline: list, local: dict) -> list:
     return out
 
 
+# ── iam:PassRole: launch something that runs as an admin role ─────────────────
+# An action that starts compute running as a role it is passed, with the service that role
+# must trust for it, and what it does. With iam:PassRole on an admin role that trusts that
+# service, the identity runs its own code as admin.
+LAUNCH = {
+    "lambda:createfunction": ("lambda.amazonaws.com", "create a Lambda function"),
+    "ec2:runinstances": ("ec2.amazonaws.com", "start an EC2 instance"),
+    "ecs:runtask": ("ecs-tasks.amazonaws.com", "run an ECS task"),
+    "cloudformation:createstack": ("cloudformation.amazonaws.com",
+                                   "create a CloudFormation stack"),
+    "codebuild:createproject": ("codebuild.amazonaws.com", "create a CodeBuild project"),
+    "glue:createdevendpoint": ("glue.amazonaws.com", "create a Glue development endpoint"),
+    "sagemaker:createnotebookinstance": ("sagemaker.amazonaws.com",
+                                         "create a SageMaker notebook"),
+}
+
+
+def _matches(actions, wanted) -> list:
+    """The ``wanted`` actions a statement's actions match, wildcards included, never
+    ``*`` itself (admin already)."""
+    out = []
+    for a in _as_list(actions):
+        low = str(a).lower()
+        if low in ("*", "*:*"):
+            continue
+        out += [w for w in wanted if fnmatch.fnmatchcase(w, low) and w not in out]
+    return out
+
+
+def document_pass_launch(document) -> tuple:
+    """``(pass_resources, launch_actions)`` an unconditional Allow grants: the role ARN
+    patterns ``iam:PassRole`` is allowed on, and the LAUNCH actions allowed."""
+    passes, launches = [], []
+    for st in _as_list(_doc(document).get("Statement")):
+        if not isinstance(st, dict) or st.get("Effect") != "Allow" or st.get("Condition"):
+            continue
+        if _matches(st.get("Action"), ("iam:passrole",)):
+            passes += [str(r) for r in _as_list(st.get("Resource")) if str(r) not in passes]
+        launches += [a for a in _matches(st.get("Action"), LAUNCH) if a not in launches]
+    return passes, launches
+
+
+def _local_pass(policies: list) -> dict:
+    """Customer managed policy ARN → what its default version allows of the above."""
+    out = {}
+    for p in policies:
+        for v in p.get("PolicyVersionList") or []:
+            if v.get("IsDefaultVersion"):
+                passes, launches = document_pass_launch(v.get("Document"))
+                if passes or launches:
+                    out[p.get("Arn") or ""] = (passes, launches)
+    return out
+
+
+def pass_facts(attached: list, inline: list, local: dict) -> list:
+    """``[(policy label, pass_resources, launch_actions)]`` for one principal or group."""
+    out = []
+    for a in attached or []:
+        got = local.get(a.get("PolicyArn") or "")
+        if got:
+            out.append((f"{a.get('PolicyName') or ''} (customer managed)", *got))
+    for p in inline or []:
+        passes, launches = document_pass_launch(p.get("PolicyDocument"))
+        if passes or launches:
+            out.append((f"{p.get('PolicyName') or 'inline'} (inline)", passes, launches))
+    return out
+
+
+def passrole_reasons(facts: list, admin_roles: list) -> list:
+    """``[{action, how, policy}]``: each admin role this principal can pass to a service
+    it can launch, where the role trusts that service. The pass and the launch may come
+    from different policies; both are named."""
+    out = []
+    for role in admin_roles:
+        passers = [label for label, passes, _l in facts
+                   if any(p == "*" or fnmatch.fnmatchcase(role["arn"], p) for p in passes)]
+        if not passers:
+            continue
+        for act, (service, what) in LAUNCH.items():
+            if service not in role["services"]:
+                continue
+            launchers = [label for label, _p, launches in facts if act in launches]
+            if launchers:
+                policy = ", ".join(dict.fromkeys(passers + launchers))
+                out.append({"action": f"iam:passrole + {act}", "policy": policy,
+                            "how": f"{what} that runs as admin role {role['name']}"})
+    return out
+
+
 # ── trust policies ─────────────────────────────────────────────────────────────
 
 def _assume_action(actions) -> bool:
@@ -336,11 +425,18 @@ def _user_row(u: dict, groups: dict, local: dict):
 
 
 def _grant_row(kind: str, item: dict, attached_key: str, inline_key: str, local: dict,
-               groups: dict, account: str):
-    """A user or role that can raise its own rights; None when it cannot."""
+               groups: dict, account: str, passing=None):
+    """A user or role that can raise its own rights; None when it cannot. ``passing`` is
+    ``(local pass facts, group pass facts, admin roles)``, for iam:PassRole."""
     via = grant_reasons(item.get(attached_key), item.get(inline_key), local)
     for g in item.get("GroupList") or []:
         via += [dict(r, policy=f"{r['policy']}, through group {g}") for r in groups.get(g, [])]
+    if passing:
+        local_pass, group_pass, admin_roles = passing
+        facts = pass_facts(item.get(attached_key), item.get(inline_key), local_pass)
+        for g in item.get("GroupList") or []:
+            facts += [(f"{label}, through group {g}", p, la) for label, p, la in group_pass.get(g, [])]
+        via += passrole_reasons(facts, admin_roles)
     if not via:
         return None
     name = item.get("UserName" if kind == "user" else "RoleName") or ""
@@ -396,12 +492,21 @@ def read_sync(iam, sts) -> dict:
     group_grants = {g.get("GroupName") or "": grant_reasons(
         g.get("AttachedManagedPolicies"), g.get("GroupPolicyList"), grants) for g in groups}
     admins = {r["arn"] for r in role_rows} | {u["arn"] for u in user_rows}
+    local_pass = _local_pass(policies)
+    passing = (local_pass,
+               {g.get("GroupName") or "": pass_facts(g.get("AttachedManagedPolicies"),
+                                                     g.get("GroupPolicyList"), local_pass)
+                for g in groups},
+               [{"name": r["name"], "arn": r["arn"],
+                 "services": {e["who"] for e in r["trust"] if e["kind"] == KIND_SERVICE}}
+                for r in role_rows])
     self_grant = [row for kind, items, attached, inline in (
         ("user", users, "AttachedManagedPolicies", "UserPolicyList"),
         ("role", [r for r in roles if _SERVICE_LINKED not in (r.get("Path") or "")],
          "AttachedManagedPolicies", "RolePolicyList"))
         for item in items if (item.get("Arn") or "") not in admins
-        for row in [_grant_row(kind, item, attached, inline, grants, group_grants, account)]
+        for row in [_grant_row(kind, item, attached, inline, grants, group_grants, account,
+                               passing)]
         if row]
     return result(state="ok", account=account, truncated=truncated,
                   roles=sorted(role_rows, key=_role_order),
