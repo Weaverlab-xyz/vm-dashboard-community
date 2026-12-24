@@ -16,6 +16,15 @@ where you can. Nothing here asks for an identity that can read a secret's value.
 1. Turn the preview on under **Settings → Preview features** (or the setting named).
 2. Grant the dashboard's identity **only** the permissions listed. A check that passes only
    with more is a finding in itself.
+   For the Privileged access sections, `scripts/validation/Test-PrivilegedAccess.ps1`
+   then shows in one run what each section could read and which permission each refusal
+   needs. It makes the page's own read-only calls, with an administrator's personal
+   access token (Settings → API Tokens), which it asks for, and exits 1 if anything was
+   refused or failed:
+
+   ```powershell
+   ./scripts/validation/Test-PrivilegedAccess.ps1 -Url https://dashboard.example.com
+   ```
 3. Make the account say something known (the *Set up* line), so there is an answer to compare.
    For the AWS, GCP and Entra ID sections of Privileged access, the Terraform in
    [`terraform/validation`](../../terraform/validation/README.md) makes the test identities,
