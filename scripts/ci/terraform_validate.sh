@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# `terraform fmt -check` and `terraform validate` on every module under terraform/.
+# `terraform fmt -check` and `terraform validate` on every module under terraform/, and
+# `terraform test` in a module that has test files.
 #
 # Nothing ran Terraform's own checks before this. A misspelled argument, a reference to
 # a variable that was renamed, or a resource attribute a provider dropped surfaced on
@@ -80,6 +81,16 @@ for d in "${dirs[@]}"; do
     echo "::error file=$d::terraform validate failed in $d"
     fail=1
     continue
+  fi
+  # A module with *.tftest.hcl files runs them. They mock their providers, so like validate
+  # they need no credentials and make no cloud calls (terraform/validation/* has them).
+  if compgen -G "$d/*.tftest.hcl" >/dev/null || compgen -G "$d/tests/*.tftest.hcl" >/dev/null; then
+    if ! terraform -chdir="$d" test -no-color; then
+      echo "::endgroup::"
+      echo "::error file=$d::terraform test failed in $d"
+      fail=1
+      continue
+    fi
   fi
   echo "::endgroup::"
 done
