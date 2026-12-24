@@ -8,7 +8,11 @@
 //   * the summary strip: each section's high findings, and its risky standing admins;
 //   * one request to Entitle for the section and the badges, a fresh one on Reload;
 //   * Entitle's users unread: no badge and no risky count, the rest as before;
-//   * a section that failed: Not read, never "no findings".
+//   * a section that failed: Not read, never "no findings";
+//   * who can grant themselves admin, on AWS (with who can assume a role) and GCP (with a
+//     custom role's permission);
+//   * how many people each Entitle policy's groups reach, and the policy finding's examples
+//     re-ranked by it, widest first; a failed count says so and leaves the examples as read.
 //
 // Driven by scripts/ci/browser_smoke.sh against its demo instance, which has the
 // Privileged access flags on. BASE and TOKEN as for browser_smoke.js. Exit 1 on any
@@ -36,6 +40,8 @@ const role = (principal, login, mail) => ({
   permanent: true, principal_id: 'id-' + principal, principal, principal_login: login,
   principal_mail: mail, principal_type: 'user' });
 
+const POLICY_ROLE = name => ({ name, resource: 'prod', integration: 'Prod AWS', cloud: 'aws', privileged: true });
+
 function bodies(scenario) {
   const users = scenario === 'entitle-users-unread'
     // Ratings left in: an unread part must badge nothing whatever it carries.
@@ -45,8 +51,22 @@ function bodies(scenario) {
         threshold: 3, ratings: RATINGS };
   return {
     '/api/entitle-privileged': {
-      state: 'ok', detail: '', integrations: [], roles: [], policies: [], policies_state: 'ok',
-      truncated: false, findings: [high('auto_approved_privileged')], unchecked: [], users },
+      state: 'ok', detail: '', integrations: [], roles: [], policies_state: 'ok',
+      policies: [
+        { id: 'p1', number: 7, groups: ['sre'], bundles: [], roles: [POLICY_ROLE('AdministratorAccess')] },
+        { id: 'p2', number: 8, groups: ['big', 'okta-ops'], bundles: [], roles: [POLICY_ROLE('Owner')] }],
+      truncated: false, unchecked: [], users,
+      findings: [high('auto_approved_privileged'),
+        { ...high('policy_privileged'), count: 2,
+          examples: ['Prod AWS: AdministratorAccess → sre', 'Prod AWS: Owner → big, okta-ops'] }] },
+    // Left out when the count fails: the route below answers 503.
+    ...(scenario === 'reach-failed' ? {} : { '/api/entitle-privileged/reach': {
+      state: 'ok', detail: '', errors: [],
+      groups: { sre: { state: 'ok', count: 12, directory: 'Contoso' },
+                big: { state: 'ok', count: 40, directory: 'Contoso' },
+                'okta-ops': { state: 'not_found', directory: '' } },
+      policy_examples: ['Prod AWS: Owner → big (40 people), okta-ops',
+                        'Prod AWS: AdministratorAccess → sre (12 people)'] } }),
     '/api/entra-governance': { directories: [{ id: 'd1', name: 'Contoso', tenant_id: 't1' }] },
     '/api/entra-governance/d1': {
       findings: [high('permanent_privileged'), { ...high('report_only'), severity: 'medium' }],
@@ -61,12 +81,22 @@ function bodies(scenario) {
       entitle: { state: 'unchecked', integrations: [] },
       members: { state: 'ok', items: [{ member: 'user:BOB@example.test', kind: 'person', standing: true,
         grants: [{ role: 'roles/owner', until: '', why: '', conditional: false, entitle: null }] }] },
-      accounts: { state: 'ok', items: [] }, entitlements: { state: 'ok', items: [] } },
+      accounts: { state: 'ok', items: [] }, entitlements: { state: 'ok', items: [] },
+      self_grant: { state: 'ok', detail: '', truncated: false, items: [
+        { member: 'user:rita@example.test', kind: 'person', via: [
+          { role: 'projects/prod/roles/deployer', how: 'can grant any role on the project',
+            permission: 'resourcemanager.projects.setIamPolicy', conditional: false }] }] } },
     '/api/aws-privileged-access': scenario === 'aws-failed' ? null : {
       state: 'ok', detail: '', account: '111122223333', truncated: false, roles: [],
       users: [{ name: 'dana@example.test', arn: 'arn:aws:iam::111122223333:user/dana@example.test',
                 created: '', admin: ['AdministratorAccess'], entitle: null }],
       examined: { roles: 0, users: 1 }, findings: [high('admin_users')], unchecked: [],
+      self_grant: [
+        { kind: 'role', name: 'Deployer', arn: 'arn:aws:iam::111122223333:role/Deployer',
+          via: [{ action: 'iam:attachrolepolicy', how: 'attach any managed policy', policy: 'deploy (inline)' }],
+          trust: [{ kind: 'this_account', who: 'arn:aws:iam::111122223333:root', mfa: false, conditional: false }] },
+        { kind: 'user', name: 'erin', arn: 'arn:aws:iam::111122223333:user/erin',
+          via: [{ action: 'iam:putuserpolicy', how: 'write an inline policy', policy: 'ops, through group Operators' }] }],
       entitle: { state: 'unchecked', integrations: [] } },
   };
 }
@@ -95,12 +125,26 @@ async function run(browser, scenario) {
     .map(x => x.closest('td').textContent.replace(/\s+/g, ' ').trim()));
   const strip = Object.fromEntries(await p.$$eval('a[href^="#pa-"]',
     a => a.map(x => [x.getAttribute('href').slice(4), x.innerText.replace(/\s+/g, ' ').trim()])));
+  // Rows of the table under a heading, inside one section.
+  const rows = (anchor, heading) => p.evaluate(([a, h]) => {
+    const head = [...document.querySelectorAll(`#${a} h3`)].find(x => x.textContent.includes(h));
+    return head ? [...head.closest('section').querySelectorAll('tbody tr')]
+      .filter(t => t.offsetParent).map(t => t.innerText.replace(/\s+/g, ' ').trim()) : null;
+  }, [anchor, heading]);
+  const awsGrant = await rows('pa-aws', 'Can grant themselves admin');
+  const gcpGrant = await rows('pa-gcp', 'Can grant themselves admin');
+  const policies = await rows('pa-entitle', 'Granted automatically');
+  const card = await p.evaluate(() => [...document.querySelectorAll('#pa-entitle li')]
+    .filter(l => l.offsetParent).map(l => l.innerText.trim()));
+  const notCounted = await p.evaluate(() => [...document.querySelectorAll('#pa-entitle p')]
+    .filter(x => x.offsetParent && x.innerText.startsWith('People not counted')).map(x => x.innerText));
+  const reached = calls['/api/entitle-privileged/reach'] || 0;
   const before = calls['/api/entitle-privileged'] || 0;
   await p.locator('#pa-entitle button', { hasText: /Reload|Refresh/ }).first().click();
   await p.waitForTimeout(800);
   const after = calls['/api/entitle-privileged'] || 0;
   await ctx.close();
-  return { badges, strip, before, after, errors };
+  return { badges, strip, before, after, errors, awsGrant, gcpGrant, policies, card, notCounted, reached };
 }
 
 const EXPECT = {
@@ -113,7 +157,17 @@ const EXPECT = {
     [/1 high-severity finding.*1 not checked.*1 of 2 standing admins rated risky/.test(r.strip.entra), `Entra cell: ${r.strip.entra}`],
     [/1 high-severity finding.*1 of 1 standing admins rated risky/.test(r.strip.aws), `AWS cell: ${r.strip.aws}`],
     [/No high-severity findings.*1 of 1 standing admins rated risky/.test(r.strip.gcp), `GCP cell: ${r.strip.gcp}`],
-    [/1 high-severity finding/.test(r.strip.entitle) && !/rated risky/.test(r.strip.entitle), `Entitle cell: ${r.strip.entitle}`],
+    [/2 high-severity findings/.test(r.strip.entitle) && !/rated risky/.test(r.strip.entitle), `Entitle cell: ${r.strip.entitle}`],
+    [r.awsGrant && r.awsGrant.length === 2, `two AWS rows that can grant themselves admin, got ${JSON.stringify(r.awsGrant)}`],
+    [r.awsGrant && /Deployer.*arn:aws:iam::111122223333:root.*iam:attachrolepolicy/.test(r.awsGrant[0]), `the role shows who can assume it: ${r.awsGrant && r.awsGrant[0]}`],
+    [r.awsGrant && /erin.*through group Operators/.test(r.awsGrant[1]), 'the user shows the group it comes through'],
+    [r.gcpGrant && r.gcpGrant.length === 1 && /rita.*resourcemanager\.projects\.setIamPolicy/.test(r.gcpGrant[0]), `the GCP row names the custom role's permission: ${JSON.stringify(r.gcpGrant)}`],
+    [r.policies && r.policies.some(t => t.includes('sre · 12 people (Contoso)')), `the policy group is counted: ${JSON.stringify(r.policies)}`],
+    [r.policies && r.policies.some(t => t.includes('okta-ops · not in a registered Entra directory')), 'a group no Entra directory has says so'],
+    [(i => i.owner >= 0 && i.owner < i.admin)({ owner: r.card.indexOf('Prod AWS: Owner → big (40 people), okta-ops'),
+                                               admin: r.card.indexOf('Prod AWS: AdministratorAccess → sre (12 people)') }),
+     `the policy finding is counted and ranked widest first: ${JSON.stringify(r.card)}`],
+    [r.reached === 1, `one count request, got ${r.reached}`],
     [r.before === 1, `one Entitle request on load, got ${r.before}`],
     [r.after === 2, `a fresh Entitle request on Reload, got ${r.after - r.before}`],
   ],
@@ -121,6 +175,11 @@ const EXPECT = {
     [r.badges.length === 0, `no badges, got ${JSON.stringify(r.badges)}`],
     [!Object.values(r.strip).some(c => /rated risky/.test(c)), 'no risky count in any cell'],
     [/1 high-severity finding/.test(r.strip.entra), `Entra cell keeps its findings: ${r.strip.entra}`],
+  ],
+  'reach-failed': r => [
+    [r.notCounted.length === 1 && /^People not counted: /.test(r.notCounted[0]), `the failed count says so: ${JSON.stringify(r.notCounted)}`],
+    [r.card.includes('Prod AWS: AdministratorAccess → sre') && !r.card.some(c => /people/.test(c)), `the finding keeps its examples as read: ${JSON.stringify(r.card)}`],
+    [r.policies && !r.policies.some(t => /people/.test(t)), 'no group shows a count'],
   ],
   'aws-failed': r => [
     [/^AWS Not read: AWS is not reachable\./.test(r.strip.aws), `AWS cell: ${r.strip.aws}`],

@@ -150,7 +150,31 @@ async def reach(body: dict, directories: list, call) -> dict:
                 groups[n] = {**g, "directory": row.name}
     for n in names:
         groups.setdefault(n, {"state": "error" if errors else "not_found", "directory": ""})
-    return {"state": "ok", "detail": "", "groups": groups, "errors": errors}
+    return {"state": "ok", "detail": "", "groups": groups, "errors": errors,
+            "policy_examples": policy_examples(body, groups)}
+
+
+def _people(n: int) -> str:
+    return f"{n} {'person' if n == 1 else 'people'}"
+
+
+def policy_examples(body: dict, groups: dict) -> list:
+    """The ``policy_privileged`` finding's examples with each group's count, widest first.
+    A grant with no counted group goes last: unknown is not small."""
+    rows = []
+    for p in body.get("policies") or []:
+        named = [g for g in p["groups"] if g]
+        counted = [groups[g]["count"] for g in named
+                   if (groups.get(g) or {}).get("state") == "ok"]
+        names = ", ".join(f"{g} ({_people(groups[g]['count'])})"
+                          if (groups.get(g) or {}).get("state") == "ok" else g
+                          for g in named) or "no group named"
+        for r in p["roles"]:
+            if r["privileged"]:
+                rows.append((-sum(counted) if counted else 1,
+                             f"{r['integration']}: {r['name']} → {names}"))
+    rows.sort(key=lambda x: x[0])     # stable: equal reach keeps the catalogue's order
+    return [text for _, text in rows][:_EXAMPLES]
 
 
 def users_part(state="unchecked", detail="", risky=None, count=0, assessed=0, users=0,

@@ -49,6 +49,11 @@ finds the group counts it, and its name is shown beside the count.
 | **more than one Entra group has this name** | Not counted: a name does not tell which |
 | **not counted** | Graph answered with something other than a number, or the directory failed (named above the table) |
 
+Once the counts are in, the **Privileged roles Entitle grants automatically, by policy**
+card names each group's people too, widest grant first: "Prod AWS: Owner → big (40
+people)". A grant whose groups were not counted goes last, since unknown is not small. If
+the count fails, the card keeps its examples as read.
+
 This is its own request, after the catalogue: a slow or refused Graph read never holds up
 the section. It needs nothing beyond what browsing a registered Entra directory needs
 (`Group.Read.All` or `GroupMember.Read.All`). Up to 50 groups per directory are counted.
