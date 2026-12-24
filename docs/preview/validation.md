@@ -174,6 +174,10 @@ where you can. Nothing here asks for an identity that can read a secret's value.
   on `*`. Expect both under *Can grant themselves admin* with the action and policy, and the
   *Users and roles that can grant themselves admin* card counting them. Scope one to
   `arn:aws:iam::<account>:role/app-*`: it drops off.
+  - Then give a test user `iam:PassRole` on `*` and `lambda:CreateFunction`, with an admin
+    role trusting `lambda.amazonaws.com`. Expect the user listed with
+    `iam:passrole + lambda:createfunction` naming that role. Add an `iam:PassedToService`
+    condition to the pass: it drops off.
 - **Broken if:** a role or user the IAM console shows as admin is missing, or the account id is wrong (the page then calls this account's own principals *another account*).
 
 ## Privileged access: GCP
@@ -208,7 +212,8 @@ where you can. Nothing here asks for an identity that can read a secret's value.
 - **Then, can grant themselves admin:** give a test user Role Administrator on the project,
   and a test group a custom role with `resourcemanager.projects.setIamPolicy`. Expect both
   under *Can grant themselves admin*, the custom role's permission named. With the admin
-  service account above, the Token Creator group is listed too.
+  service account above, the Token Creator group is listed too, and so is a user with a
+  custom role carrying `iam.serviceAccounts.actAs`.
 - **Broken if:** a binding the console shows is missing; a PAM grant is counted as standing
   (its condition is in another form); or a group that the console shows can impersonate the
   account is missing.

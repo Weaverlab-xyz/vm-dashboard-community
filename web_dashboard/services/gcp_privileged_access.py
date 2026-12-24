@@ -79,6 +79,9 @@ SELF_GRANT_PERMISSIONS = {
     "iam.serviceAccounts.signJwt": ("can act as any service account", True),
     "iam.serviceAccounts.signBlob": ("can act as any service account", True),
     "iam.serviceAccounts.implicitDelegation": ("can act as any service account", True),
+    # Attach any service account to code it deploys (Cloud Run, Compute, Functions), which
+    # then runs as it: Service Account User's permission.
+    "iam.serviceAccounts.actAs": ("can deploy code that runs as any service account", True),
     "iam.serviceAccountKeys.create": ("can create a key for any service account", True),
 }
 

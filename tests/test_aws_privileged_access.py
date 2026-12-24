@@ -566,6 +566,90 @@ def test_the_security_persona_card_for_aws():
     assert card.requires_clouds == ("aws",)
 
 
+# ── iam:PassRole: launch something that runs as an admin role ─────────────────
+
+BUILD_ARN = f"arn:aws:iam::{ME}:policy/build"
+
+
+def _two(name, a, b, ra="*", rb="*", condition=None):
+    """An inline policy with two statements, the first optionally conditional."""
+    first = {"Effect": "Allow", "Action": a, "Resource": ra}
+    if condition:
+        first["Condition"] = condition
+    return {"PolicyName": name, "PolicyDocument": {"Statement": [
+        first, {"Effect": "Allow", "Action": b, "Resource": rb}]}}
+
+
+def _pass_details():
+    return {
+        "UserDetailList": [
+            _user("lena", inline=[_two("deploy", "iam:PassRole", "lambda:CreateFunction")]),
+            # The pass in one policy, the launch through a group's customer managed one.
+            _user("omar", inline=[_inline("pass", "iam:PassRole",
+                                          resource=f"arn:aws:iam::{ME}:role/Ec2*")],
+                  groups=["Builders"]),
+            _user("pat", inline=[_two("apps", "iam:PassRole", "lambda:*",
+                                      ra=f"arn:aws:iam::{ME}:role/app-*")]),
+            _user("quin", inline=[_two("cond", "iam:PassRole", "lambda:CreateFunction",
+                                       condition={"StringEquals": {"iam:PassedToService": "x"}})]),
+            _user("rae", inline=[_inline("fn", "lambda:CreateFunction")]),
+            # CloudFormation can launch, but no admin role trusts it.
+            _user("sam", inline=[_two("cfn", "iam:Pass*", "cloudformation:*")]),
+        ],
+        "GroupDetailList": [{"GroupName": "Builders", "GroupPolicyList": [],
+                             "AttachedManagedPolicies": [{"PolicyName": "build", "PolicyArn": BUILD_ARN}]}],
+        "RoleDetailList": [
+            _role("LambdaAdmin", _trust(_allow({"Service": "lambda.amazonaws.com"})), [ADMIN]),
+            _role("Ec2Admin", _trust(_allow({"Service": ["ec2.amazonaws.com"]}),
+                                     _allow({"AWS": f"arn:aws:iam::{ME}:root"})), [ADMIN]),
+            _role("HumanAdmin", _trust(_allow({"AWS": f"arn:aws:iam::{ME}:root"})), [ADMIN]),
+            _role("TaskAdmin", _trust(_allow({"Service": "ecs-tasks.amazonaws.com"})), [ADMIN]),
+            _role("CI", _trust(_allow({"Federated": f"arn:aws:iam::{ME}:oidc-provider/token.actions.githubusercontent.com"})),
+                  inline=[_two("ci", "iam:PassRole", ["ecs:RunTask", "s3:*"])]),
+        ],
+        "Policies": [{"PolicyName": "build", "Arn": BUILD_ARN, "PolicyVersionList": [
+            {"VersionId": "v1", "IsDefaultVersion": True,
+             "Document": {"Statement": [{"Effect": "Allow", "Action": "ec2:Run*", "Resource": "*"}]}}]}],
+    }
+
+
+def test_passrole_with_a_launch_the_admin_role_trusts_is_a_self_grant():
+    out = _out(pages=[_pass_details()])
+    rows = {r["name"]: r for r in out["self_grant"]}
+    assert set(rows) == {"lena", "omar", "CI"}, sorted(rows)
+    assert rows["lena"]["via"] == [{
+        "action": "iam:passrole + lambda:createfunction", "policy": "deploy (inline)",
+        "how": "create a Lambda function that runs as admin role LambdaAdmin"}]
+    # Ec2Admin only: its name matches role/Ec2*, and it alone trusts EC2.
+    assert rows["omar"]["via"] == [{
+        "action": "iam:passrole + ec2:runinstances",
+        "policy": "pass (inline), build (customer managed), through group Builders",
+        "how": "start an EC2 instance that runs as admin role Ec2Admin"}]
+    assert [v["how"] for v in rows["CI"]["via"]] == [
+        "run an ECS task that runs as admin role TaskAdmin"]
+    assert rows["CI"]["trust"][0]["kind"] == pa.KIND_PIPELINE
+    f = next(x for x in out["findings"] if x["id"] == "self_grant")
+    assert f["count"] == 3
+
+
+def test_pass_launch_reads_wildcards_and_skips_conditions_and_star():
+    doc = {"Statement": [
+        {"Effect": "Allow", "Action": ["iam:Pass*", "Lambda:Create*", "ec2:RunInstances"],
+         "Resource": ["arn:aws:iam::1:role/a", "*"]},
+        {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::1:role/b",
+         "Condition": {"Bool": {"x": "true"}}},
+        {"Effect": "Deny", "Action": "iam:PassRole", "Resource": "arn:aws:iam::1:role/c"},
+        {"Effect": "Allow", "Action": "*", "Resource": "arn:aws:iam::1:role/d"}]}
+    assert pa.document_pass_launch(doc) == (["arn:aws:iam::1:role/a", "*"],
+                                            ["lambda:createfunction", "ec2:runinstances"])
+    assert pa.document_pass_launch("not json") == ([], [])
+    role = {"name": "R", "arn": "arn:aws:iam::1:role/R", "services": {"lambda.amazonaws.com"}}
+    assert pa.passrole_reasons([("p", ["arn:aws:iam::1:role/*"], ["lambda:createfunction"])], [role])
+    assert not pa.passrole_reasons([("p", ["arn:aws:iam::1:role/r"], ["lambda:createfunction"])], [role]), \
+        "ARNs match case-sensitively"
+    assert not pa.passrole_reasons([("p", ["*"], [])], [role])
+
+
 if __name__ == "__main__":
     import traceback
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
