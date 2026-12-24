@@ -17,6 +17,9 @@ where you can. Nothing here asks for an identity that can read a secret's value.
 2. Grant the dashboard's identity **only** the permissions listed. A check that passes only
    with more is a finding in itself.
 3. Make the account say something known (the *Set up* line), so there is an answer to compare.
+   For the AWS, GCP and Entra ID sections of Privileged access, the Terraform in
+   [`terraform/validation`](../../terraform/validation/README.md) makes the test identities,
+   and its `expect` output says what the page should show.
 4. Open the page and compare it with the vendor's console.
 5. Then take one permission away and reload. The page must say **Not permitted** (or *no
    permission*) and name what is missing. It must never show an empty list instead.
