@@ -2,8 +2,8 @@
 
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are changing how a secret is sealed, signed or encrypted, or someone asks whether the dashboard is ready for quantum computers.
 
-A plan in four phases. **Status: phase 1 is built; phases 2 to 4 are not.** Phase 1
-has not run against a live agent, cloud runner or VyOS router yet.
+A plan in four phases. **Status: phases 1 and 2 are built; phases 3 and 4 are not.**
+Neither has run against a live agent, cloud runner or VyOS router yet.
 
 ## The threat, and what it orders
 
@@ -28,9 +28,9 @@ ML-KEM-1024, ML-DSA-87 and AES-256 throughout.
 |---|---|---|
 | Sealed agent and runner secrets (`agent_sealing.py` and its two copies) | was X25519 only | 1 |
 | WireGuard site link (`vyos_link_service.py`) | was X25519, no preshared key | 1 |
-| HTTPS, SPIRE and SSH connections | probably hybrid already on current versions; nothing checks | 2 |
-| VyOS IPsec example (`vyos-ad-site-vpn.yml`) | DH group 20 | 2 |
-| Function database drivers (`FN_VENDOR_DIR` in the `Dockerfile`) | `cryptography` 43.0.1, no ML-KEM | 2 |
+| HTTPS, SPIRE and SSH connections | hybrid by default; the gateways are now checked in CI | 2 |
+| VyOS IPsec example (`vyos-ad-site-vpn.yml`) | DH group 20; ML-KEM optional on VyOS rolling | 2 |
+| Function database drivers (`FN_VENDOR_DIR` in the `Dockerfile`) | updated; the database servers still choose classical groups | 2 |
 | Stored secrets (`config_service.py`) | Fernet: AES-128-CBC with HMAC-SHA256 | 3 |
 | Agent signatures, certificates, SSO tokens | Ed25519, RSA, ECDSA | 4 |
 | Login tokens, audit chain, passwords | HS256, SHA-256, bcrypt | none |
@@ -56,16 +56,31 @@ ML-KEM-1024, ML-DSA-87 and AES-256 throughout.
    which protects recorded traffic. It is a secret the operator must paste on their router,
    so it has its own audited reveal, and the on-prem commands carry only a placeholder.
 
-## Phase 2: verify and enforce the connections
+## Phase 2: verify and enforce the connections (built)
 
-1. A CI check that the shipped gateway negotiates `X25519MLKEM768`. Caddy offers it by
-   default from 2.10; pin the floating `caddy:2-alpine` in `docker-compose.agent.yml`.
-2. SPIRE's `experimental.require_pq_kem` as an opt-in. It exists in the pinned 1.16.0.
-3. ML-KEM in the IPsec example. VyOS added it in mid-2026; older releases have post-quantum
-   preshared keys (PPK).
-4. Newer function drivers, tested against each database engine.
-5. Each agent's seal version on the Agents or Health page.
-6. A preshared key for site links built before phase 1, without a rebuild.
+1. **A CI gate on the gateways.** `scripts/ci/pq_tls_check.sh` starts every Caddy image the
+   repository pins and fails unless the dashboard image's own OpenSSL negotiates
+   `X25519MLKEM768` with it at default settings. `docker-compose.agent.yml` now pins Caddy
+   by digest like the others. The gate cannot see a cloud load balancer or tunnel that
+   terminates TLS in front of the dashboard: test that with `openssl s_client`.
+2. **`SPIRE_REQUIRE_PQ_KEM=true`** makes the SPIRE server refuse a client with no
+   post-quantum key exchange. Off by default. A SPIRE 1.16 agent on its default
+   configuration still attests with it on.
+3. **The IPsec example** documents `vpn_dh_group: "34"` (ML-KEM-768). Only VyOS **rolling**
+   has it; 1.4 and 1.5 have neither ML-KEM nor post-quantum preshared keys (PPK). It
+   replaces the elliptic-curve exchange, and the cloud's VPN must offer it too.
+4. **Newer function drivers**, checked against MySQL 8.4 and SQL Server 2022 from a built
+   package. They replace releases two years old, but **do not make those connections
+   post-quantum**: MySQL chose P-256, and SQL Server TLS 1.2 with X25519. That waits on the
+   database servers, so keep functions on a private network path.
+5. **Which agents seal post-quantum** shows on the Agents page and as a Health check. It is
+   read from the version the agent reports. Health turns amber only while
+   `dashboard_secrets_require_pq` is on, because that agent's requests are then refused.
+6. **Add preshared key** gives an older site link one without a rebuild. The tunnel is down
+   until the on-prem router has the same key. The link never reads as up on the strength of
+   that job, because WireGuard keeps an existing session for up to three minutes.
+
+SSH needs nothing here: OpenSSH has preferred a hybrid key exchange since 9.0.
 
 ## Phase 3: stored secrets
 
@@ -84,5 +99,6 @@ is delayed.
 
 ## Waiting on others
 
-SPIRE 1.16 CA keys (RSA and EC only), PyJWT 2.15.1 (no ML-DSA), identity providers, and the
-Password Safe plugins' RSA wrapping. Track these; do not work around them.
+SPIRE 1.16 CA keys (RSA and EC only), PyJWT 2.15.1 (no ML-DSA), identity providers, the managed
+database engines (TLS key exchange), and the Password Safe
+plugins' RSA wrapping. Track these; do not work around them.

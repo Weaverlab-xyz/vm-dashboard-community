@@ -68,6 +68,8 @@ services:
       SPIRE_TRUST_DOMAIN: ${SPIRE_TRUST_DOMAIN:?set SPIRE_TRUST_DOMAIN, e.g. dashboard.example.com}
       # Blank unless the dashboard has its own identity; see the header.
       SPIRE_JWT_ISSUER: ${SPIRE_JWT_ISSUER:-}
+      # true refuses SPIRE clients without a post-quantum key exchange; see server.conf.
+      SPIRE_REQUIRE_PQ_KEM: ${SPIRE_REQUIRE_PQ_KEM:-false}
     ports:
       - "${SPIRE_BIND_PORT:-8081}:8081"
       # The federation bundle endpoint (server.conf). Direct, like 8081: it is TLS with

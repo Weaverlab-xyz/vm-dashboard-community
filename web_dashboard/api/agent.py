@@ -1336,6 +1336,9 @@ def _agent_row(agent: RemoteAgent, running: int = 0) -> dict:
         "description": agent.description or "",
         "status": agent_service.status_of(agent),
         "agent_version": agent.agent_version or "",
+        # Derived from the version, which the agent reports: a description, not a control.
+        # dashboard_secrets_require_pq is what refuses an older one.
+        "pq_sealing": agent_service.supports_pq_sealing(agent),
         "policy_hash": agent.policy_hash or "",
         "enrolled_at": agent.enrolled_at,
         "last_seen_at": agent.last_seen_at,

@@ -336,6 +336,13 @@ On the compose overlay: `SPIRE_TRUST_DOMAIN` (required), `SPIRE_BIND_PORT` (8081
 `SPIRE_FEDERATION_PORT` (8082) and `SPIRE_JWT_ISSUER`. On the sidecar: see
 [The sidecar](#the-sidecar).
 
+On both, `SPIRE_REQUIRE_PQ_KEM` (default `false`) set to `true` makes the server refuse any
+TLS client that cannot do a **post-quantum key exchange**, on 8081 and 8082. SPIRE already
+prefers one, so this only locks out clients too old to offer it. Update every SPIRE agent
+and federated server to the version this server runs first: a refused agent reports a TLS
+`handshake failure`. Set it back to `false` and restart the server to undo it. SPIRE still
+calls the option experimental.
+
 ## Troubleshooting
 
 Every SPIFFE feature reports a server problem in the same words, so start here when one

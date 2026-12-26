@@ -42,6 +42,22 @@ def identity_check(agent) -> dict:
     return dict(core.check("identity", "Identity", core.OK, detail), mode=mode)
 
 
+def sealing_check(can_seal: bool, required: bool, version: str) -> dict:
+    """Whether credentials reach the agent under a post-quantum seal. Amber only when the
+    policy requires it: then this agent's credential requests are being refused."""
+    if can_seal:
+        return core.check("sealing", "Credential sealing", core.OK,
+                          "Dashboard-held credentials are sealed to it with ML-KEM-768 and X25519.")
+    if required:
+        return core.check("sealing", "Credential sealing", core.WARN,
+                          f"Post-quantum sealing is required, and version {version} cannot do "
+                          "it, so jobs that need a dashboard-held credential are refused. "
+                          "Update the agent to 2.19 or later.")
+    return core.check("sealing", "Credential sealing", core.OK,
+                      "Dashboard-held credentials are sealed to it with X25519 only. Update "
+                      "the agent to 2.19 or later for post-quantum sealing.")
+
+
 def identity_note(items: list) -> dict | None:
     """The fleet line: how many agents still keep a signing key on disk.
 
@@ -66,7 +82,8 @@ def identity_note(items: list) -> dict | None:
 
 
 def agent_checks(agent, *, state: str, directories: int, can_directory: bool,
-                 hint: str, now: datetime) -> list:
+                 hint: str, now: datetime, pq_sealing: bool = False,
+                 require_pq: bool = False) -> list:
     """Checks for one agent. Pure: the caller resolves status and version answers."""
     checks = []
     if state == "online":
@@ -87,13 +104,15 @@ def agent_checks(agent, *, state: str, directories: int, can_directory: bool,
     else:
         checks.append(core.check("version", "Version", core.OK, f"Version {version}."))
     checks.append(identity_check(agent))
+    checks.append(sealing_check(pq_sealing, require_pq, version))
     return checks
 
 
 async def collect(db) -> list:
-    from ... import agent_service
+    from ... import agent_service, config_service
     from ....database import ManagedDirectory, RemoteAgent
     now = utcnow()
+    require_pq = config_service.get_bool("dashboard_secrets_require_pq")
     bound: dict = {}
     for (agent_id,) in (db.query(ManagedDirectory.agent_id)
                         .filter(ManagedDirectory.agent_id.isnot(None),
@@ -108,5 +127,6 @@ async def collect(db) -> list:
             checks=agent_checks(agent, state=state, directories=bound.get(agent.id, 0),
                                 can_directory=agent_service.supports_directory(agent),
                                 hint=agent_service.directory_upgrade_hint(agent),
-                                now=now)))
+                                now=now, pq_sealing=agent_service.supports_pq_sealing(agent),
+                                require_pq=require_pq)))
     return items

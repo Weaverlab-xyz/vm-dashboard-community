@@ -271,6 +271,17 @@ def test_a_v2_key_gets_a_v2_seal_and_the_policy_refuses_only_v1():
         job_id=job_id, ref=REF) == SECRET
 
 
+def test_the_agents_list_says_which_agents_seal_post_quantum():
+    agent_id, private = _ready()                          # enrolled reporting 2.6.0
+
+    def listed():
+        rows = CLIENT.get("/api/agents").json()["agents"]
+        return [r for r in rows if r["id"] == agent_id][0]["pq_sealing"]
+    assert listed() is False
+    _post(private, agent_id, "/api/agent/lease", {"agent_version": "2.19.0"})
+    assert listed() is True
+
+
 def test_every_reply_key_check_carries_the_post_quantum_policy():
     import ast
     with open(agent_api.__file__, encoding="utf-8") as fh:

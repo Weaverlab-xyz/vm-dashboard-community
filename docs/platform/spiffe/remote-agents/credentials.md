@@ -118,7 +118,8 @@ Two things make that safe to do over the same channel the agent polls on:
 
 ML-KEM keeps recorded traffic closed to a future quantum computer, and X25519 covers a flaw
 in the newer algorithm: an attacker has to break both. It needs agent **2.19 or later**; an
-older one is sealed to with X25519 alone. Once every agent is updated, turn on **Require
+older one is sealed to with X25519 alone, and the Agents page marks it **classical seal**.
+Once every agent is updated, turn on **Require
 post-quantum sealing for dashboard-held credentials** (Settings → Remote Agents,
 `dashboard_secrets_require_pq`) to refuse the older form. It covers cloud Ansible runners
 that collect their credential from the dashboard too: their image needs `cryptography` 48 or
