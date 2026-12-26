@@ -303,6 +303,83 @@ def test_a_failed_second_write_leaves_no_key_behind():
     db.close()
 
 
+def test_an_older_link_can_be_given_a_preshared_key():
+    db = SessionLocal()
+    row, _ = _link(db, _onprem(db))
+    try:
+        vls.add_preshared_key(db, directory_id=row.id, created_by="t")
+    except vls.VyosLinkError as e:
+        assert "wait" in str(e)            # the peer is not built yet
+    else:
+        raise AssertionError("added a key to a peer that does not exist")
+    cfg = vls.link_config(row)
+    cfg.pop("wg_psk_ref")
+    cfg.update(peer_internal_ip="10.99.0.5", peer_public_ip="203.0.113.9")
+    vls._set_config(row, cfg)
+    row.status = "available"
+    db.commit()
+    assert "preshared-key" not in vls.onprem_commands(row)
+
+    out = vls.add_preshared_key(db, directory_id=row.id, created_by="t")
+    db.refresh(row)
+    psk = vls.preshared_key(row)
+    assert len(base64.b64decode(psk)) == 32
+    assert vls.PSK_PLACEHOLDER in vls.onprem_commands(row)
+    job = db.query(Job).filter(Job.id == out["job_id"]).one()
+    assert psk not in (job.extra_data or "") and psk not in json.dumps(out)
+    try:
+        vls.add_preshared_key(db, directory_id=row.id, created_by="t")
+    except vls.VyosLinkError as e:
+        assert "already" in str(e)
+    else:
+        raise AssertionError("replaced a key the on-prem router is using")
+
+    # An answer right after the change is the OLD session: not proof of the new key.
+    orig = vls.configure
+
+    async def up(_row, _job_id):
+        return "up", ""
+    vls.configure = up
+    try:
+        asyncio.run(ds.run_provision_apply(db, directory_id=row.id, job_id=out["job_id"]))
+        db.refresh(row)
+        assert row.status == vls.STATUS_AWAITING, row.status
+        check = vls.start_check(db, directory_id=row.id, created_by="t")
+        asyncio.run(ds.run_provision_apply(db, directory_id=row.id, job_id=check["job_id"]))
+        db.refresh(row)
+        assert row.status == "available"
+    finally:
+        vls.configure = orig
+    db.close()
+
+
+def test_a_key_that_cannot_be_stored_changes_nothing():
+    db = SessionLocal()
+    row, _ = _link(db, _onprem(db))
+    cfg = vls.link_config(row)
+    cfg.pop("wg_psk_ref")
+    cfg["peer_internal_ip"] = "10.99.0.5"
+    vls._set_config(row, cfg)
+    row.status = "available"
+    db.commit()
+    jobs = db.query(Job).count()
+
+    def refuse(*_a):
+        raise RuntimeError("denied")
+    sbs.write_sync = refuse
+    try:
+        vls.add_preshared_key(db, directory_id=row.id, created_by="t")
+    except vls.VyosLinkError as e:
+        assert "denied" in str(e)
+    else:
+        raise AssertionError("claimed a key it could not store")
+    finally:
+        sbs.write_sync = _write
+    db.expire_all()
+    assert "wg_psk_ref" not in vls.link_config(row) and db.query(Job).count() == jobs
+    db.close()
+
+
 def test_revealing_needs_write_and_is_audited():
     import inspect
     from fastapi import HTTPException

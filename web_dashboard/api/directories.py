@@ -17,6 +17,7 @@ Managed Active Directory API (gated by ``directories_enabled``).
   POST   /api/directories/{id}/check-link       — re-apply a site link's config and probe it
   GET    /api/directories/{id}/onprem-commands  — the VyOS lines for the on-prem router
   POST   /api/directories/{id}/preshared-key    — reveal the site link's preshared key
+  POST   /api/directories/{id}/preshared-key/add — give an older site link one
   GET    /api/directories/joinable?cloud=…      — what a Windows deploy can join
   GET    /api/directories/{id}                  — one directory
   GET    /api/directories/{id}/admin-password   — the stored admin credential (audited)
@@ -667,6 +668,23 @@ def reveal_preshared_key(directory_id: str, db: Session = Depends(get_db),
                           details={"name": row.name, "directory_id": row.id})
     return JSONResponse(content={"preshared_key": key},
                         headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+@router.post("/{directory_id}/preshared-key/add")
+def add_preshared_key(directory_id: str, db: Session = Depends(get_db),
+                      user: User = Depends(require_explicit_permission("directories", "write"))):
+    """Give a site link built before preshared keys one. The key itself is not returned:
+    the reveal above is the one audited way to read it."""
+    from ..services import vyos_link_service
+    row = _row_or_404(db, directory_id, user)
+    try:
+        out = vyos_link_service.add_preshared_key(db, directory_id=row.id,
+                                                  created_by=user.username)
+    except vyos_link_service.VyosLinkError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    job_service.log_audit(db, user.username, "directory_vyos_link_psk_added",
+                          details={"name": row.name, "directory_id": row.id})
+    return out
 
 
 @router.get("/{directory_id}/admin-password")

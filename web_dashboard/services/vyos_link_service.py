@@ -278,19 +278,42 @@ def provision(db: Session, *, onprem_directory_id: str, project: str, zone: str,
     return {"directory_id": row.id, "job_id": job.id}
 
 
-def start_check(db: Session, *, directory_id: str, created_by: str) -> dict:
-    """Run the configuration play again: re-applies the config and probes the tunnel."""
-    from . import directory_service, job_service
-    row = directory_service.get_directory(db, directory_id)
+def add_preshared_key(db: Session, *, directory_id: str, created_by: str) -> dict:
+    """Give a link built before preshared keys one, and enqueue the play that sets it on
+    the peer. The tunnel stays down until the on-prem router has the same key."""
+    from . import directory_service, secrets_backend_service
+    row = _checkable(directory_service.get_directory(db, directory_id))
+    if link_config(row).get("wg_psk_ref"):
+        raise VyosLinkError(f"{row.name}'s site link already has a preshared key")
+    try:
+        ref = secrets_backend_service.write_sync(
+            "gcp_sm", f"{PSK_PREFIX}-{row.id[:8]}", generate_preshared_key())
+    except Exception as e:  # noqa: BLE001 — every SDK raises its own type
+        raise VyosLinkError(f"could not store the preshared key in GCP Secret Manager: "
+                            f"{e}") from e
+    _set_config(row, {**link_config(row), "wg_psk_ref": ref})
+    return start_check(db, directory_id=directory_id, created_by=created_by, psk_added=True)
+
+
+def _checkable(row):
+    """The row, if it is a site link whose peer can be configured; raises otherwise."""
     if not row or row.provider != PROVIDER:
         raise VyosLinkError("not a site link")
     if row.status not in (STATUS_AWAITING, "available", "failed") or not link_config(
             row).get("peer_internal_ip"):
         raise VyosLinkError(f"{row.name}'s peer is {row.status} — wait for it to be built")
+    return row
+
+
+def start_check(db: Session, *, directory_id: str, created_by: str,
+                psk_added: bool = False) -> dict:
+    """Run the configuration play again: re-applies the config and probes the tunnel."""
+    from . import directory_service, job_service
+    row = _checkable(directory_service.get_directory(db, directory_id))
     job = job_service.create_job(
         db, directory_service.PROVISION_JOB_TYPE, created_by, workgroup=row.workgroup,
         metadata={"directory_id": row.id, "name": row.name, "cloud": "gcp",
-                  "kind": PROVIDER, "check_only": True})
+                  "kind": PROVIDER, "check_only": True, "psk_added": psk_added})
     db.commit()
     return {"directory_id": row.id, "job_id": job.id}
 
@@ -428,8 +451,8 @@ def preshared_key(row) -> str:
     from . import secrets_backend_service
     ref = link_config(row).get("wg_psk_ref")
     if not ref:
-        raise VyosLinkError("this site link was built without a preshared key; rebuild it "
-                            "to get one")
+        raise VyosLinkError("this site link was built without a preshared key; add one "
+                            "from its On-prem commands")
     try:
         return secrets_backend_service.read_sync("gcp_sm", ref)
     except Exception as e:  # noqa: BLE001 — every SDK raises its own type
@@ -437,9 +460,11 @@ def preshared_key(row) -> str:
                             f"{e}") from e
 
 
-async def run(db: Session, row, job_id: str, *, check_only: bool) -> None:
+async def run(db: Session, row, job_id: str, *, check_only: bool,
+              psk_added: bool = False) -> None:
     """``directory_provision`` for a site link: build (unless ``check_only``), then
-    configure and probe."""
+    configure and probe. ``psk_added``: the peer has just been given a key the on-prem
+    router does not have."""
     from ..api.websocket import broadcast_progress
     from . import directory_service, job_service, terraform, terraform_provider_env
     job_service.set_running(db, job_id)
@@ -466,6 +491,10 @@ async def run(db: Session, row, job_id: str, *, check_only: bool) -> None:
         job_service.set_failed(db, job_id, str(exc)[:2000])
         return
 
+    if psk_added and state == "up":
+        # WireGuard keeps a session it already has for up to three minutes, so an answer now
+        # says nothing about the new key.
+        state = "waiting"
     cfg = link_config(row)
     cfg["last_check"] = utcnow().isoformat()
     cfg["tunnel"] = state or "unknown"
