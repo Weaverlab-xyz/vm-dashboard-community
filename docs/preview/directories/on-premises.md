@@ -216,12 +216,18 @@ on GCP and a **WireGuard** tunnel to your on-prem VyOS 1.4 router:
 - **The on-prem end, done by you.** On your router run
   `generate pki wireguard key-pair install interface wg0` and paste the **public** key into
   the form. After the build, **On-prem commands** gives you the lines to paste back: the
-  tunnel address, the peer's public key and address, `persistent-keepalive 25`, and the
+  tunnel address, a preshared key (**Reveal preshared key** fills in its placeholder), the peer's public key and address, `persistent-keepalive 25`, and the
   routes to the VPC. Your router dials out, so it needs no static IP and no inbound port.
 - **Keys.** Your router's private key never leaves it. The peer's key pair is generated
   here; its private key is written to **GCP Secret Manager** and reaches the runner through
   its secret-env channel only. It is never in instance metadata, Terraform state, the job
   or the directory row. Destroy deletes it.
+- **The preshared key** keeps recorded tunnel traffic closed to a future quantum computer,
+  which WireGuard's own key exchange does not. It is generated here and stored the same way,
+  but both routers need it, so you paste it into yours. Revealing it needs write permission on
+  directories and is audited. If the tunnel stays down, check that the key matches on both
+  ends. A site link built before this has no preshared key and keeps working; destroy and
+  rebuild it to get one.
 - **Status means the tunnel works.** The link is `available` only after the peer pings a
   domain controller through the tunnel. Until your end is up it is `awaiting_onprem`; paste
   the commands, then use **Check link**, which re-applies the configuration and probes again.

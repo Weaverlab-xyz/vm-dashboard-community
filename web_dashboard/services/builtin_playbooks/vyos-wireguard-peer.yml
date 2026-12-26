@@ -4,8 +4,9 @@
 # The dashboard runs this after it builds the peer, and again for "Check link".
 #
 # Through the dashboard every non-secret var below is written into this play, and
-# wg_private_key arrives through the runner's Secret Manager vars file -- never in
-# instance metadata, Terraform state or the job record. The on-prem router's PRIVATE
+# wg_private_key and wg_preshared_key arrive through the runner's Secret Manager vars file
+# -- never in instance metadata, Terraform state or the job record. The preshared key is
+# optional (links built before it have none) and must be set on both routers. The on-prem router's PRIVATE
 # key never leaves it: only its public key is given here.
 #
 # Requires VyOS 1.4 or later (a raw WireGuard private key; `name-server` in DNS
@@ -42,6 +43,7 @@
       ansible.builtin.assert:
         that:
           - wg_private_key is defined and wg_private_key | length == 44
+          - wg_preshared_key is not defined or wg_preshared_key | length == 44
           - onprem_public_key | length == 44
           - onprem_subnets | length > 0
           - cloud_networks | length > 0
@@ -78,7 +80,9 @@
       vyos.vyos.vyos_config:
         lines: >-
           {{ (_config.splitlines() | map('trim') | select | list)
-             + ["set interfaces wireguard " ~ wg_interface ~ " private-key '" ~ wg_private_key ~ "'"] }}
+             + ["set interfaces wireguard " ~ wg_interface ~ " private-key '" ~ wg_private_key ~ "'"]
+             + (["set interfaces wireguard " ~ wg_interface ~ " peer onprem preshared-key '" ~ wg_preshared_key ~ "'"]
+                if wg_preshared_key is defined else []) }}
         save: true
       no_log: true
 

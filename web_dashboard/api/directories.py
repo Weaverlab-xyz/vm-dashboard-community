@@ -16,6 +16,7 @@ Managed Active Directory API (gated by ``directories_enabled``).
   POST   /api/directories/vyos-link             — build a GCP VyOS WireGuard site link
   POST   /api/directories/{id}/check-link       — re-apply a site link's config and probe it
   GET    /api/directories/{id}/onprem-commands  — the VyOS lines for the on-prem router
+  POST   /api/directories/{id}/preshared-key    — reveal the site link's preshared key
   GET    /api/directories/joinable?cloud=…      — what a Windows deploy can join
   GET    /api/directories/{id}                  — one directory
   GET    /api/directories/{id}/admin-password   — the stored admin credential (audited)
@@ -57,6 +58,7 @@ import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -643,7 +645,28 @@ def onprem_commands(directory_id: str, db: Session = Depends(get_db),
     row = _row_or_404(db, directory_id, user)
     if row.provider != vyos_link_service.PROVIDER:
         raise HTTPException(status_code=404, detail="not a site link")
-    return {"commands": vyos_link_service.onprem_commands(row)}
+    return {"commands": vyos_link_service.onprem_commands(row),
+            "psk_placeholder": (vyos_link_service.PSK_PLACEHOLDER if
+                                vyos_link_service.link_config(row).get("wg_psk_ref") else "")}
+
+
+@router.post("/{directory_id}/preshared-key")
+def reveal_preshared_key(directory_id: str, db: Session = Depends(get_db),
+                         user: User = Depends(require_explicit_permission("directories", "write"))):
+    """The site link's WireGuard preshared key, for the on-prem router. A secret, so unlike
+    the commands it needs write permission, is audited, and is never cached."""
+    from ..services import vyos_link_service
+    row = _row_or_404(db, directory_id, user)
+    if row.provider != vyos_link_service.PROVIDER:
+        raise HTTPException(status_code=404, detail="not a site link")
+    try:
+        key = vyos_link_service.preshared_key(row)
+    except vyos_link_service.VyosLinkError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    job_service.log_audit(db, user.username, "directory_vyos_link_psk_revealed",
+                          details={"name": row.name, "directory_id": row.id})
+    return JSONResponse(content={"preshared_key": key},
+                        headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
 @router.get("/{directory_id}/admin-password")

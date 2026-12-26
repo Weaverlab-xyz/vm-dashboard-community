@@ -61,6 +61,7 @@ def _write(backend, key, value):
 
 
 sbs.write_sync = _write
+sbs.read_sync = lambda backend, ref, vault_id=None: _STORED[ref]
 sbs.delete_sync = lambda backend, ref: _DELETED.append((backend, ref))
 
 ONPREM_PUB = vls.generate_keypair()[1]
@@ -139,6 +140,11 @@ def test_private_key_lives_only_in_secret_manager():
     for blob in blobs:
         assert private not in blob
     assert ref not in json.dumps(ds.to_dict(row))      # not even the reference is shown
+    psk = vls.preshared_key(row)
+    assert len(base64.b64decode(psk)) == 32 and psk == _STORED[cfg["wg_psk_ref"]] != private
+    for blob in blobs:
+        assert psk not in blob
+    assert cfg["wg_psk_ref"] not in json.dumps(ds.to_dict(row))
     db.close()
 
 
@@ -230,6 +236,105 @@ def test_onprem_commands():
     db.close()
 
 
+def _legacy(db, row):
+    """The row as a site link built before preshared keys left it."""
+    cfg = vls.link_config(row)
+    cfg.pop("wg_psk_ref")
+    vls._set_config(row, cfg)
+    db.commit()
+
+
+def test_the_preshared_key_is_a_placeholder_until_revealed():
+    db = SessionLocal()
+    row, _ = _link(db, _onprem(db))
+    line = f"set interfaces wireguard wg0 peer gcp preshared-key '{vls.PSK_PLACEHOLDER}'"
+    assert line in vls.onprem_commands(row)
+    assert ds.to_dict(row)["site_link"]["has_preshared_key"] is True
+    _legacy(db, row)
+    assert "preshared-key" not in vls.onprem_commands(row)
+    assert ds.to_dict(row)["site_link"]["has_preshared_key"] is False
+    _refused(lambda: vls.preshared_key(row), "without a preshared key")
+    db.close()
+
+
+def test_the_runner_gets_the_preshared_key_only_when_the_link_has_one():
+    from web_dashboard.services import ansible_local_service, gcp_service
+    db = SessionLocal()
+    row, _ = _link(db, _onprem(db))
+    seen = []
+
+    async def pem(cloud):
+        return "PEM"
+
+    async def task(**kw):
+        names = [e["var"] for e in json.loads(base64.b64decode(kw["manifest_b64"]))]
+        seen.append(dict(zip(names, [e["secret_name"] for e in kw["secret_entries"]])))
+        return 0, "VMDASH-VYOS-LINK:UP"
+    saved = ansible_local_service.fetch_ssh_key, gcp_service.run_cloud_run_ansible_task
+    ansible_local_service.fetch_ssh_key, gcp_service.run_cloud_run_ansible_task = pem, task
+    try:
+        cfg = vls.link_config(row)
+        asyncio.run(vls.configure(row, "j"))
+        _legacy(db, row)
+        asyncio.run(vls.configure(row, "j"))
+    finally:
+        ansible_local_service.fetch_ssh_key, gcp_service.run_cloud_run_ansible_task = saved
+    assert seen == [{"wg_private_key": cfg["wg_secret_ref"],
+                     "wg_preshared_key": cfg["wg_psk_ref"]},
+                    {"wg_private_key": cfg["wg_secret_ref"]}]
+    db.close()
+
+
+def test_a_failed_second_write_leaves_no_key_behind():
+    db = SessionLocal()
+    onprem = _onprem(db)
+
+    def write(backend, key, value):
+        if key.startswith(vls.PSK_PREFIX):
+            raise RuntimeError("quota")
+        return _write(backend, key, value)
+    sbs.write_sync = write
+    before = len(_DELETED)
+    try:
+        _refused(lambda: vls.provision(db, **_args(onprem)), "quota")
+    finally:
+        sbs.write_sync = _write
+    assert len(_DELETED) == before + 1 and vls.SECRET_PREFIX in _DELETED[-1][1]
+    db.close()
+
+
+def test_revealing_needs_write_and_is_audited():
+    import inspect
+    from fastapi import HTTPException
+    from web_dashboard.api import directories as api
+    from web_dashboard.database import AuditLog
+    src = inspect.getsource(api.reveal_preshared_key)
+    assert 'require_explicit_permission("directories", "write")' in src
+    db = SessionLocal()
+    row, _ = _link(db, _onprem(db))
+
+    class U:
+        username = "op"
+    saved = api._row_or_404
+    api._row_or_404 = lambda d, i, u: row
+    try:
+        resp = api.reveal_preshared_key(row.id, db=db, user=U())
+        assert json.loads(resp.body)["preshared_key"] == vls.preshared_key(row)
+        assert resp.headers["cache-control"] == "no-store"
+        audit = db.query(AuditLog).filter(
+            AuditLog.action == "directory_vyos_link_psk_revealed").one()
+        assert vls.preshared_key(row) not in (audit.details or "")
+        _legacy(db, row)
+        try:
+            api.reveal_preshared_key(row.id, db=db, user=U())
+            raise AssertionError("revealed a key that does not exist")
+        except HTTPException as exc:
+            assert exc.status_code == 400
+    finally:
+        api._row_or_404 = saved
+    db.close()
+
+
 def test_parse_state_reads_the_last_sentinel():
     assert vls.parse_state('"msg": "VMDASH-VYOS-LINK:CONFIGURED"\n'
                            '"msg": "VMDASH-VYOS-LINK:UP"') == "up"
@@ -309,6 +414,7 @@ def test_destroy_deletes_the_key():
     db = SessionLocal()
     row, out = _link(db, _onprem(db))
     ref = vls.link_config(row)["wg_secret_ref"]
+    psk_ref = vls.link_config(row)["wg_psk_ref"]
     from web_dashboard.services import terraform
 
     async def destroy(*a, **k):
@@ -323,7 +429,7 @@ def test_destroy_deletes_the_key():
         terraform.destroy = saved
     db.refresh(row)
     assert row.status == "deleted"
-    assert ("gcp_sm", ref) in _DELETED
+    assert ("gcp_sm", ref) in _DELETED and ("gcp_sm", psk_ref) in _DELETED
     db.close()
 
 
@@ -337,6 +443,9 @@ def test_playbook_shape():
     apply = tasks["Apply it, with the private key, and save"]
     assert apply.get("no_log") is True and "wg_private_key" in apply["vyos.vyos.vyos_config"]["lines"]
     assert "wg_private_key" not in tasks["Build the configuration (no secrets)"][
+        "ansible.builtin.set_fact"]["_config"]
+    assert "wg_preshared_key" in apply["vyos.vyos.vyos_config"]["lines"]
+    assert "wg_preshared_key" not in tasks["Build the configuration (no secrets)"][
         "ansible.builtin.set_fact"]["_config"]
     assert play["vars"]["ansible_network_cli_ssh_type"] == "paramiko"
     for state in ("CONFIGURED", "UP", "WAITING"):

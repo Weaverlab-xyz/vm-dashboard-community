@@ -20,6 +20,14 @@ memory. Each configuration run receives it through the Cloud Run runner's secret
 channel (``cloud_ansible_secrets``): never in instance metadata, Terraform state, the
 job record or this row. Destroy deletes it.
 
+**The preshared key.** WireGuard's handshake is X25519, so a recording of the tunnel would
+open to a future quantum computer. A preshared key mixed into it closes that. It is generated
+here, stored beside the private key and applied by the same play — but both routers need it,
+so unlike everything else in :func:`onprem_commands` it is a secret the operator must paste.
+The commands therefore carry a placeholder, and :func:`preshared_key` answers separately, to
+someone who can change directories, with an audit row. A link built before this has none and
+keeps working without it.
+
 **Status means the tunnel works.** The row is ``available`` only when the peer pinged a
 domain controller through the tunnel (``VMDASH-VYOS-LINK:UP``). Built and configured but
 not answered yet is ``awaiting_onprem``, and **Check link** runs the play again. A run
@@ -46,6 +54,8 @@ PLAYBOOK = os.path.join(os.path.dirname(__file__), "builtin_playbooks",
                         "vyos-wireguard-peer.yml")
 SENTINEL = "VMDASH-VYOS-LINK:"
 SECRET_PREFIX = "vyos-link-wg"
+PSK_PREFIX = "vyos-link-psk"
+PSK_PLACEHOLDER = "<preshared key>"
 WG_PORT = 51820
 WG_ADDRESS = "10.255.255.1/30"          # the cloud peer's tunnel address
 ONPREM_TUNNEL_IP = "10.255.255.2"       # the on-prem router's
@@ -92,6 +102,11 @@ def generate_keypair() -> tuple[str, str]:
                              serialization.NoEncryption())
     pub = key.public_key().public_bytes(raw, serialization.PublicFormat.Raw)
     return base64.b64encode(priv).decode(), base64.b64encode(pub).decode()
+
+
+def generate_preshared_key() -> str:
+    """32 random bytes in base64, as ``wg genpsk`` prints them."""
+    return base64.b64encode(os.urandom(32)).decode()
 
 
 def public_key_ok(value: str) -> bool:
@@ -225,11 +240,21 @@ def provision(db: Session, *, onprem_directory_id: str, project: str, zone: str,
     db.flush()
 
     private, public = generate_keypair()
+    row_key = row.id[:8]
+    secret_ref = ""
     try:
         secret_ref = secrets_backend_service.write_sync(
-            "gcp_sm", f"{SECRET_PREFIX}-{row.id[:8]}", private)
+            "gcp_sm", f"{SECRET_PREFIX}-{row_key}", private)
+        psk_ref = secrets_backend_service.write_sync(
+            "gcp_sm", f"{PSK_PREFIX}-{row_key}", generate_preshared_key())
     except Exception as e:  # noqa: BLE001 — every SDK raises its own type
         db.rollback()
+        if secret_ref:      # the second write failed: leave no key behind with no row
+            try:
+                secrets_backend_service.delete_sync("gcp_sm", secret_ref)
+            except Exception:  # noqa: BLE001
+                logger.warning("vyos link: could not delete %s after a failed build",
+                               secret_ref)
         raise VyosLinkError(f"could not store the peer's WireGuard key in GCP Secret "
                             f"Manager: {e}") from e
     finally:
@@ -240,7 +265,7 @@ def provision(db: Session, *, onprem_directory_id: str, project: str, zone: str,
         "machine_type": (machine_type or "").strip() or DEFAULT_MACHINE_TYPE,
         "onprem_subnets": onprem_subnets, "cloud_networks": cloud_networks,
         "wireguard_source_ranges": sources, "onprem_public_key": onprem_public_key.strip(),
-        "peer_public_key": public, "wg_secret_ref": secret_ref,
+        "peer_public_key": public, "wg_secret_ref": secret_ref, "wg_psk_ref": psk_ref,
         "wg_port": WG_PORT, "wg_address": WG_ADDRESS, "onprem_tunnel_ip": ONPREM_TUNNEL_IP,
         "ssh_user": (ssh_user or "").strip() or DEFAULT_SSH_USER,
     })
@@ -301,7 +326,8 @@ def read_outputs(row, outputs: dict) -> None:
 # ── configuration ─────────────────────────────────────────────────────────────
 
 def play_vars(row) -> dict:
-    """The play's non-secret vars. ``wg_private_key`` is not among them."""
+    """The play's non-secret vars. ``wg_private_key`` and
+    ``wg_preshared_key`` are not among them."""
     cfg = link_config(row)
     dns = json.loads(row.dns_ips or "[]")
     return {
@@ -341,7 +367,10 @@ async def configure(row, job_id: str) -> tuple[str, str]:
     pem = await ansible_local_service.fetch_ssh_key("gcp")
     if not pem:
         raise VyosLinkError("no GCP Ansible key (gcp_ssh_key_secret_name) to log on with")
-    env_names, manifest_b64 = cloud_ansible_secrets.build_manifest(["wg_private_key"])
+    secrets = {"wg_private_key": cfg.get("wg_secret_ref")}
+    if cfg.get("wg_psk_ref"):
+        secrets["wg_preshared_key"] = cfg["wg_psk_ref"]
+    env_names, manifest_b64 = cloud_ansible_secrets.build_manifest(list(secrets))
     region = (_cfg("gcp_ansible_cloud_run_region") or _cfg("gcp_region")
               or "-".join(str(cfg.get("zone") or "").split("-")[:2]))
     code, output = await gcp_service.run_cloud_run_ansible_task(
@@ -357,7 +386,8 @@ async def configure(row, job_id: str) -> tuple[str, str]:
         vpc_network=_cfg("gcp_run_network"),
         vpc_subnetwork=_cfg("gcp_run_subnetwork"),
         service_account=_cfg("gcp_ansible_runner_service_account"),
-        secret_entries=[{"env": env_names[0], "secret_name": cfg.get("wg_secret_ref")}],
+        secret_entries=[{"env": env, "secret_name": ref}
+                        for env, ref in zip(env_names, secrets.values())],
         manifest_b64=manifest_b64,
     )
     pem = ""
@@ -367,7 +397,8 @@ async def configure(row, job_id: str) -> tuple[str, str]:
 
 def onprem_commands(row) -> str:
     """The lines the operator pastes into their on-prem VyOS (1.4) configure mode. No
-    secret: their own private key is already on the router."""
+    secret: their own private key is already on the router, and the preshared key is a
+    placeholder (:func:`preshared_key` answers for it)."""
     cfg = link_config(row)
     peer_ip = cfg.get("peer_public_ip") or "<peer public IP>"
     lines = [
@@ -382,11 +413,28 @@ def onprem_commands(row) -> str:
         "set interfaces wireguard wg0 peer gcp persistent-keepalive '25'",
         f"set interfaces wireguard wg0 peer gcp allowed-ips '{(cfg.get('wg_address') or WG_ADDRESS).split('/')[0]}/32'",
     ]
+    if cfg.get("wg_psk_ref"):
+        lines.append("set interfaces wireguard wg0 peer gcp preshared-key "
+                     f"'{PSK_PLACEHOLDER}'")
     for net in cfg.get("cloud_networks") or []:
         lines.append(f"set interfaces wireguard wg0 peer gcp allowed-ips '{net}'")
         lines.append(f"set protocols static route {net} interface wg0")
     lines += ["commit", "save"]
     return "\n".join(lines)
+
+
+def preshared_key(row) -> str:
+    """The link's preshared key, read back from Secret Manager for the operator to paste."""
+    from . import secrets_backend_service
+    ref = link_config(row).get("wg_psk_ref")
+    if not ref:
+        raise VyosLinkError("this site link was built without a preshared key; rebuild it "
+                            "to get one")
+    try:
+        return secrets_backend_service.read_sync("gcp_sm", ref)
+    except Exception as e:  # noqa: BLE001 — every SDK raises its own type
+        raise VyosLinkError(f"could not read the preshared key from GCP Secret Manager: "
+                            f"{e}") from e
 
 
 async def run(db: Session, row, job_id: str, *, check_only: bool) -> None:
@@ -442,7 +490,8 @@ async def run(db: Session, row, job_id: str, *, check_only: bool) -> None:
         row.status = STATUS_AWAITING
         row.error_message = (f"the peer is configured, but {play_vars(row)['probe_address']} "
                              "did not answer through the tunnel — paste the on-prem commands "
-                             "into your router, then Check link")
+                             "into your router, with the real preshared key if they name "
+                             "one, then Check link")
     row.updated_at = utcnow()
     db.commit()
     job_service.set_completed(db, job_id, result=result)
@@ -465,22 +514,24 @@ def destroy_problem(db: Session, row) -> str:
 
 
 def delete_secret(row) -> str:
-    """Remove the peer's key from Secret Manager. ``""`` on success, else the error."""
-    ref = link_config(row).get("wg_secret_ref")
-    if not ref:
-        return ""
+    """Remove the link's keys from Secret Manager. ``""`` on success, else the errors.
+    Each is tried whatever happened to the other."""
     from . import secrets_backend_service
-    try:
-        secrets_backend_service.delete_sync("gcp_sm", ref)
-        return ""
-    except Exception as e:  # noqa: BLE001
-        return str(e)
+    cfg, errors = link_config(row), []
+    for ref in (cfg.get("wg_secret_ref"), cfg.get("wg_psk_ref")):
+        if not ref:
+            continue
+        try:
+            secrets_backend_service.delete_sync("gcp_sm", ref)
+        except Exception as e:  # noqa: BLE001
+            errors.append(str(e))
+    return "; ".join(errors)
 
 
 def to_dict_extra(row) -> dict:
     """What the page shows: never the key reference, only public material."""
     cfg = link_config(row)
-    return {k: cfg.get(k) for k in (
+    return {"has_preshared_key": bool(cfg.get("wg_psk_ref")), **{k: cfg.get(k) for k in (
         "zone", "network", "machine_type", "onprem_subnets", "cloud_networks",
         "peer_public_key", "peer_public_ip", "peer_internal_ip", "tunnel", "last_check",
-        "wg_port")}
+        "wg_port")}}

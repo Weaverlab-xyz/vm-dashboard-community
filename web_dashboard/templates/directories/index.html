@@ -541,11 +541,12 @@
        @click.self="cmds.open = false">
     <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 space-y-3 max-h-[90vh] overflow-y-auto">
       <h3 class="text-lg font-semibold text-gray-800">On-prem VyOS commands</h3>
-      <p class="text-xs text-gray-500">Paste these into configure mode on your on-prem router. They hold no secret.
+      <p class="text-xs text-gray-500">Paste these into configure mode on your on-prem router. <span x-show="cmds.psk">Replace the preshared key placeholder with the real key: <strong>Reveal preshared key</strong> fills it in.</span>
         Allow the tunnel and the VPC ranges through your firewall on the AD ports, then use <strong>Check link</strong>.</p>
       <div x-show="cmds.error" class="text-sm text-red-600" x-text="cmds.error"></div>
       <pre class="bg-gray-900 text-gray-100 text-xs rounded-lg p-3 overflow-x-auto whitespace-pre" x-text="cmds.text"></pre>
       <div class="flex justify-end gap-2">
+        <button x-show="cmds.psk" @click="revealPsk()" class="px-4 py-2 text-sm border border-gray-300 rounded-lg">Reveal preshared key</button>
         <button @click="navigator.clipboard && navigator.clipboard.writeText(cmds.text)" class="px-4 py-2 text-sm border border-gray-300 rounded-lg">Copy</button>
         <button @click="cmds.open = false" class="px-4 py-2 text-sm border border-gray-300 rounded-lg">Close</button>
       </div>
@@ -1101,7 +1102,7 @@ function directoriesPage() {
     psi: { open: false, systems: [] },
     ext: { open: false },
     link: { open: false },
-    cmds: { open: false, text: '', error: '' },
+    cmds: { open: false, text: '', error: '', id: '', psk: '' },
     idp: { open: false, systems: [] }, idpOpts: {},
     br: { open: false, items: [], members: [], userGroups: [], addResults: [] },
     ent: { open: false, items: [] },
@@ -1235,9 +1236,20 @@ function directoriesPage() {
       finally { l.saving = false; }
     },
     async showCommands(d) {
-      this.cmds = { open: true, text: '', error: '' };
-      try { this.cmds.text = (await API.get(`/api/directories/${d.id}/onprem-commands`)).commands; }
+      this.cmds = { open: true, text: '', error: '', id: d.id, psk: '' };
+      try {
+        const r = await API.get(`/api/directories/${d.id}/onprem-commands`);
+        this.cmds.text = r.commands; this.cmds.psk = r.psk_placeholder || '';
+      }
       catch (e) { this.cmds.error = e.message; }
+    },
+    async revealPsk() {
+      this.cmds.error = '';
+      try {
+        const r = await API.post(`/api/directories/${this.cmds.id}/preshared-key`, {});
+        this.cmds.text = this.cmds.text.split(this.cmds.psk).join(r.preshared_key);
+        this.cmds.psk = '';
+      } catch (e) { this.cmds.error = e.message; }
     },
     async checkLink(d) {
       try {
