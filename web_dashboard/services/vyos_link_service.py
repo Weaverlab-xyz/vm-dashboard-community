@@ -240,21 +240,21 @@ def provision(db: Session, *, onprem_directory_id: str, project: str, zone: str,
     db.flush()
 
     private, public = generate_keypair()
-    row_key = row.id[:8]
+    link_id = row.id[:8]
     secret_ref = ""
     try:
         secret_ref = secrets_backend_service.write_sync(
-            "gcp_sm", f"{SECRET_PREFIX}-{row_key}", private)
+            "gcp_sm", f"{SECRET_PREFIX}-{link_id}", private)
         psk_ref = secrets_backend_service.write_sync(
-            "gcp_sm", f"{PSK_PREFIX}-{row_key}", generate_preshared_key())
+            "gcp_sm", f"{PSK_PREFIX}-{link_id}", generate_preshared_key())
     except Exception as e:  # noqa: BLE001 — every SDK raises its own type
         db.rollback()
         if secret_ref:      # the second write failed: leave no key behind with no row
             try:
                 secrets_backend_service.delete_sync("gcp_sm", secret_ref)
             except Exception:  # noqa: BLE001
-                logger.warning("vyos link: could not delete %s after a failed build",
-                               secret_ref)
+                logger.warning("vyos link: could not delete the vyos-link-wg-%s entry from "
+                               "Secret Manager after a failed build", link_id)
         raise VyosLinkError(f"could not store the peer's WireGuard key in GCP Secret "
                             f"Manager: {e}") from e
     finally:
