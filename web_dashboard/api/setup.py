@@ -965,6 +965,9 @@ class RemoteAgentsFeatureConfig(BaseModel):
     # Opt-in: credentials the dashboard holds are released only to agents that attested
     # through SPIRE (auth_mode "spiffe"). Off, Ed25519 agents receive them as before.
     dashboard_secrets_require_spire: bool = False
+    # Opt-in: those credentials are released only under a post-quantum seal, which an agent
+    # older than 2.19 cannot open. Off, such an agent gets an X25519 seal as before.
+    dashboard_secrets_require_pq: bool = False
     # The SPIRE server itself, and the dashboard's own SPIFFE identity, are not about
     # agents: they are on SpiffeFeatureConfig ("spiffe"), the SPIFFE and SPIRE panel.
 

@@ -2,7 +2,8 @@
 
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are changing how a secret is sealed, signed or encrypted, or someone asks whether the dashboard is ready for quantum computers.
 
-A plan in four phases. **Status: nothing is built yet.**
+A plan in four phases. **Status: phase 1 is built; phases 2 to 4 are not.** Phase 1
+has not run against a live agent, cloud runner or VyOS router yet.
 
 ## The threat, and what it orders
 
@@ -34,7 +35,7 @@ ML-KEM-1024, ML-DSA-87 and AES-256 throughout.
 | Agent signatures, certificates, SSO tokens | Ed25519, RSA, ECDSA | 4 |
 | Login tokens, audit chain, passwords | HS256, SHA-256, bcrypt | none |
 
-## Phase 1: secrets in transit
+## Phase 1: secrets in transit (built)
 
 1. **Seal v2.** RFC 9180 HPKE from `cryptography`, with the hybrid KEM ML-KEM-768 +
    X25519: an attacker must break both. HPKE there takes no `aad`, so the agent, audience,

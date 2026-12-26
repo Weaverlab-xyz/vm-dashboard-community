@@ -107,13 +107,22 @@ Two things make that safe to do over the same channel the agent polls on:
   says. The agent cannot name a different connection, so a stolen identity cannot enumerate
   what else the dashboard holds. The job must also be `running` — a cancelled job may still
   log and complete, but it gets no fresh credential.
-* **It is encrypted, not merely transported.** The agent generates an X25519 keypair per
+* **It is encrypted, not merely transported.** The agent generates a keypair per
   fetch and sends the public half in the request body, which its Ed25519 signature already
-  covers. The dashboard seals the credential to it (X25519 → HKDF-SHA256 → AES-256-GCM). So
+  covers. The dashboard seals the credential to it (HPKE: ML-KEM-768 + X25519, HKDF-SHA256,
+  AES-256-GCM). So
   the guarantee in [Behind a TLS-inspecting proxy](agent-host.md#behind-a-tls-inspecting-proxy) still
   holds for a *response* body, not just a request: the inspecting proxy sees a ciphertext.
   The private half never touches disk and dies with the fetch, so unlike an enrolment-bound
   key there is nothing on the host to steal and use on traffic captured earlier.
+
+ML-KEM keeps recorded traffic closed to a future quantum computer, and X25519 covers a flaw
+in the newer algorithm: an attacker has to break both. It needs agent **2.19 or later**; an
+older one is sealed to with X25519 alone. Once every agent is updated, turn on **Require
+post-quantum sealing for dashboard-held credentials** (Settings → Remote Agents,
+`dashboard_secrets_require_pq`) to refuse the older form. It covers cloud Ansible runners
+that collect their credential from the dashboard too: their image needs `cryptography` 48 or
+later.
 
 The seal is bound to the agent, the job **and the connection ref**. That last one is the
 least obvious and the most important: without it a credential released for `dc1-vcenter`

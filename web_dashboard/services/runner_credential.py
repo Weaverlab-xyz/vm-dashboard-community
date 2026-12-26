@@ -7,7 +7,7 @@ ECS or Cloud Run runner is no longer copied into AWS or GCP Secrets Manager. Ins
   * ``issue`` stores the run's resolved credential vars, encrypted with the dashboard's
     own key, under the SHA-256 of a 256-bit token, for ten minutes, single-use;
   * the task (``services/runner_fetch``, shipped in its environment) proves its own cloud
-    identity, bound to that token, and calls ``POST /api/agent/runner-credential``;
+    identity, bound to that token and to its reply key, and calls ``POST /api/agent/runner-credential``;
   * ``redeem`` burns the token FIRST (single-use even on failure), checks the reply key
     before anything else is touched, verifies the identity against the configured runner
     — ECS: STS says the presigned caller is the configured task role; Cloud Run: Google
@@ -17,7 +17,9 @@ ECS or Cloud Run runner is no longer copied into AWS or GCP Secrets Manager. Ins
 
 The token alone is worth nothing: a reader of ``ecs:DescribeTasks`` or the Cloud Run job
 who copies it still has to BE the runner's identity. A token presented with a proof made
-for another token is refused, because the proof carries the token's hash.
+for another token is refused, because the proof carries the token's hash. It carries the
+reply key's too: without that, a proxy that inspects TLS could forward a genuine token and
+proof with a key of its own and be handed the credential sealed to it.
 
 **Not SPIFFE.** A Fargate or Cloud Run task cannot run a SPIRE agent; the platform's own
 attestation is the stronger statement here, and the win is collect-and-seal instead of a
@@ -36,6 +38,8 @@ from urllib.parse import urlparse
 from . import agent_sealing, config_service, runner_fetch
 from ..utils.clock import utcnow
 
+# Shared with api/agent: refuse a caller that cannot open a post-quantum seal.
+REQUIRE_PQ = "dashboard_secrets_require_pq"
 SETTING = "ansible_runner_credential_callback"
 ECS_TASK_ROLE = "ansible_ecs_task_role_arn"
 GCP_RUNNER_SA = "gcp_ansible_runner_service_account"
@@ -162,9 +166,9 @@ def _sts_post(url: str, headers: dict, body: str) -> tuple:
         return r.status_code, {}
 
 
-def verify_ecs(proof: dict, token: str, *, post: Callable = _sts_post) -> str:
+def verify_ecs(proof: dict, token: str, reply_key: str, *, post: Callable = _sts_post) -> str:
     """The caller ARN STS reports for the presigned request, if it is the configured task
-    role and the request is bound to ``token``. The URL is checked to be exactly a
+    role and the request is bound to ``token`` and ``reply_key``. The URL is checked to be exactly a
     regional STS endpoint BEFORE anything is sent, so this can never reach another host."""
     role = _ROLE_ARN.match(_cfg(ECS_TASK_ROLE))
     if not role:
@@ -188,8 +192,9 @@ def verify_ecs(proof: dict, token: str, *, post: Callable = _sts_post) -> str:
     signed = (re.search(r"SignedHeaders=([^,\s]+)", auth) or [None, ""])[1].split(";")
     if runner_fetch.BINDING_HEADER not in signed or "host" not in signed:
         raise RunnerCredentialError("the ECS proof does not sign this run's binding")
-    if headers.get(runner_fetch.BINDING_HEADER) != runner_fetch.binding(token):
-        raise RunnerCredentialError("the ECS proof was made for a different token")
+    if headers.get(runner_fetch.BINDING_HEADER) != runner_fetch.binding(token, reply_key):
+        raise RunnerCredentialError("the ECS proof was made for a different token "
+                                    "or reply key")
     forward = {k: headers[k] for k in _FORWARDED if k in headers}
     forward["accept"] = "application/json"
     status, doc = post(url, forward, runner_fetch.STS_BODY)
@@ -210,7 +215,7 @@ def _verify_google(id_token: str, aud: str) -> dict:
     return g_id_token.verify_oauth2_token(id_token, g_requests.Request(), audience=aud)
 
 
-def verify_gcp(proof: dict, token: str, *, verify: Callable = _verify_google) -> str:
+def verify_gcp(proof: dict, token: str, reply_key: str, *, verify: Callable = _verify_google) -> str:
     """The service account Google says signed in, if it is the configured runner SA and
     the token's audience carries this run's binding."""
     sa = _cfg(GCP_RUNNER_SA)
@@ -219,14 +224,15 @@ def verify_gcp(proof: dict, token: str, *, verify: Callable = _verify_google) ->
     raw = str((proof or {}).get("id_token") or "") if isinstance(proof, dict) else ""
     if raw.count(".") != 2:
         raise RunnerCredentialError("the Cloud Run proof is not an ID token")
-    want = runner_fetch.gcp_audience(callback_url(), token)
+    want = runner_fetch.gcp_audience(callback_url(), token, reply_key)
     try:
         claims = verify(raw, want)
     except Exception as exc:  # noqa: BLE001 — google-auth raises several types
         raise RunnerCredentialError(
             f"Google did not verify the Cloud Run proof ({type(exc).__name__})") from exc
     if claims.get("aud") != want:
-        raise RunnerCredentialError("the Cloud Run proof was made for a different token")
+        raise RunnerCredentialError("the Cloud Run proof was made for a different token "
+                                    "or reply key")
     if claims.get("email") != sa or claims.get("email_verified") is not True:
         raise RunnerCredentialError("the Cloud Run task is not running as the configured "
                                     "runner service account")
@@ -253,11 +259,12 @@ def redeem(db, *, token: str, proof: dict, reply_key: str,
     grant = db.query(RunnerCredentialGrant).filter(
         RunnerCredentialGrant.token_hash == h).one()
     try:
-        agent_sealing.check_reply_key(reply_key)
+        agent_sealing.check_reply_key(
+            reply_key, require_pq=config_service.get_bool(REQUIRE_PQ))
     except agent_sealing.SealError as exc:
         raise RunnerCredentialError(f"the reply key cannot be sealed to: {exc}") from exc
-    identity = (verify_ecs(proof, token, post=sts_post) if grant.runner == "ecs"
-                else verify_gcp(proof, token, verify=google_verify))
+    identity = (verify_ecs(proof, token, reply_key, post=sts_post) if grant.runner == "ecs"
+                else verify_gcp(proof, token, reply_key, verify=google_verify))
     values = config_service._decrypt(grant.values_enc)
     envelope = agent_sealing.seal(reply_key, values, agent_id=f"runner:{grant.runner}",
                                   audience=audience(), job_id=grant.job_id, ref=REF)

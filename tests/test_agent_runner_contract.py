@@ -26,12 +26,14 @@ Runs under pytest, or standalone:
     python tests/test_agent_runner_contract.py
 """
 import ast
+import base64
 import contextlib
 import importlib.util
 import os
 import re
 import stat
 import sys
+import types
 
 import yaml
 from _agent_src import PACKAGE, load_agent, agent_source, agent_tree  # noqa: E402
@@ -117,6 +119,72 @@ def test_seal_aad_is_byte_identical():
     ]
     for kwargs in cases:
         assert agent.seal_aad(**kwargs) == sealing.seal_aad(**kwargs), kwargs
+
+
+def test_v2_seals_match_and_downgrades_are_refused():
+    assert (agent.SEAL_VERSION_PQ, agent.SEAL_ALG_PQ, agent.SEAL_INFO_PQ) == (
+        sealing.SEAL_VERSION_PQ, sealing.SEAL_ALG_PQ, sealing.SEAL_INFO_PQ)
+    ctx = dict(agent_id="ag", audience="https://d", job_id="j", ref="r")
+    assert agent.seal_context(**ctx) == sealing.seal_context(**ctx)
+    private, public = agent.generate_reply_keypair_pq()
+    sealing.check_reply_key(public, require_pq=True)
+    envelope = sealing.seal(public, "vCenter!Adm1n", **ctx)
+    assert agent.open_sealed(private, envelope, **ctx) == "vCenter!Adm1n"
+    v1 = sealing.seal(agent.generate_reply_keypair()[1], "x", **ctx)
+    for bad_env, bad_ctx in ((envelope, {**ctx, "ref": "other"}), (v1, ctx)):
+        try:
+            agent.open_sealed(private, bad_env, **bad_ctx)
+        except agent.SealError:
+            continue
+        raise AssertionError("the agent opened a v2 seal it should have refused")
+
+
+def test_the_agent_offers_v2_only_when_the_signed_envelope_says_so():
+    """The hint is read after the signature check and per job; an older dashboard, which
+    sends no hint, would refuse a v2 key."""
+    dash_private, dash_public = signing.generate_keypair()
+    private, _ = signing.generate_keypair()
+    client = agent.Dashboard("https://d")
+    client.identity = agent.Identity("ag", private, dash_public, "https://d")
+
+    def lease(job_id, *, tamper=False, **extra):
+        job = {"job_id": job_id, "job_type": "agent_discover", "agent_id": "ag",
+               "audience": "https://d", "payload": {}, **extra}
+        signature = signing.sign_envelope(dash_private, job)
+        if tamper:
+            job.pop("seal_versions")
+
+        class Resp:
+            status_code = 200
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"job": job, "signature": signature}
+        client._request = lambda *a, **k: Resp()
+        return client.lease()
+
+    def key_bytes(job_id):
+        return len(base64.b64decode(client._reply_keypair(job_id)[1]))
+
+    saved = agent.POLICY
+    agent.POLICY = types.SimpleNamespace(job_types=set(), ansible_max_concurrent=1,
+                                         digest="a" * 64)
+    try:
+        lease("new", seal_versions=[1, 2])
+        lease("old")
+        assert key_bytes("new") == 1216 and key_bytes("old") == 32
+        try:
+            lease("stripped", tamper=True, seal_versions=[1, 2])
+        except agent.PolicyRefusal as exc:
+            assert "signature" in str(exc)
+        else:
+            raise AssertionError("ran a job whose seal_versions had been stripped")
+    finally:
+        agent.POLICY = saved
+    client.complete("new", status="completed")
+    assert key_bytes("new") == 32, "a finished job is forgotten"
 
 
 def test_the_dashboard_can_seal_what_the_agent_opens():

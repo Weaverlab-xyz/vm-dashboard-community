@@ -536,6 +536,8 @@ def lease_job(request: Request, body: LeaseRequest = LeaseRequest(),
         "agent_id": agent.id,
         "audience": _resolve_audience(request),
         "payload": _envelope_payload(claim["job_type"], claim["meta"]),
+        # Signed with the rest, so nothing in between can hide that v2 is on offer.
+        "seal_versions": list(agent_sealing.SEAL_VERSIONS),
     }
     agent_service.audit(db, agent, "agent.lease", ip=_client_ip(request),
                         details={"job_id": claim["id"], "job_type": claim["job_type"]})
@@ -708,11 +710,20 @@ def _require_attested_for_release(agent: RemoteAgent) -> None:
                 "on the agent host (password_sealed or password_file in connections.yaml)."))
 
 
+# Operator policy, same panel: release those credentials only under a post-quantum seal
+# (agent_sealing v2), so an agent older than 2.19 is refused instead of served with v1.
+REQUIRE_PQ_FOR_SECRETS = "dashboard_secrets_require_pq"
+
+
+def _require_pq() -> bool:
+    return config_service.get_bool(REQUIRE_PQ_FOR_SECRETS)
+
+
 class SecretRequest(BaseModel):
     """What the agent must say to be handed a credential.
 
     ``connection_ref`` is checked against the job's *own* metadata rather than trusted, and
-    ``reply_key`` is the ephemeral X25519 public half the response is sealed to. Both are
+    ``reply_key`` is the ephemeral public half the response is sealed to. Both are
     covered by the request signature — ``canonical_request`` hashes the body — so neither
     can be substituted in flight by whatever sits between the agent and here.
     """
@@ -774,7 +785,7 @@ async def job_secret(job_id: str, body: SecretRequest, request: Request,
     # answering a request that could never be sealed would let a caller burn checkouts and
     # rotations on that account at will.
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -840,7 +851,7 @@ def _share_secret(db: Session, agent: RemoteAgent, job: Job, body: SecretRequest
             detail="That share is not the one this job was queued for.")
     # Before the password is read, matching the hypervisor path.
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -874,7 +885,7 @@ def _share_secret(db: Session, agent: RemoteAgent, job: Job, body: SecretRequest
 class RunnerCredentialRequest(BaseModel):
     """What an ECS / Cloud Run Ansible runner task sends to collect its run's credential
     (services/runner_credential): the run's one-use token, a proof of the task's own cloud
-    identity bound to that token, and the X25519 key to seal the answer to."""
+    identity bound to that token and key, and the key to seal the answer to."""
     token: str = ""
     proof: dict = {}
     reply_key: str = ""
@@ -888,7 +899,8 @@ def runner_credential(body: RunnerCredentialRequest, request: Request,
     Unsigned — the caller is not an enrolled agent — and that is fine, because nothing
     here is bearer: the token is single-use and burnt before anything else happens, the
     task must prove with its OWN cloud identity that it is the configured runner (STS for
-    ECS, a Google-signed ID token for Cloud Run), and that proof carries the token's hash.
+    ECS, a Google-signed ID token for Cloud Run), and that proof carries a hash
+    of the token and the reply key, so neither can be swapped in flight.
     An unknown token is refused on one indexed lookup, before any call to STS or Google,
     so this route cannot be used to make the dashboard send requests at will.
     """
@@ -999,7 +1011,7 @@ def job_gateway_key(job_id: str, body: GatewayKeyRequest, request: Request,
     # never be sealed is work done for nothing, and on the Password Safe path it burns a
     # real checkout.
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -1063,7 +1075,7 @@ async def job_k8s_bundle(job_id: str, body: BundleRequest, request: Request,
         raise HTTPException(status_code=409,
                             detail="This job type does not use a Kubernetes bundle.")
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -1106,7 +1118,7 @@ async def job_ui_robot_bundle(job_id: str, body: BundleRequest, request: Request
         raise HTTPException(status_code=409,
                             detail="This job type does not use a UI robot bundle.")
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -1177,7 +1189,7 @@ async def job_ansible_bundle(job_id: str, body: BundleRequest, request: Request,
     # first: building it can open a real Password Safe request, so answering a call that
     # could never be sealed would let a caller burn checkouts and rotations at will.
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -1553,6 +1565,7 @@ def list_agents(current_user: User = Depends(require_explicit_permission("agents
             "spire_attest_enabled": config_service.get_bool("spire_attest_enabled"),
             "dashboard_secrets_require_spire": config_service.get_bool(
                 REQUIRE_SPIRE_FOR_SECRETS),
+            "dashboard_secrets_require_pq": _require_pq(),
             "spire_min_agent_version": dashboard_spire.MIN_AGENT_VERSION,
             # For the "update available" badge: the newest release recorded, if any.
             "newest_release": _newest_release(db),

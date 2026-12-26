@@ -178,6 +178,7 @@ The agent settings are on **Settings → Integrations → Remote Agents**:
 |---|---|---|---|
 | Let agents attest through SPIRE | `spire_attest_enabled` | off | Turns on `POST /api/agent/attest`, the **Migrate to SPIRE** button and the banner |
 | Release dashboard-held credentials only to SPIRE-attested agents | `dashboard_secrets_require_spire` | off | Hypervisor credentials, Gateway deploy keys, Config-Management bundles and file-share passwords go only to agents whose key came from a SPIRE attestation |
+| Require post-quantum sealing for dashboard-held credentials | `dashboard_secrets_require_pq` | off | Those credentials are sealed only with ML-KEM-768 + X25519. Agents older than 2.19 are refused instead of getting X25519 alone |
 
 The server's own settings, **SPIRE server container** (`spire_server_container`) and
 **SPIRE server address for agents** (`spire_server_address`), are on **Settings →
