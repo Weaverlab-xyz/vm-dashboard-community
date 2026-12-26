@@ -8,7 +8,7 @@ from .._engine import Base
 class AppConfig(Base):
     """Encrypted key-value store for cloud credentials and feature flags.
 
-    Values are Fernet-encrypted with a key derived from JWT_SECRET_KEY so that
+    Values are encrypted (config_service) with a key derived from JWT_SECRET_KEY so that
     secrets at rest are protected even if someone reads the DB directly.
     Written by the setup wizard; consumed by config_service.get().
 
@@ -21,7 +21,7 @@ class AppConfig(Base):
     __tablename__ = "app_config"
 
     key = Column(String(128), primary_key=True)
-    value = Column(Text, nullable=True)         # Fernet-encrypted
+    value = Column(Text, nullable=True)         # config_service._encrypt
     workgroup = Column(String(64), nullable=True)
     updated_at = Column(DateTime, default=utcnow, nullable=False)
 

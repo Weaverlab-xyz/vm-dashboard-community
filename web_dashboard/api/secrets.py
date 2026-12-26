@@ -24,11 +24,11 @@ router = APIRouter(prefix="/api/secrets", tags=["secrets"])
 
 # ── Admin guard ───────────────────────────────────────────────────────────────
 
-def _require_admin(request: Request) -> None:
-    """Raise 401/403 unless the request carries an administrator's credential; see
-    ``auth.admin_username_from_request``."""
+def _require_admin(request: Request) -> str:
+    """The administrator's username. Raises 401/403 unless the request carries an
+    administrator's credential; see ``auth.admin_username_from_request``."""
     from .auth import admin_username_from_request
-    admin_username_from_request(request)
+    return admin_username_from_request(request)
 
 
 def _require_admin_dep(request: Request) -> None:
@@ -118,6 +118,10 @@ class BackendConfigPayload(BaseModel):
     windows_admin_secret_backend: str = ""   # "" = automatic; never "database"
 
 
+class EncryptionPayload(BaseModel):
+    aes256: bool
+
+
 class MigratePayload(BaseModel):
     target_backend: str
     dry_run: bool = False
@@ -132,8 +136,8 @@ async def list_backends(request: Request):
     backends = [
         {
             "id":          "database",
-            "label":       "Database (Fernet-encrypted)",
-            "description": "Secrets are encrypted with Fernet and stored in the local PostgreSQL/SQLite database.",
+            "label":       "Database (encrypted)",
+            "description": "Secrets are encrypted and stored in the local PostgreSQL/SQLite database.",
         },
         {
             "id":          "aws_sm",
@@ -355,6 +359,31 @@ async def update_backend_config(payload: BackendConfigPayload, request: Request)
     return {"ok": True}
 
 
+@router.get("/encryption")
+def get_encryption(request: Request):
+    """How the secrets in the dashboard's own database are encrypted. Counts, no values."""
+    _require_admin(request)
+    from ..database import SessionLocal
+    from ..services import config_service as cs
+    with SessionLocal() as db:
+        return cs.encryption_status(db)
+
+
+@router.post("/encryption")
+def set_encryption(payload: EncryptionPayload, request: Request):
+    """Re-encrypt every stored secret as AES-256-GCM, or back to Fernet before going back to
+    a release that reads only that. Safe to repeat."""
+    username = _require_admin(request)
+    from ..database import SessionLocal
+    from ..services import config_service as cs
+    from ..services import job_service
+    with SessionLocal() as db:
+        moved = cs.set_aes256(db, payload.aes256)
+        job_service.log_audit(db, username, "stored_secret_encryption_changed",
+                              details={"aes256": payload.aes256, "moved": moved})
+        return {"moved": moved, **cs.encryption_status(db)}
+
+
 @router.post("/test")
 async def test_backend(request: Request):
     _require_admin(request)
@@ -537,7 +566,7 @@ async def migrate_secrets(payload: MigratePayload, request: Request):
             })
             continue
 
-        # raw is a Fernet-encrypted DB value — resolve the plaintext
+        # raw is an encrypted DB value — resolve the plaintext
         plaintext = cs.get(key)
         if not plaintext:
             skipped.append({"key": key, "reason": "decryption returned empty value"})

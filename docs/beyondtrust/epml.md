@@ -78,7 +78,7 @@ https://app.beyondtrust.io/api/platform/currentSite
 **Settings → Integrations → EPM for Linux**
 
 Paste the **Site ID** (`epml_site_id`) and the **Personal Access Token** (`epml_pat`) and save. The PAT is
-encrypted with AES-256 and stored in the database — it never touches disk in
+encrypted and stored in the database — it never touches disk in
 plaintext.
 
 `.env` equivalents (used as fallbacks when the DB values are unset):

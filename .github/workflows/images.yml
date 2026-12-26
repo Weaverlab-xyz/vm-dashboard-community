@@ -115,6 +115,9 @@ jobs:
           echo "::error::/api/health did not return 200 within 120s (last: ${code:-none})"
           exit 1
 
+      - name: The shipped gateways negotiate a post-quantum key exchange
+        run: scripts/ci/pq_tls_check.sh infra-dashboard:ci
+
       - name: Container logs
         if: always()
         run: docker logs dash 2>&1 | tail -200 || true

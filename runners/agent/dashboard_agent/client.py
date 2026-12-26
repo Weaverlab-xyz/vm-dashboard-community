@@ -23,7 +23,8 @@ from typing import Optional
 from urllib.parse import urlparse
 
 import requests
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes, hpke, serialization
+from cryptography.hazmat.primitives.asymmetric import mlkem
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey, X25519PublicKey,
@@ -76,6 +77,14 @@ SEAL_INFO = b"vm-dashboard/agent-secret-seal/v1"
 SEAL_NONCE_BYTES = 12
 _SEAL_KEY_BYTES = 32
 
+# v2: HPKE with ML-KEM-768 + X25519, so a recording is not opened by a future quantum
+# computer. Used when the SIGNED job envelope says the dashboard can seal it.
+SEAL_VERSION_PQ = 2
+SEAL_ALG_PQ = "HPKE-MLKEM768-X25519-HKDF-SHA256-AES256GCM"
+SEAL_INFO_PQ = b"vm-dashboard/agent-secret-seal/v2"
+_MLKEM_SEED_BYTES = 64
+_SEAL_PQ_PRIVATE_BYTES = _MLKEM_SEED_BYTES + 32
+
 
 class SealError(Exception):
     """A sealed credential that could not be opened, and why."""
@@ -93,6 +102,25 @@ def seal_aad(*, agent_id: str, audience: str, epk: str, job_id: str, ref: str) -
         "ref": str(ref),
         "v": SEAL_VERSION,
     })
+
+
+def seal_context(*, agent_id: str, audience: str, job_id: str, ref: str) -> bytes:
+    """seal_aad's fields for v2, passed as HPKE's info. Rebuilt locally, never read off
+    the wire, for the same reason."""
+    return SEAL_INFO_PQ + b"\n" + serialize({
+        "agent_id": str(agent_id),
+        "aud": str(audience),
+        "job_id": str(job_id),
+        "ref": str(ref),
+        "v": SEAL_VERSION_PQ,
+    })
+
+
+def generate_reply_keypair_pq() -> tuple:
+    kem, dh = mlkem.MLKEM768PrivateKey.generate(), X25519PrivateKey.generate()
+    return (base64.b64encode(kem.private_bytes_raw() + dh.private_bytes_raw()).decode("ascii"),
+            base64.b64encode(kem.public_key().public_bytes_raw()
+                             + dh.public_key().public_bytes_raw()).decode("ascii"))
 
 
 def generate_reply_keypair() -> tuple:
@@ -126,6 +154,11 @@ def open_sealed(private_b64: str, envelope: dict, *, agent_id: str, audience: st
                 job_id: str, ref: str) -> str:
     if not isinstance(envelope, dict):
         raise SealError("sealed envelope is not an object")
+    # Chosen by OUR key's type, never by what the reply claims to be: a v1 answer to a v2
+    # key is a downgrade, and is refused.
+    if len(_seal_b64({"k": private_b64}, "k")) == _SEAL_PQ_PRIVATE_BYTES:
+        return _open_sealed_pq(private_b64, envelope, agent_id=agent_id, audience=audience,
+                               job_id=job_id, ref=ref)
     if envelope.get("v") != SEAL_VERSION:
         raise SealError(
             f"the dashboard sealed this credential as version {envelope.get('v')!r}, "
@@ -160,7 +193,33 @@ def open_sealed(private_b64: str, envelope: dict, *, agent_id: str, audience: st
         raise SealError(
             "the sealed credential did not authenticate — it was sealed to a different "
             "key, or for a different agent, job or connection") from exc
+    return _sealed_payload(plaintext)
 
+
+def _open_sealed_pq(private_b64: str, envelope: dict, *, agent_id: str, audience: str,
+                    job_id: str, ref: str) -> str:
+    if envelope.get("v") != SEAL_VERSION_PQ or envelope.get("alg") != SEAL_ALG_PQ:
+        raise SealError(
+            f"the dashboard sealed this credential as version {envelope.get('v')!r} "
+            f"({envelope.get('alg')!r}), but this agent asked for version {SEAL_VERSION_PQ}")
+    raw = _seal_b64({"k": private_b64}, "k", _SEAL_PQ_PRIVATE_BYTES)
+    ciphertext = _seal_b64(envelope, "ct")
+    try:
+        private = hpke.MLKEM768X25519PrivateKey(
+            mlkem.MLKEM768PrivateKey.from_seed_bytes(raw[:_MLKEM_SEED_BYTES]),
+            X25519PrivateKey.from_private_bytes(raw[_MLKEM_SEED_BYTES:]))
+        plaintext = hpke.Suite(
+            hpke.KEM.MLKEM768_X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM).decrypt(
+            ciphertext, private,
+            seal_context(agent_id=agent_id, audience=audience, job_id=job_id, ref=ref))
+    except Exception as exc:  # noqa: BLE001
+        raise SealError(
+            "the sealed credential did not authenticate — it was sealed to a different "
+            "key, or for a different agent, job or connection") from exc
+    return _sealed_payload(plaintext)
+
+
+def _sealed_payload(plaintext: bytes) -> str:
     try:
         payload = json.loads(plaintext.decode("utf-8"))
     except Exception as exc:  # noqa: BLE001
@@ -287,6 +346,8 @@ class Dashboard:
         # finished would leave the others' secrets unredacted for the rest of their run.
         self._held: set = set()
         self._held_by_job: dict = {}
+        # Jobs whose signed envelope said the dashboard can seal v2 (post-quantum).
+        self._pq_jobs: set = set()
         # One requests.Session per worker thread: Session is not documented as thread-safe,
         # and concurrent runs each stream Live Output and heartbeats on their own thread.
         self._tls = threading.local()
@@ -538,7 +599,18 @@ class Dashboard:
             raise _az.PolicyRefusal("job envelope is addressed to a different agent")
         if job.get("audience") != self.identity.audience:
             raise _az.PolicyRefusal("job envelope carries the wrong audience")
+        # Read only now, from the verified envelope: anything between here and the dashboard
+        # that could edit an unsigned hint could strip post-quantum sealing. Absent on an
+        # older dashboard, which would refuse a v2 key.
+        if SEAL_VERSION_PQ in (job.get("seal_versions") or []):
+            self._pq_jobs.add(str(job.get("job_id")))
         return job
+
+    def _reply_keypair(self, job_id: str) -> tuple:
+        """A fresh keypair of the strongest kind this job's dashboard can seal to."""
+        if str(job_id) in self._pq_jobs:
+            return generate_reply_keypair_pq()
+        return generate_reply_keypair()
 
     def heartbeat(self, job_id: str, pct: int, message: str) -> bool:
         """Returns True when the operator has asked for this job to stop."""
@@ -554,13 +626,14 @@ class Dashboard:
 
     def complete(self, job_id: str, *, status: str, result: Optional[dict] = None,
                  error: str = "") -> None:
+        self._pq_jobs.discard(str(job_id))
         self._request("POST", f"/api/agent/jobs/{job_id}/complete",
                       {"status": status, "result": result or {}, "error": error})
 
     def job_secret(self, job_id: str, ref: str) -> str:
         """Fetch this job's hypervisor credential from the dashboard, sealed.
 
-        A fresh X25519 keypair per call. The public half rides in the request body, which
+        A fresh keypair per call (ML-KEM-768 + X25519, or X25519 for an older dashboard). The public half rides in the request body, which
         ``canonical_request`` already covers, so it is authenticated by this agent's
         Ed25519 identity with nothing new on the wire — and the private half exists only
         as a local for the length of this method, so there is no decryption key on this
@@ -571,7 +644,7 @@ class Dashboard:
         any of it back out of the same reply that carried the ciphertext would make the
         binding meaningless.
         """
-        private_b64, public_b64 = generate_reply_keypair()
+        private_b64, public_b64 = self._reply_keypair(job_id)
         resp = self._request("POST", f"/api/agent/jobs/{job_id}/secret",
                              {"connection_ref": ref, "reply_key": public_b64})
         if resp.status_code != 200:
@@ -609,7 +682,7 @@ class Dashboard:
         dashboard derives the key from the job row, so a stolen agent identity cannot ask
         for another POV's Gateway.
         """
-        private_b64, public_b64 = generate_reply_keypair()
+        private_b64, public_b64 = self._reply_keypair(job_id)
         resp = self._request("POST", f"/api/agent/jobs/{job_id}/gateway-key",
                              {"reply_key": public_b64})
         if resp.status_code != 200:
@@ -656,7 +729,7 @@ class Dashboard:
         return bundle
 
     def _sealed_bundle(self, path: str, job_id: str, ref: str) -> tuple:
-        private_b64, public_b64 = generate_reply_keypair()
+        private_b64, public_b64 = self._reply_keypair(job_id)
         resp = self._request("POST", path, {"reply_key": public_b64})
         if resp.status_code != 200:
             detail = ""
@@ -705,7 +778,7 @@ class Dashboard:
         stale when a field is added, and the agent knows which of its own fields are secret.
         """
         ref = _az.bundle_ref(run_kind=run_kind, transport=transport, host=host, port=port)
-        private_b64, public_b64 = generate_reply_keypair()
+        private_b64, public_b64 = self._reply_keypair(job_id)
         resp = self._request("POST", f"/api/agent/jobs/{job_id}/ansible-bundle",
                              {"reply_key": public_b64})
         if resp.status_code != 200:

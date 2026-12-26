@@ -243,6 +243,73 @@ def test_the_agents_list_reports_the_policy():
     assert CLIENT.get("/api/agents").json()["dashboard_secrets_require_spire"] is False
 
 
+# ── the post-quantum policy, on the same routes ───────────────────────────────
+
+def _require_pq(on: bool) -> None:
+    config_service.set(agent_api.REQUIRE_PQ_FOR_SECRETS, "1" if on else "0")
+
+
+def test_a_v2_key_gets_a_v2_seal_and_the_policy_refuses_only_v1():
+    agent_id, private = _ready()
+    job_id = _hypervisor_job(agent_id)
+    path = f"/api/agent/jobs/{job_id}/secret"
+    reply_private, reply_public = agent_sealing.generate_reply_keypair_pq()
+    assert _fetch(private, agent_id, job_id)[0].json()["sealed"]["v"] == 1
+    _require_pq(True)
+    try:
+        assert CLIENT.get("/api/agents").json()["dashboard_secrets_require_pq"] is True
+        old, _ = _fetch(private, agent_id, job_id)
+        new = _post(private, agent_id, path,
+                    {"connection_ref": REF, "reply_key": reply_public})
+    finally:
+        _require_pq(False)
+    assert old.status_code == 400 and "2.19" in old.json()["detail"]
+    assert SECRET not in old.text
+    assert new.status_code == 200 and new.json()["sealed"]["v"] == 2, new.text
+    assert agent_sealing.open_sealed(
+        reply_private, new.json()["sealed"], agent_id=agent_id, audience=AUDIENCE,
+        job_id=job_id, ref=REF) == SECRET
+
+
+def test_the_agents_list_says_which_agents_seal_post_quantum():
+    agent_id, private = _ready()                          # enrolled reporting 2.6.0
+
+    def listed():
+        rows = CLIENT.get("/api/agents").json()["agents"]
+        return [r for r in rows if r["id"] == agent_id][0]["pq_sealing"]
+    assert listed() is False
+    _post(private, agent_id, "/api/agent/lease", {"agent_version": "2.19.0"})
+    assert listed() is True
+
+
+def test_every_reply_key_check_carries_the_post_quantum_policy():
+    import ast
+    with open(agent_api.__file__, encoding="utf-8") as fh:
+        calls = [n for n in ast.walk(ast.parse(fh.read())) if isinstance(n, ast.Call)
+                 and getattr(n.func, "attr", "") == "check_reply_key"]
+    assert len(calls) >= 6
+    for call in calls:
+        assert [k.arg for k in call.keywords] == ["require_pq"], call.lineno
+
+
+def test_the_signed_envelope_lists_the_seal_versions():
+    agent_id, private = _ready()
+    job_id = _hypervisor_job(agent_id)
+    db = SessionLocal()
+    try:
+        db.query(Job).filter(Job.id == job_id).first().status = "queued"
+        db.commit()
+    finally:
+        db.close()
+    data = _post(private, agent_id, "/api/agent/lease", {"agent_version": "2.19.0"}).json()
+    assert data["job"]["job_id"] == job_id and data["job"]["seal_versions"] == [1, 2]
+    from web_dashboard.services import agent_service
+    public = agent_service.envelope_public_key()
+    assert agent_signing.verify_envelope(public, data["job"], data["signature"])
+    stripped = {k: v for k, v in data["job"].items() if k != "seal_versions"}
+    assert not agent_signing.verify_envelope(public, stripped, data["signature"])
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0

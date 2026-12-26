@@ -82,6 +82,18 @@ def test_the_dashboard_server_config_matches_the_lab():
         "the trust domain must come from the environment (the server runs with -expandEnv)")
 
 
+def test_requiring_a_post_quantum_exchange_is_opt_in_and_parses():
+    """SPIRE refuses to start on a quoted or an empty value here, so both files expand it
+    bare and both callers must supply a default."""
+    for parts in (_SERVER_CONF, ("examples", "cloud-spire", "server.conf")):
+        assert re.search(r"^\s*require_pq_kem = \$\{SPIRE_REQUIRE_PQ_KEM\}$",
+                         _text(*parts), re.M), parts
+    env = _yaml(*_DASH_OVERLAY)["services"]["spire-server"]["environment"]
+    assert env["SPIRE_REQUIRE_PQ_KEM"] == "${SPIRE_REQUIRE_PQ_KEM:-false}"
+    assert 'SPIRE_REQUIRE_PQ_KEM="${SPIRE_REQUIRE_PQ_KEM:-false}"' in _text(
+        "examples", "cloud-spire", "entrypoint.sh")
+
+
 def test_a_join_token_agent_survives_a_night_offline():
     """A join-token agent cannot re-attest (the token is single-use), so its node SVID
     must outlive the host being off. Left unset, agent_ttl falls back to

@@ -22,7 +22,8 @@ RUN apt-get update \
 # Four dependencies, all auditable:
 #   requests      — the HTTPS client (trust_env picks up corporate proxy + CA settings)
 #   PyYAML        — reads policy.yaml, shares.yaml and any mounted kubeconfig
-#   cryptography  — Ed25519 request signing and reading a probed TLS certificate
+#   cryptography  — Ed25519 request signing, opening sealed credentials (48 is the first
+#                   whose wheels do ML-KEM) and reading a probed TLS certificate
 #   smbprotocol   — reads and writes a granted UNC share for the storage backend
 # The database and Kubernetes probes are stdlib sockets: no driver can be tricked into
 # completing a handshake that a hand-written pre-auth probe cannot.
@@ -38,7 +39,7 @@ RUN apt-get update \
 RUN pip install --no-cache-dir \
         "requests>=2.31.0" \
         "PyYAML>=6.0" \
-        "cryptography>=42.0" \
+        "cryptography>=48.0" \
         "smbprotocol>=1.12.0"
 
 # The agent is the dashboard_agent package. agent.py beside it only starts the package, so

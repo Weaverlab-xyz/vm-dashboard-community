@@ -111,7 +111,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 # broker running the earlier one failed identically while reporting the same string as the
 # build that fixed it. A behaviour change the fleet cannot see is a behaviour change nobody
 # can confirm arrived, so bump this whenever the agent's behaviour moves.
-AGENT_VERSION = "2.18.1"
+AGENT_VERSION = "2.19.0"
 
 log = logging.getLogger("agent")
 
@@ -267,25 +267,34 @@ from .client import (  # noqa: E402,F401
     HEADER_SIGNATURE,
     HEADER_TIMESTAMP,
     SEAL_ALG,
+    SEAL_ALG_PQ,
     SEAL_INFO,
+    SEAL_INFO_PQ,
     SEAL_NONCE_BYTES,
     SEAL_VERSION,
+    SEAL_VERSION_PQ,
     SPIRE_LOCKOUT_HINT,
     SealError,
     _ATTEST_PATIENCE_S,
     _HELD_LOCK,
     _JOB_CONTEXT,
+    _MLKEM_SEED_BYTES,
     _SEAL_KEY_BYTES,
+    _SEAL_PQ_PRIVATE_BYTES,
     _SVID_WAIT_HINT_S,
     _new_keypair,
+    _open_sealed_pq,
     _parse_jwt_file,
     _seal_b64,
+    _sealed_payload,
     _wait_for_new_token,
     canonical_request,
     generate_reply_keypair,
+    generate_reply_keypair_pq,
     open_sealed,
     read_jwt_svid,
     seal_aad,
+    seal_context,
     serialize,
 )
 

@@ -45,7 +45,7 @@ it ever deletes. See [Teardown](#teardown).
 
 ### Where the deploy key goes, and where it does not
 
-It is stored encrypted with the same Fernet key as every other secret here, and it reaches
+It is stored encrypted with the same key as every other secret here, and it reaches
 the control node VM over the agent's **sealed per-job channel** — fetched once the job is
 running, bound to a key that exists only for that fetch.
 

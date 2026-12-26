@@ -251,7 +251,7 @@ the agent fetches the sealed bundle, and the runner receives it as a variable. I
 registered for redaction, so it cannot appear in Live Output either.
 
 The key is stored the same way the Gateway deploy key is —
-`pov/<env_id>/rb_installer_key`, Fernet-encrypted, resolvable from an external vault by
+`pov/<env_id>/rb_installer_key`, encrypted, resolvable from an external vault by
 reference, carried by the config-migration tool.
 
 ## 3. Which VM is the RB host, and how it is chosen

@@ -58,14 +58,14 @@ nothing back.
 
 ## Why the JWT root key cannot be migrated
 
-The JWT root key derives the Fernet key that encrypts every value in the
+The JWT root key derives the key that encrypts every value in the
 application database — including the cloud credentials the dashboard would
 need to call any external vault. There is no startup ordering in the
 community edition that resolves this:
 
 ```
 read JWT root key
-  └─ derive Fernet DEK
+  └─ derive the data key
        └─ decrypt DB row
             └─ get vault credentials
                  └─ call vault to fetch JWT root key  ← the loop

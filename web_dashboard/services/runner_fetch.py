@@ -4,13 +4,15 @@ docs/design/dashboard-workload-identity.md, Slice 5. Instead of the dashboard co
 checked-out Password Safe credential into AWS or GCP Secrets Manager for the task to
 read, the task proves who it is and collects the credential, sealed to a key it made:
 
-  1. an X25519 key pair, here, never written anywhere;
-  2. a proof of the task's own cloud identity, bound to this run's token —
+  1. a key pair, here, never written anywhere: ML-KEM-768 + X25519 when the image's
+     ``cryptography`` has it (48 or later), else X25519;
+  2. a proof of the task's own cloud identity, bound to this run's token AND that public
+     key, so a proxy that inspects TLS cannot swap in a key of its own —
        ECS:       a SigV4-presigned ``sts:GetCallerIdentity`` signed with the task role,
-                  with the token's SHA-256 in a SIGNED header, so a captured proof
-                  cannot be replayed with another token;
+                  with their SHA-256 in a SIGNED header, so a captured proof
+                  cannot be replayed with another token or key;
        Cloud Run: a Google-signed ID token from the metadata server whose AUDIENCE
-                  carries the token's SHA-256, for the same reason;
+                  carries that SHA-256, for the same reason;
   3. ``POST <dashboard>/api/agent/runner-credential`` with the token, the proof and the
      public key; the dashboard verifies the identity and answers with the credential
      sealed to that key (``services/agent_sealing``'s format);
@@ -36,17 +38,22 @@ from urllib.parse import quote
 SEAL_VERSION = 1
 SEAL_ALG = "X25519-HKDF-SHA256-AES256GCM"
 SEAL_INFO = b"vm-dashboard/agent-secret-seal/v1"
+SEAL_VERSION_PQ = 2
+SEAL_ALG_PQ = "HPKE-MLKEM768-X25519-HKDF-SHA256-AES256GCM"
+SEAL_INFO_PQ = b"vm-dashboard/agent-secret-seal/v2"
 REF = "ansible-vars"
 STS_BODY = "Action=GetCallerIdentity&Version=2011-06-15"
 BINDING_HEADER = "x-dashboard-runner-binding"
 
 
-def binding(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+def binding(token: str, reply_key: str) -> str:
+    """What the identity proof signs: this run's token and the key to seal the answer to."""
+    return hashlib.sha256(
+        _serialize({"reply_key": reply_key, "token": token})).hexdigest()
 
 
-def gcp_audience(url: str, token: str) -> str:
-    return f"{url}?binding={binding(token)}"
+def gcp_audience(url: str, token: str, reply_key: str) -> str:
+    return f"{url}?binding={binding(token, reply_key)}"
 
 
 def _serialize(payload: dict) -> bytes:
@@ -56,6 +63,48 @@ def _serialize(payload: dict) -> bytes:
 def seal_aad(*, agent_id: str, audience: str, epk: str, job_id: str, ref: str) -> bytes:
     return _serialize({"agent_id": str(agent_id), "aud": str(audience), "epk": str(epk),
                        "job_id": str(job_id), "ref": str(ref), "v": SEAL_VERSION})
+
+
+def seal_context(*, agent_id: str, audience: str, job_id: str, ref: str) -> bytes:
+    return SEAL_INFO_PQ + b"\n" + _serialize({
+        "agent_id": str(agent_id), "aud": str(audience), "job_id": str(job_id),
+        "ref": str(ref), "v": SEAL_VERSION_PQ})
+
+
+def keypair_pq() -> tuple:
+    from cryptography.hazmat.primitives import hpke
+    from cryptography.hazmat.primitives.asymmetric import mlkem
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    kem, dh = mlkem.MLKEM768PrivateKey.generate(), X25519PrivateKey.generate()
+    hpke.MLKEM768X25519PrivateKey(kem, dh)      # raises here if this image could not open it
+    return (base64.b64encode(kem.private_bytes_raw() + dh.private_bytes_raw()).decode(),
+            base64.b64encode(kem.public_key().public_bytes_raw()
+                             + dh.public_key().public_bytes_raw()).decode())
+
+
+def best_keypair() -> tuple:
+    """Post-quantum when this image can. Tried by use, not by version: cryptography 47 has
+    the names but its wheels refuse ML-KEM. The dashboard that shipped this script can seal
+    either, and refuses the older one itself when told to."""
+    try:
+        return keypair_pq()
+    except Exception as exc:  # noqa: BLE001 — ImportError, AttributeError, UnsupportedAlgorithm
+        print(f"runner-credential: no post-quantum sealing in this image "
+              f"({type(exc).__name__}); using X25519", file=sys.stderr)
+        return keypair()
+
+
+def _open_pq(raw: bytes, env: dict, info: bytes) -> bytes:
+    from cryptography.hazmat.primitives import hpke
+    from cryptography.hazmat.primitives.asymmetric import mlkem
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    if env.get("v") != SEAL_VERSION_PQ or env.get("alg") != SEAL_ALG_PQ:
+        raise ValueError("the dashboard did not seal with the version this runner asked for")
+    priv = hpke.MLKEM768X25519PrivateKey(
+        mlkem.MLKEM768PrivateKey.from_seed_bytes(raw[:64]),
+        X25519PrivateKey.from_private_bytes(raw[64:]))
+    return hpke.Suite(hpke.KEM.MLKEM768_X25519, hpke.KDF.HKDF_SHA256,
+                      hpke.AEAD.AES_256_GCM).decrypt(base64.b64decode(env["ct"]), priv, info)
 
 
 def keypair() -> tuple:
@@ -76,6 +125,11 @@ def open_sealed(private_b64: str, env: dict, *, agent_id: str, audience: str,
                                                                   X25519PublicKey)
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    raw = base64.b64decode(private_b64)
+    if len(raw) == 96:      # chosen by our key's type, never by what the answer claims
+        plain = _open_pq(raw, env, seal_context(agent_id=agent_id, audience=audience,
+                                                job_id=job_id, ref=ref))
+        return str(json.loads(plain.decode("utf-8"))["secret"])
     if env.get("v") != SEAL_VERSION or env.get("alg") != SEAL_ALG:
         raise ValueError("the dashboard sealed with a version this runner does not know")
     priv = X25519PrivateKey.from_private_bytes(base64.b64decode(private_b64))
@@ -99,7 +153,7 @@ def _sign(key: bytes, msg: str) -> bytes:
 
 
 def sts_proof(region: str, access_key: str, secret_key: str, session_token: str,
-              token: str, now: _dt.datetime = None) -> dict:
+              token: str, reply_key: str, now: _dt.datetime = None) -> dict:
     """SigV4 for ``POST https://sts.<region>.amazonaws.com/`` GetCallerIdentity. Nothing
     is sent from here: the dashboard sends it, and STS's answer names the caller."""
     now = now or _dt.datetime.now(_dt.timezone.utc)
@@ -107,7 +161,7 @@ def sts_proof(region: str, access_key: str, secret_key: str, session_token: str,
     day = now.strftime("%Y%m%d")
     host = f"sts.{region}.amazonaws.com"
     headers = {"content-type": "application/x-www-form-urlencoded; charset=utf-8",
-               "host": host, "x-amz-date": amz_date, BINDING_HEADER: binding(token)}
+               "host": host, "x-amz-date": amz_date, BINDING_HEADER: binding(token, reply_key)}
     if session_token:
         headers["x-amz-security-token"] = session_token
     signed = ";".join(sorted(headers))
@@ -128,19 +182,19 @@ def sts_proof(region: str, access_key: str, secret_key: str, session_token: str,
             "body": STS_BODY}
 
 
-def _ecs_proof(token: str, region: str, rel: str) -> dict:
+def _ecs_proof(token: str, reply_key: str, region: str, rel: str) -> dict:
     import requests
     if not rel:
         raise RuntimeError("this ECS task has no task role (no credentials endpoint) — set "
                            "the runner's task role ARN in Config Management settings")
     c = requests.get(f"http://169.254.170.2{rel}", timeout=5).json()
     return sts_proof(region, c["AccessKeyId"], c["SecretAccessKey"], c.get("Token", ""),
-                     token)
+                     token, reply_key)
 
 
-def _gcp_proof(token: str, url: str) -> dict:
+def _gcp_proof(token: str, reply_key: str, url: str) -> dict:
     import requests
-    aud = quote(gcp_audience(url, token), safe="")
+    aud = quote(gcp_audience(url, token, reply_key), safe="")
     r = requests.get(
         "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/"
         f"default/identity?audience={aud}&format=full",
@@ -167,10 +221,10 @@ def main(environ=None) -> int:
     url, token = e["RUNNER_CREDENTIAL_URL"], e["RUNNER_CREDENTIAL_TOKEN"]
     platform, job = e["RUNNER_CREDENTIAL_PLATFORM"], e["RUNNER_CREDENTIAL_JOB"]
     try:
-        proof = (_ecs_proof(token, e["RUNNER_CREDENTIAL_STS_REGION"],
+        private, public = best_keypair()
+        proof = (_ecs_proof(token, public, e["RUNNER_CREDENTIAL_STS_REGION"],
                             e.get("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", ""))
-                 if platform == "ecs" else _gcp_proof(token, url))
-        private, public = keypair()
+                 if platform == "ecs" else _gcp_proof(token, public, url))
         r = requests.post(url, json={"token": token, "proof": proof, "reply_key": public},
                           timeout=30)
     except Exception as exc:  # noqa: BLE001 — the type only; never the request

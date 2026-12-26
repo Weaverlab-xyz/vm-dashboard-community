@@ -68,6 +68,9 @@ rm -f "$SOCK_DIR/api.sock"
 unset SPIRE_UPSTREAM_CA_CERT SPIRE_UPSTREAM_CA_KEY SPIRE_UPSTREAM_CA_CERT_FILE \
       SPIRE_UPSTREAM_CA_KEY_FILE SPIRE_DATASTORE_URL_FILE SPIRE_TRUST_DOMAIN_FILE CA_KEY CA_CERT
 export SPIRE_TRUST_DOMAIN SPIRE_DATASTORE_URL SPIRE_JWT_ISSUER="${SPIRE_JWT_ISSUER:-}"
+# server.conf uses this unquoted, so anything but a boolean would not parse.
+export SPIRE_REQUIRE_PQ_KEM="${SPIRE_REQUIRE_PQ_KEM:-false}"
+case "$SPIRE_REQUIRE_PQ_KEM" in true|false) ;; *) die "SPIRE_REQUIRE_PQ_KEM must be true or false";; esac
 
 # HOME follows the server, not the root shell that started it: with sslmode=require the
 # Postgres driver stats $HOME/.postgresql/postgresql.crt for a client certificate, and

@@ -844,8 +844,9 @@ async def run_provision_apply(db: Session, *, directory_id: str, job_id: str) ->
         return await _run_connector_apply(db, row, job_id)
     job = job_service.get_job(db, job_id)
     if row.provider == "gcp_vyos_link":
-        return await _vyos().run(db, row, job_id, check_only=bool(
-            (job.metadata_dict if job else {}).get("check_only")))
+        meta = job.metadata_dict if job else {}
+        return await _vyos().run(db, row, job_id, check_only=bool(meta.get("check_only")),
+                                 psk_added=bool(meta.get("psk_added")))
     want_ps = bool((job.metadata_dict if job else {}).get("register_in_passwordsafe"))
     job_service.set_running(db, job_id)
     built = False

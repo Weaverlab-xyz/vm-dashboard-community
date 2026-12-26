@@ -94,20 +94,23 @@ def _sts_ok(arn="arn:aws:sts::123456789012:assumed-role/vm-dashboard-ansible/tas
     return post
 
 
-def _ecs_proof(token, region="us-east-1"):
-    return rf.sts_proof(region, "AKIDEXAMPLE", "secret", "session-tok", token)
+# The reply key most tests use, so a proof can be made for it before _redeem is called.
+PRIV, PUB = rf.best_keypair()
+
+
+def _ecs_proof(token, region="us-east-1", reply=PUB):
+    return rf.sts_proof(region, "AKIDEXAMPLE", "secret", "session-tok", token, reply)
 
 
 def _redeem(token, proof, *, reply=None, sts=None, google=None, now=None):
-    priv, pub = rf.keypair()
     db = SessionLocal()
     try:
-        env, meta = rc.redeem(db, token=token, proof=proof, reply_key=reply or pub, now=now,
+        env, meta = rc.redeem(db, token=token, proof=proof, reply_key=reply or PUB, now=now,
                               sts_post=sts or _sts_ok(),
                               google_verify=google or (lambda t, a: {}))
     finally:
         db.close()
-    return priv, env, meta
+    return PRIV, env, meta
 
 
 def _refused(fn, why):
@@ -219,6 +222,50 @@ def test_ecs_proof_must_be_bound_to_this_token_and_be_get_caller_identity():
     _refused(lambda: _redeem(token, proof), "binding")
 
 
+def test_a_swapped_reply_key_is_refused():
+    """A TLS-inspecting proxy sees the token and the proof. Forwarding both with a key of its
+    own must not get it the credential."""
+    _, attacker = rf.best_keypair()
+    token, sts = _issue(), _sts_ok()
+    _refused(lambda: _redeem(token, _ecs_proof(token), reply=attacker, sts=sts), "reply key")
+    assert sts.calls == []
+    token = _issue(runner="gcp")
+    genuine = rf.gcp_audience(rc.callback_url(), token, PUB)
+
+    def google(raw, aud):       # Google verifies the audience the proof was minted for
+        if aud != genuine:
+            raise ValueError("wrong audience")
+        return {"aud": aud, "email": SA, "email_verified": True}
+    _refused(lambda: _redeem(token, {"id_token": "a.b.c"}, reply=attacker, google=google),
+             "did not verify")
+
+
+def test_a_runner_without_ml_kem_falls_back_and_the_policy_refuses_it():
+    saved = rf.keypair_pq
+
+    def unsupported():
+        raise RuntimeError("ML-KEM-768 is not supported by this backend.")
+    rf.keypair_pq = unsupported
+    try:
+        priv, pub = rf.best_keypair()
+    finally:
+        rf.keypair_pq = saved
+    token = _issue(job="job-old-image")
+    _, env, _ = _redeem(token, _ecs_proof(token, reply=pub), reply=pub)
+    assert env["v"] == 1 and json.loads(rf.open_sealed(
+        priv, env, agent_id="runner:ecs", audience=AUD, job_id="job-old-image",
+        ref=rf.REF)) == VALUES
+    config_service.set(rc.REQUIRE_PQ, "1")
+    try:
+        token = _issue()
+        _refused(lambda: _redeem(token, _ecs_proof(token, reply=pub), reply=pub),
+                 "post-quantum")
+        token = _issue()
+        assert _redeem(token, _ecs_proof(token))[1]["v"] == 2
+    finally:
+        config_service.set(rc.REQUIRE_PQ, "0")
+
+
 def test_only_signing_headers_are_forwarded_to_sts():
     token = _issue()
     proof = _ecs_proof(token)
@@ -240,7 +287,8 @@ def test_the_containers_sigv4_matches_botocore():
     except ModuleNotFoundError:
         return
     when = _dt.datetime(2026, 10, 4, 12, 0, 0, tzinfo=_dt.timezone.utc)
-    proof = rf.sts_proof("eu-west-2", "AKIDEXAMPLE", "wJalrXUtnFEMI", "tok", "the-token", now=when)
+    proof = rf.sts_proof("eu-west-2", "AKIDEXAMPLE", "wJalrXUtnFEMI", "tok", "the-token", PUB,
+                         now=when)
     req = AWSRequest(method="POST", url=proof["url"], data=rf.STS_BODY,
                      headers={k: v for k, v in proof["headers"].items()
                               if k in ("content-type", rf.BINDING_HEADER)})
@@ -273,7 +321,7 @@ def _google(claims_for):
 
 def test_gcp_round_trip_and_refusals():
     token = _issue(runner="gcp", job="job-gcp")
-    want = rf.gcp_audience(rc.callback_url(), token)
+    want = rf.gcp_audience(rc.callback_url(), token, PUB)
     priv, env, meta = _redeem(token, {"id_token": "a.b.c"}, google=_google(
         lambda aud: {"aud": aud, "email": SA, "email_verified": True}))
     assert aud_ok(want, token) and meta["identity"] == SA
@@ -292,7 +340,7 @@ def test_gcp_round_trip_and_refusals():
 
 
 def aud_ok(want, token):
-    return want.endswith("?binding=" + rf.binding(token)) and want.startswith(AUD + rc.ROUTE)
+    return want.endswith("?binding=" + rf.binding(token, PUB)) and want.startswith(AUD + rc.ROUTE)
 
 
 # ── the container side ────────────────────────────────────────────────────────
@@ -312,6 +360,22 @@ def test_the_containers_opener_is_agent_sealings_format():
         raise AssertionError("opened under the wrong context")
     except Exception as exc:  # noqa: BLE001
         assert "opened under" not in str(exc)
+
+
+def test_the_containers_v2_opener_is_agent_sealings_format():
+    ctx = dict(agent_id="runner:ecs", audience=AUD, job_id="j", ref=rf.REF)
+    env = agent_sealing.seal(PUB, "s3cret", **ctx)
+    assert env["v"] == 2 and rf.open_sealed(PRIV, env, **ctx) == "s3cret"
+    assert rf.seal_context(**ctx) == agent_sealing.seal_context(**ctx)
+    assert (rf.SEAL_INFO_PQ, rf.SEAL_VERSION_PQ, rf.SEAL_ALG_PQ) == (
+        agent_sealing.SEAL_INFO_PQ, agent_sealing.SEAL_VERSION_PQ, agent_sealing.SEAL_ALG_PQ)
+    v1 = agent_sealing.seal(rf.keypair()[1], "s3cret", **ctx)
+    for bad_env, bad_ctx in ((env, {**ctx, "job_id": "other"}), (v1, ctx)):
+        try:
+            rf.open_sealed(PRIV, bad_env, **bad_ctx)
+        except Exception:  # noqa: BLE001 — any refusal will do
+            continue
+        raise AssertionError("opened a v2 seal it should have refused")
 
 
 def test_the_whole_fetch_round_trips_into_a_0600_vars_file():
@@ -480,7 +544,7 @@ def test_the_route_is_no_store_audited_and_echoes_nothing():
     _configure()
     client = _client()
     token = _issue(job="job-route")
-    _, pub = rf.keypair()
+    pub = PUB
     # redeem's sts_post default is bound at definition time, so wrap redeem itself.
     import web_dashboard.services.runner_credential as mod
     orig = mod.redeem
