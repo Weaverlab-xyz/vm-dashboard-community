@@ -150,6 +150,8 @@ def _fake_vendor_dir():
         # allowance is genuinely exercised rather than assumed.
         with open(os.path.join(tmp, "cryptography", "_rust.abi3.so"), "wb") as handle:
             handle.write(b"\x7fELF fake")
+        with open(os.path.join(tmp, "typing_extensions.py"), "w", encoding="utf-8") as handle:
+            handle.write("# fake typing_extensions\n")
         # A bare top-level compiled module, matched by prefix rather than name.
         with open(os.path.join(tmp, "_cffi_backend.cpython-312-x86_64-linux-gnu.so"), "wb") as handle:
             handle.write(b"\x7fELF fake")
@@ -191,6 +193,8 @@ def test_vendored_drivers_come_only_from_the_arch_pinned_dir():
     assert any(n.startswith("pytds/") for n in names), "python-tds not vendored"
     assert any(n.startswith("OpenSSL/") for n in names), \
         "pyOpenSSL not vendored — python-tds cannot do the TLS Azure SQL requires"
+    assert "typing_extensions.py" in names, \
+        "pyOpenSSL imports typing_extensions before Python 3.13, or every connection fails"
     assert "sqlplan.py" in names, "the SQL builders were not shipped"
     # The compiled artifacts are present, and only from the vendor dir.
     binaries = [n for n in names if n.endswith((".so", ".pyd", ".dll", ".dylib"))]

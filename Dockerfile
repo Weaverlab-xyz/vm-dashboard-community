@@ -190,8 +190,8 @@ RUN pip install --no-cache-dir --no-deps --upgrade \
         --python-version 3.12 \
         --only-binary=:all: \
         --target "${FN_VENDOR_DIR}" \
-        PyMySQL==1.1.1 python-tds==1.16.0 pyOpenSSL==24.2.1 cryptography==43.0.1 \
-        cffi==1.17.1 pycparser==2.22 \
+        PyMySQL==1.2.4 python-tds==1.17.1 pyOpenSSL==26.4.0 cryptography==50.0.2 \
+        cffi==2.1.1 pycparser==3.12 typing_extensions==4.16.0 \
     && find "${FN_VENDOR_DIR}" -name '__pycache__' -type d -prune -exec rm -rf {} + \
     && find "${FN_VENDOR_DIR}" -name '*.dist-info' -type d -prune -exec rm -rf {} +
 
