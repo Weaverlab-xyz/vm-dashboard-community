@@ -25,7 +25,7 @@ directory, and both stacks would try to share networks and volume names.
 
 ### Four things that will bite otherwise
 
-**Its `JWT_SECRET_KEY` must be its own value.** That key is the Fernet root for the
+**Its `JWT_SECRET_KEY` must be its own value.** That key is the encryption root for the
 `app_config` table. Two instances sharing it is the only way their encrypted configuration
 could be interchanged — and two instances with *different* keys is exactly why a `pg_dump`
 restore from one into the other yields **unreadable ciphertext with no error at all**. If you
@@ -150,7 +150,7 @@ Entitle credential per customer, and duplicated credentials rotate apart.
 | **Name** | A slug — lowercase letters, digits, hyphens. See [below](#about-customer-data) |
 | **URL / hostname** | `tenant.beyondtrustcloud.com` for PRA, or the Password Safe URL. **Entitle's is regional** — `api.us.entitle.io` (the shipped default), `api.entitle.io` and `api.ca.entitle.io` are separate deployments, not aliases. The field prefills with *this instance's* region and says so; check it against the customer's tenant, because every region answers a probe and a wrong one surfaces much later as a tenant holding none of their resources. Clearing it is refused rather than re-defaulted |
 | **OAuth client id** | PRA and Password Safe. Entitle authenticates with a bearer token and has no paired id |
-| **Client secret** | Encrypted with the same Fernet key as every other secret in this dashboard |
+| **Client secret** | Encrypted with the same key as every other secret in this dashboard |
 | **…or a vault reference** | `aws_sm://`, `azure_kv://`, `gcp_sm://`, `bt_safe://` — for operators who want no credential in this database at all. One or the other, never both |
 | **Asset Group / Gateway** | PRA only, and **no longer on the form** — there is nothing to create in PRA by hand. Each POV gets its own Asset Group (called a Jump Group before PRA 26.1), `pov-<name>`, created through the Configuration API at **Wire up** and removed with the POV; and its jump items route through the Gateway installed inside that POV. The API account therefore needs **Configuration API** permission, which **Verify** checks by reading the Asset Group list. The tenant's own `jump_group_name` is still read for a POV wired before per-POV groups existed; **Health → BeyondTrust tenants** lists those POVs, and once it lists none nothing reads it. A tenant seeded from Settings keeps both values. The Gateway's stored option key is still `jumpoint_name` — see [why the key looks wrong](#why-the-gateway-option-key-looks-wrong) |
 | **Password Safe run-as user** | Required by the `passwordsafe` Terraform provider block |

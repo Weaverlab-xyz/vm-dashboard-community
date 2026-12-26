@@ -151,7 +151,7 @@ Add them on the **Notifications** page (`/notifications`), which anyone holding 
 `notifications` permission can open: `read` lists the endpoints, `write` adds, tests, edits
 and deletes them. Administrators see the same list in **Settings → Notifications**, beside
 the delivery settings and the delivery log, which stay administrator-only. URLs and signing secrets are
-Fernet-encrypted at rest with the same key as every other stored secret, and are never
+encrypted at rest with the same key as every other stored secret, and are never
 returned by the API — the UI shows a scheme+host hint.
 
 ### `slack`
@@ -203,7 +203,7 @@ You need:
    Leave Scope blank for the Power Automate default, `https://service.flow.microsoft.com//.default`
    (the doubled slash is part of Microsoft's resource identifier, not a typo).
 
-The client secret is Fernet-encrypted at rest like every other secret here, is never
+The client secret is encrypted at rest like every other secret here, is never
 returned by the API, and may be a vault reference (`azure_kv://…` and friends) resolved at
 send time. Tokens are cached per process and refreshed two minutes before expiry; changing
 the secret takes effect on the next send.

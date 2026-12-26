@@ -18,7 +18,7 @@ advance at your own pace.
 
 | Tier | Where secrets live | Who can read them | Best for |
 |---|---|---|---|
-| **1 — Encrypted database** | Application DB (AES-256) | Anyone with DB access + JWT key | Getting started; local dev |
+| **1 — Encrypted database** | Application DB (encrypted) | Anyone with DB access + JWT key | Getting started; local dev |
 | **2 — External vault (migrated)** | AWS SM / Azure KV / GCP SM / BT Secrets Safe | Vault IAM policy | Shared or long-lived deployments |
 | **3 — Vault-backed cloud credentials** | External vault; fetched at runtime by BeyondTrust | Password Safe audit log | Regulated environments; zero-standing-access |
 | **4 — Dynamic cloud credentials** | Nowhere — minted per lease by BeyondTrust Workload Credentials | Workload Credentials audit log | Removing the standing cloud credential entirely |
@@ -63,8 +63,10 @@ authenticate to external services.
 ## Tier 1 — Encrypted database (default)
 
 All credentials entered through the setup wizard or **Settings → Integrations**
-are encrypted with AES-256 before being written to PostgreSQL. The encryption
-key is derived from the JWT root key (`.jwt_secret_key`).
+are encrypted before being written to the database. The encryption
+key is derived from the JWT root key (`.jwt_secret_key`), or from `CONFIG_ENCRYPTION_KEY`
+when you set one. New installs use AES-256-GCM. An install from before that setting uses
+AES-128 (Fernet) until you [switch it](#switching-an-older-install-to-aes-256).
 
 **What this means in practice:**
 
@@ -76,6 +78,30 @@ key is derived from the JWT root key (`.jwt_secret_key`).
   container inspect output.
 - The setup wizard stores credentials immediately on submission — they are not
   held in browser memory or logged.
+
+### Switching an older install to AES-256
+
+**Secrets → Backend → Database encryption** shows which one is in use and how many secrets
+are stored each way. AES-128 is not broken, and not by a quantum computer either; AES-256
+leaves more margin and is what many security policies ask for.
+
+1. Update **every** app and worker container to this release or later. On a managed platform,
+   wait until the old revision has stopped.
+2. [Back up the database and the key](../operations/backup-and-restore.md#back-up).
+3. Select **Encrypt with AES-256**. Every stored secret is re-encrypted at once, with no
+   restart. If a few still show as AES-128, select it again: another process was still
+   writing the old form.
+
+Do not skip step 1. An older release reads an AES-256 secret as **empty**. It then behaves as
+if the dashboard was never set up, and can replace the key that remote agents trust, so every
+agent has to be enrolled again.
+
+**Going back to an older release:** select **Change back to AES-128** first, then deploy it.
+Upload sessions in progress and short-lived cloud credentials are not converted. They expire
+on their own, so start those again.
+
+The switch does not change the key. It is recorded in the audit log as
+`stored_secret_encryption_changed`.
 
 **Limitations of Tier 1:**
 

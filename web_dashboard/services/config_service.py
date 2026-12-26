@@ -1,8 +1,9 @@
 """
 Encrypted key-value configuration store backed by the `app_config` DB table.
 
-Values are Fernet-encrypted with a key derived from JWT_SECRET_KEY so secrets
-at rest are protected even if someone gets direct DB access.
+Values are encrypted with a key derived from JWT_SECRET_KEY (or CONFIG_ENCRYPTION_KEY) so
+secrets at rest are protected even if someone gets direct DB access: AES-256-GCM on a new
+install, Fernet (AES-128) on an older one until it is switched. See "Encryption" below.
 
 An in-memory cache (populated on first access, updated on write) keeps
 service calls fast after the initial DB round-trip.
@@ -41,6 +42,8 @@ the column exists for schema parity with the prod multi-tenant deployment.
 import base64
 import hashlib
 import logging
+import os
+import struct
 import threading
 import time
 from typing import Optional
@@ -77,6 +80,33 @@ _EXT_PREFIXES: dict[str, str] = {
 
 
 # ── Encryption ────────────────────────────────────────────────────────────────
+#
+# Two token formats, both always readable:
+#
+#   v1  Fernet: AES-128-CBC with HMAC-SHA256.
+#   v2  AES-256-GCM: base64url(80 00 00 00 02 | minted u32 | nonce[12] | ciphertext+tag),
+#       with the first nine bytes authenticated and the plaintext padded to 32.
+#
+# A v2 token looks like a Fernet token on purpose. A release that knows only v1 returns a
+# value it does not recognise AS the secret, so any other prefix would make a not yet
+# updated worker, or a rollback, use ciphertext as a password. This shape it takes for a
+# Fernet token under a lost key, and reads as empty. The 02 is a timestamp bit Fernet does
+# not reach until 2242, so the two cannot be confused.
+#
+# Empty is still harmful there: ``agent_service.envelope_signing_key`` mints a new key over
+# one it reads as empty, and every agent then rejects the dashboard. So which format is
+# WRITTEN is a stored setting, on from the first boot of a new install and otherwise
+# switched by an administrator once every container runs a release that reads v2.
+
+_V2_HEADER = b"\x80\x00\x00\x00\x02"
+_V2_NONCE_BYTES = 12
+_V2_PAD = 32
+_V2_INFO = b"vm-dashboard stored secret v2"
+_CLOCK_SKEW_S = 60          # what Fernet allows for its own ttl check
+
+#: The app_config row that says new values are written as v2.
+AES256_KEY = "stored_secrets_aes256_enabled"
+
 
 def _derive(secret: str) -> Fernet:
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
@@ -96,13 +126,91 @@ def _fernet() -> MultiFernet:
     return MultiFernet([legacy])
 
 
+def _aes_keys() -> list:
+    """The v2 keys, primary first: the same two secrets as :func:`_fernet`, through HKDF."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    from ..config import settings
+    return [AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                        info=_V2_INFO).derive(secret.encode()))
+            for secret in (settings.config_encryption_key, settings.jwt_secret_key) if secret]
+
+
+def _raw_token(token: str) -> bytes:
+    try:
+        return base64.urlsafe_b64decode(token.encode())
+    except ValueError:      # binascii.Error, and a non-ASCII string
+        return b""
+
+
+def _is_v2(token: str) -> bool:
+    # Eight characters are the first six bytes: enough to tell, without decoding the rest.
+    return _raw_token(token[:8]).startswith(_V2_HEADER)
+
+
+def _seal_v2(value: str) -> str:
+    from cryptography.hazmat.primitives import padding
+    padder = padding.PKCS7(_V2_PAD * 8).padder()
+    padded = padder.update(value.encode()) + padder.finalize()
+    head = _V2_HEADER + struct.pack(">I", int(time.time()))
+    nonce = os.urandom(_V2_NONCE_BYTES)
+    return base64.urlsafe_b64encode(
+        head + nonce + _aes_keys()[0].encrypt(nonce, padded, head)).decode()
+
+
+def _open_v2(token: str, ttl: Optional[int] = None, *, primary_only: bool = False) -> str:
+    """The plaintext of a v2 token; ``InvalidToken`` for everything else, as Fernet does."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives import padding
+    raw = _raw_token(token)
+    body = len(_V2_HEADER) + 4
+    if not raw.startswith(_V2_HEADER) or len(raw) < body + _V2_NONCE_BYTES + _V2_PAD + 16:
+        raise InvalidToken
+    head, nonce = raw[:body], raw[body:body + _V2_NONCE_BYTES]
+    for key in _aes_keys()[:1 if primary_only else None]:
+        try:
+            padded = key.decrypt(nonce, raw[body + _V2_NONCE_BYTES:], head)
+        except InvalidTag:
+            continue
+        if ttl is not None:
+            minted, now = struct.unpack(">I", head[-4:])[0], int(time.time())
+            if minted + ttl < now or minted > now + _CLOCK_SKEW_S:
+                raise InvalidToken
+        unpadder = padding.PKCS7(_V2_PAD * 8).unpadder()
+        return (unpadder.update(padded) + unpadder.finalize()).decode()
+    raise InvalidToken
+
+
+def _open(token: str, ttl: Optional[int] = None) -> str:
+    """The plaintext of a token in either format, or ``InvalidToken``."""
+    if _is_v2(token):
+        return _open_v2(token, ttl)
+    return _fernet().decrypt(token.encode(), ttl=ttl).decode()
+
+
+def aes256_enabled() -> bool:
+    """Whether new values are written as v2. Read from the cache rather than through
+    ``get``: this answers for every write, and a database that cannot be read must not stop
+    a value being encrypted. v1 is what every release reads, so it is the answer then."""
+    from sqlalchemy.exc import SQLAlchemyError
+    try:
+        _ensure_loaded()
+    except SQLAlchemyError:
+        return False
+    with _cache_lock:
+        return _cache.get((AES256_KEY, None)) == "1"
+
+
 def _encrypt(value: str) -> str:
+    if aes256_enabled():
+        return _seal_v2(value)
     return _fernet().encrypt(value.encode()).decode()
 
 
 def _looks_encrypted(token: str) -> bool:
-    """True if ``token`` is shaped like a Fernet token: version byte 0x80, then a timestamp,
-    IV, ciphertext and HMAC (57 bytes at least), urlsafe-base64 encoded."""
+    """True if ``token`` is shaped like a token of either format: 0x80, a timestamp, then at
+    least 48 bytes, urlsafe-base64 encoded."""
     if not token.startswith("gAAAAA") or len(token) < 76:
         return False
     try:
@@ -119,13 +227,13 @@ def _decrypt(token: str) -> str:
     """The plaintext of ``token``, or ``token`` itself when it was never encrypted.
 
     A plain-text legacy row (from before encryption) reads as itself. A value that IS a
-    Fernet token and will not decrypt -- the key changed -- reads as "" and is logged:
+    token and will not decrypt -- the key changed -- reads as "" and is logged:
     returning the ciphertext, as this once did, handed it to callers as if it were the
     password, and they used it, displayed it, or wrote it back encrypted a second time.
     """
     global _undecryptable_logged
     try:
-        return _fernet().decrypt(token.encode()).decode()
+        return _open(token)
     except InvalidToken:
         if not _looks_encrypted(token):
             return token
@@ -141,12 +249,13 @@ def _decrypt(token: str) -> str:
 
 
 # Tables whose secrets live as long as the thing they configure, and so are moved to the
-# primary key at boot. The short-lived ones (upload-session handles, credential leases,
-# relay output) are left to expire under the legacy key.
+# current key and format. The short-lived ones (upload-session handles, credential leases,
+# relay output) are left to expire as they are.
 _REENCRYPT_COLUMNS = (
     ("AppConfig", "value"),
     ("HypervisorConnection", "secret_enc"),
     ("BeyondTrustTenant", "secret_enc"),
+    ("BeyondTrustTenant", "install_key_enc"),
     ("NotificationEndpoint", "url"),
     ("NotificationEndpoint", "secret"),
     ("NotificationEndpoint", "auth_client_secret"),
@@ -154,48 +263,97 @@ _REENCRYPT_COLUMNS = (
 )
 
 
-def reencrypt_stored_secrets(db) -> int:
-    """Re-encrypt every long-lived stored secret that only the legacy key can read.
-
-    A no-op until ``config_encryption_key`` is set. Then each value the new key cannot
-    read, but the JWT-derived one can, is rewritten under the new key; a value neither can
-    read is left as it is (``_decrypt`` reports it). Returns the number of values moved.
-    """
+def _is_current(token: str, aes256: bool) -> bool:
+    """Whether ``token`` is already in the format being written, under the primary key."""
     from ..config import settings
-    if not settings.config_encryption_key:
-        return 0
+    if _is_v2(token) != aes256:
+        return False
+    try:
+        if aes256:
+            _open_v2(token, primary_only=True)
+        else:
+            _derive(settings.config_encryption_key or settings.jwt_secret_key).decrypt(
+                token.encode())
+        return True
+    except InvalidToken:
+        return False
+
+
+def _stored_tokens(db):
+    """``(model, column, value)`` for every long-lived value that is encrypted."""
     from .. import database
-    primary = _derive(settings.config_encryption_key)
-    both = _fernet()
-    moved = 0
     for model_name, column in _REENCRYPT_COLUMNS:
         model = getattr(database, model_name)
-        for row in db.query(model).all():
-            value = getattr(row, column)
-            if not value or not _looks_encrypted(value):
-                continue
-            try:
-                primary.decrypt(value.encode())
-                continue  # already under the new key
-            except InvalidToken:
-                pass
-            try:
-                setattr(row, column, both.rotate(value.encode()).decode())
-                moved += 1
-            except InvalidToken:
-                continue
-    if moved:
+        for (value,) in db.query(getattr(model, column)).all():
+            if value and _looks_encrypted(value):
+                yield model, column, value
+
+
+def reencrypt_stored_secrets(db) -> int:
+    """Bring every long-lived stored secret to the current key and format.
+
+    Covers a newly set ``config_encryption_key`` and a change of format in either
+    direction. A value no key can read is left as it is (``_decrypt`` reports it). Returns
+    the number of values moved; 0 when there is nothing to do.
+
+    Each value is replaced only where it is still the one that was read. This also runs
+    while the dashboard is in use, and must not put back a password somebody just changed.
+    """
+    aes256 = aes256_enabled()
+    changes = []
+    for model, column, value in _stored_tokens(db):
+        if _is_current(value, aes256):
+            continue
+        try:
+            changes.append((model, column, value, _encrypt(_open(value))))
+        except InvalidToken:
+            continue
+    # Written last and together, so the write lock is held for as short a time as it can be.
+    moved = sum(db.query(model).filter(getattr(model, column) == old)
+                .update({column: new}, synchronize_session=False)
+                for model, column, old, new in changes)
+    if changes:
         db.commit()
         global _cache_loaded
         _cache_loaded = False
-        logger.info("Re-encrypted %d stored secret(s) under CONFIG_ENCRYPTION_KEY.", moved)
+        logger.info("Re-encrypted %d stored secret(s) as %s.", moved,
+                    "AES-256-GCM" if aes256 else "Fernet")
     return moved
+
+
+def encryption_status(db) -> dict:
+    """How the long-lived stored secrets are encrypted now. Counts only."""
+    out = {"aes256_enabled": aes256_enabled(), "aes256": 0, "fernet": 0, "unreadable": 0}
+    for _model, _column, value in _stored_tokens(db):
+        try:
+            _open(value)
+        except InvalidToken:
+            out["unreadable"] += 1
+            continue
+        out["aes256" if _is_v2(value) else "fernet"] += 1
+    return out
+
+
+def set_aes256(db, enabled: bool) -> int:
+    """Switch the format and move everything to it. Another process can write the previous
+    format for a few seconds more (_CACHE_TTL_SECONDS); running this again, or the next
+    boot, moves what it left."""
+    set(AES256_KEY, "1" if enabled else "0")
+    return reencrypt_stored_secrets(db)
+
+
+def start_new_install_on_aes256(db) -> None:
+    """Turn v2 on for an install with no settings and no users yet: there is no older
+    process or stored secret for it to surprise."""
+    from ..database import AppConfig, User
+    if db.query(AppConfig.key).first() is None and db.query(User.id).first() is None:
+        set(AES256_KEY, "1")
 
 
 def encrypt_value(value: str) -> str:
     """Encrypt a secret held in a table other than ``app_config``.
 
-    Same Fernet key as every stored config value, so there is one secret-at-rest
+    Same key and format as every stored config value, so there is one secret-at-rest
     story and one rotation hazard rather than two. Used by the notification
     endpoints table, whose webhook URLs are themselves bearer credentials.
     """
@@ -214,16 +372,14 @@ def decrypt_value_strict(token: str, ttl: Optional[int] = None) -> str:
     The fallback in ``_decrypt`` is right for reading a config row that predates
     encryption, and wrong wherever the ciphertext is what makes the value trustworthy:
     handing that reader a hand-written plain-text string gets the string back, so
-    "it decrypted" stops meaning "we minted it". Callers who need Fernet's
+    "it decrypted" stops meaning "we minted it". Callers who need the token's
     authentication — ``storage_chunked``'s upload-session handle is the first — use this.
 
-    ``ttl`` is Fernet's own token age check, in seconds. Fernet stamps every token with
+    ``ttl`` is the token's own age check, in seconds. Both formats stamp every token with
     its mint time, so an expiry needs no field of ours and no clock the caller has to
     trust.
     """
-    f = _fernet()
-    raw = (token or "").encode()
-    return (f.decrypt(raw, ttl=ttl) if ttl else f.decrypt(raw)).decode()
+    return _open(token or "", ttl or None)
 
 
 # ── Cache management ──────────────────────────────────────────────────────────

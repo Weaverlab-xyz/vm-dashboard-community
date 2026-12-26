@@ -100,6 +100,10 @@ On start the app runs `init_db`, which brings an older dump up to the current sc
 a dump taken on an older release into a newer image is therefore fine. The reverse is not: do
 not restore a dump from a **newer** release into an older image.
 
+To run an older image against the current database, first check **Secrets → Backend → Database
+encryption**. If it says AES-256, [change it back](../admin/secrets-management.md#switching-an-older-install-to-aes-256):
+releases from before that setting read AES-256 secrets as empty.
+
 ## Restore onto a rebuilt or different host
 
 1. Bring up the stack **without running the setup wizard**, but with the original keys in

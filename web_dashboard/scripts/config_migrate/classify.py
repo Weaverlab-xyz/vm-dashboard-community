@@ -49,6 +49,9 @@ _INSTANCE_LOCAL = frozenset({
     # The target owns its own setup state; importing this would let a
     # half-applied bundle mark a virgin stack "configured".
     "setup_complete",
+    # How THIS database encrypts its rows. Turning it on is only safe once every container
+    # of the target runs a release that reads the format.
+    "stored_secrets_aes256_enabled",
     # Origin identity. PUBLIC_BASE_URL pins OAuth callback URIs and the
     # remote-agent signing audience; TRUSTED_PROXY_HOSTS must be the literal IP
     # of *this* deployment's proxy (uvicorn 0.27 compares strings — a hostname

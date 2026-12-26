@@ -1,7 +1,7 @@
 """Move a dashboard's Settings configuration from one instance to another.
 
 The problem this exists to solve is that the obvious approach does not work and
-does not say so. Every ``app_config`` value is Fernet-encrypted with a key
+does not say so. Every ``app_config`` value is encrypted with a key
 derived from ``JWT_SECRET_KEY`` (``config_service._fernet``), and two instances
 have different JWT keys — so a ``pg_dump``/``pg_restore`` of that table lands
 ciphertext the target cannot read. It fails *silently*: ``config_service._decrypt``

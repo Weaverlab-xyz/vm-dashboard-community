@@ -2,8 +2,8 @@
 
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are changing how a secret is sealed, signed or encrypted, or someone asks whether the dashboard is ready for quantum computers.
 
-A plan in four phases. **Status: phases 1 and 2 are built; phases 3 and 4 are not.**
-Neither has run against a live agent, cloud runner or VyOS router yet.
+A plan in four phases. **Status: phases 1 to 3 are built; phase 4 is not.** Phases
+1 and 2 have not run against a live agent, cloud runner or VyOS router yet.
 
 ## The threat, and what it orders
 
@@ -31,7 +31,7 @@ ML-KEM-1024, ML-DSA-87 and AES-256 throughout.
 | HTTPS, SPIRE and SSH connections | hybrid by default; the gateways are now checked in CI | 2 |
 | VyOS IPsec example (`vyos-ad-site-vpn.yml`) | DH group 20; ML-KEM optional on VyOS rolling | 2 |
 | Function database drivers (`FN_VENDOR_DIR` in the `Dockerfile`) | updated; the database servers still choose classical groups | 2 |
-| Stored secrets (`config_service.py`) | Fernet: AES-128-CBC with HMAC-SHA256 | 3 |
+| Stored secrets (`config_service.py`) | AES-256-GCM on new installs; older ones Fernet (AES-128) until switched | 3 |
 | Agent signatures, certificates, SSO tokens | Ed25519, RSA, ECDSA | 4 |
 | Login tokens, audit chain, passwords | HS256, SHA-256, bcrypt | none |
 
@@ -82,12 +82,26 @@ ML-KEM-1024, ML-DSA-87 and AES-256 throughout.
 
 SSH needs nothing here: OpenSSH has preferred a hybrid key exchange since 9.0.
 
-## Phase 3: stored secrets
+## Phase 3: stored secrets (built)
 
-AES-256-GCM with a versioned prefix. `reencrypt_stored_secrets` already moves rows at
-startup; `_looks_encrypted` and `scripts/config_migrate` must learn the new form. The README
-and several pages say AES-256 today, while Fernet uses AES-128: correct them if this phase
-is delayed.
+AES-128 is not broken by a quantum computer, so this is margin and policy, not urgency.
+
+1. **AES-256-GCM tokens (v2)** in `config_service.py`, with keys from the same two secrets
+   through HKDF-SHA256. Both formats always read; one setting decides which is written.
+2. **A v2 token is shaped like a Fernet token.** A release that knows only Fernet hands back
+   a string it does not recognise as the secret itself, so a plain `v2:` prefix would have
+   made it use ciphertext as a password. This shape makes it read as empty instead.
+3. **Existing installs are not switched automatically.** Empty is still harmful to an older
+   process sharing the database: it reopens setup, and mints a new agent envelope key over
+   the one agents have pinned. A new install starts on v2. An existing one is switched on
+   the Secrets page once every container is updated, and can be switched back before a
+   rollback. Switching existing installs at boot can follow in a later release, once nobody
+   is expected to roll back past this one.
+4. **The move replaces a value only if it is still the one it read**, so a password saved
+   while it runs is kept. It also now covers the EPM install key, which a new
+   `CONFIG_ENCRYPTION_KEY` used to leave behind.
+
+Not bound to the row: a token copied from one row to another still decrypts, as with Fernet.
 
 ## Phase 4: signatures
 
