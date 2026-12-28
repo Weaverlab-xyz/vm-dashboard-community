@@ -275,14 +275,22 @@ resource "google_cloud_run_v2_service" "ccp" {
         }
       }
 
-      # Cloud Run can only probe the serving port, not the ops listener on 8081, so a
-      # plain TCP check is what is available.
+      # Cloud Run can only probe the serving port, not the ops listener on 8081. The
+      # gateway answers GET /healthz on the CCP port, which is its documented liveness check.
       startup_probe {
-        tcp_socket {
+        http_get {
+          path = "/healthz"
           port = 8443
         }
         period_seconds    = 3
         failure_threshold = 20
+      }
+      liveness_probe {
+        http_get {
+          path = "/healthz"
+          port = 8443
+        }
+        period_seconds = 30
       }
     }
   }
