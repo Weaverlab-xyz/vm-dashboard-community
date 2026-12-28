@@ -44,6 +44,7 @@ _STORED_FAIL = {"failed", "error"}
 _KIND_LABELS = {"function": "Cloud function", "certlab": "Certificate lab",
                 "spirelab": "SPIRE lab", "workloadk8s": "Workload token",
                 "workloadcloud": "Workload cloud credential", "pov": "Proof of value",
+                "pipelinerole": "CI/CD pipeline role",
                 "desktop": "Virtual desktop", "vm": "Virtual machine",
                 "database": "Database", "k8s": "Kubernetes cluster"}
 

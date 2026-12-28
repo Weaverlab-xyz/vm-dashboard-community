@@ -17,6 +17,7 @@ import os
 import sys
 import tempfile
 import textwrap
+from _agent_src import load_agent  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -29,7 +30,7 @@ def _load(name, *parts):
     return mod
 
 
-agent = _load("agent", "runners", "agent", "agent.py")
+agent = load_agent("agent")
 sealing = _load("agent_sealing", "web_dashboard", "services", "agent_sealing.py")
 
 IMG = "chrweav/ansible-cloud@sha256:" + "c" * 64

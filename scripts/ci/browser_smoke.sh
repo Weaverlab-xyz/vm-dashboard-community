@@ -15,7 +15,9 @@
 #   scripts/ci/browser_smoke.sh            # offline: external hosts blocked
 #   ONLINE=1 scripts/ci/browser_smoke.sh   # CI: external hosts reachable (Mermaid, Swagger UI)
 #
-# Afterwards it runs scripts/ci/css_coverage.sh over every class name the pages carried.
+# Afterwards it runs scripts/ci/css_coverage.sh over every class name the pages carried,
+# then tests/browser_privileged_access.js against the demo instance: the Privileged access
+# page with its APIs faked, checked for what it shows.
 #
 # Needs: python with web_dashboard/requirements.txt, node, and playwright (npm) with a
 # Chromium it can launch. CHROMIUM_PATH overrides the browser binary.
@@ -90,7 +92,10 @@ DEMO_FEATURES='{"remote_agents_enabled":true,"ansible_enabled":true,"proxmox_ena
 start demo 18731 demo "$(echo "$DEMO_FEATURES" | tr -d '\n ')" \
   CERT_LAB_ENABLED=true SPIRE_LAB_ENABLED=true WORKLOAD_CREDENTIALS_ENABLED=true \
   K8S_MANAGEMENT_ENABLED=true PRA_ENABLED=true NETCELL_ENABLED=true \
-  VMWARE_ENABLED=true VDESKTOPS_ENABLED=true DIRECTORIES_ENABLED=true
+  VMWARE_ENABLED=true VDESKTOPS_ENABLED=true DIRECTORIES_ENABLED=true \
+  ENTRA_GOVERNANCE_ENABLED=true AWS_PRIVILEGED_ACCESS_ENABLED=true \
+  GCP_PRIVILEGED_ACCESS_ENABLED=true ENTITLE_PRIVILEGED_ENABLED=true \
+  INSIGHTS_PRIVILEGED_ENABLED=true
 start pov 18732 pov '{}' POV_ENVIRONMENTS_ENABLED=true
 
 fail=0
@@ -107,4 +112,7 @@ for inst in "demo 18731" "pov 18732"; do
     ALLOW="$ROOT/tests/browser_smoke_allow.json" node "$ROOT/tests/browser_smoke.js" || fail=1
 done
 scripts/ci/css_coverage.sh "$WORK"/classes-*.json || fail=1
+# Then what one page shows, with its APIs faked: tests/browser_privileged_access.js.
+BASE="http://127.0.0.1:18731" TOKEN="$(token 18731)" \
+  node "$ROOT/tests/browser_privileged_access.js" || fail=1
 exit $fail

@@ -32,19 +32,15 @@ So three properties, each of which is the whole point of the file:
 Standalone or under pytest:
     python tests/test_agent_policy_shape.py
 """
-import importlib.util
 import os
 import sys
 import tempfile
 import textwrap
+from _agent_src import load_agent, agent_source  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_AGENT_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
 
-_spec = importlib.util.spec_from_file_location("agent", _AGENT_PATH)
-agent = importlib.util.module_from_spec(_spec)
-sys.modules["agent"] = agent
-_spec.loader.exec_module(agent)
+agent = load_agent("agent")
 
 
 def _policy(doc: str):
@@ -266,7 +262,7 @@ def test_these_are_startup_failures_not_job_refusals():
 def test_the_parser_has_no_silent_skip_left_in_it():
     """A source check, because the lenient `continue` reads as harmless tidying and the
     behaviour it restores is invisible in every other test."""
-    src = open(_AGENT_PATH, encoding="utf-8").read()
+    src = agent_source()
     body = src.split("def _parse_targets", 1)[1].split("\n    @classmethod", 1)[0]
     assert "continue" not in body, "a skipped target is a grant that silently vanishes"
     assert "yaml.safe_load(raw)" not in src, "policy.yaml must use the strict loader"

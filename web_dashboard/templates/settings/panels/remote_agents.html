@@ -74,6 +74,21 @@
             </span>
           </label>
 
+          <label class="flex items-start gap-2 pt-1">
+            <input type="checkbox" x-model="panelCfg.dashboard_secrets_require_pq"
+                   class="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+            <span class="text-sm text-gray-700">
+              Require post-quantum sealing for dashboard-held credentials
+              <span class="block text-[11px] text-gray-500">
+                Agents on 2.19 or later already receive credentials sealed with ML-KEM-768 and
+                X25519 together, so recorded traffic stays closed to a future quantum computer.
+                Older agents get X25519 alone. With this on they get nothing until updated,
+                and neither do cloud Ansible runners whose image has
+                <code class="font-mono">cryptography</code> older than 48. Off by default.
+              </span>
+            </span>
+          </label>
+
           <!-- ── Signing audience (read-only) ──────────────────────────────────
                A separate box from the field above, because they are separate values and
                conflating them is the bug: Public base URL is what you *state*, the audience

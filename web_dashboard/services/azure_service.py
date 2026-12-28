@@ -561,6 +561,127 @@ async def service_principal_object_id(app_id: str) -> str:
     return ""
 
 
+def _json_getter(client, token: str):
+    """``get_json(url) -> (status, body)`` over one httpx client and bearer token."""
+    def get_json(url):
+        resp = client.get(url, headers={"Authorization": f"Bearer {token}"})
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        return resp.status_code, body
+    return get_json
+
+
+def _json_caller(client, token: str):
+    """``call(method, url, body=None) -> (status, body)``: :func:`_json_getter` that writes."""
+    def call(method, url, body=None):
+        resp = client.request(method, url, json=body,
+                              headers={"Authorization": f"Bearer {token}"})
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return resp.status_code, data
+    return call
+
+
+async def arm_call(fn, *args):
+    """Run ``fn(call, subscription, *args)`` in the Azure pool with an ARM ``call``. Used by
+    ``pipeline_role_service`` for the federated credentials it adds and removes."""
+    import httpx
+    credential, sub_id = await _ensure_creds()
+
+    def _run():
+        token = credential.get_token(f"{_ARM}/.default").token
+        with httpx.Client(timeout=30) as client:
+            return fn(_json_caller(client, token), sub_id, *args)
+
+    return await _to_thread(_run)
+
+
+async def list_pipeline_trusts_apps() -> dict:
+    """Federated credentials on every app registration, via Microsoft Graph, as
+    ``pipeline_trust.listing`` output. Read-only; a refusal is ``no_permission``."""
+    import httpx
+    from . import pipeline_trust
+    credential, _sub = await _ensure_creds()
+
+    def _run():
+        token = credential.get_token(f"{_GRAPH}/.default").token
+        with httpx.Client(timeout=30) as client:
+            return pipeline_trust.list_azure_apps_sync(_json_getter(client, token))
+
+    return await _to_thread(_run)
+
+
+async def list_pipeline_trusts_identities() -> dict:
+    """Federated credentials on every user-assigned managed identity in the subscription,
+    via ARM, as ``pipeline_trust.listing`` output. Read-only."""
+    import httpx
+    from . import pipeline_trust
+    credential, sub_id = await _ensure_creds()
+
+    def _run():
+        token = credential.get_token(f"{_ARM}/.default").token
+        with httpx.Client(timeout=30) as client:
+            return pipeline_trust.list_azure_identities_sync(
+                _json_getter(client, token), sub_id)
+
+    return await _to_thread(_run)
+
+
+async def list_app_credentials() -> dict:
+    """Every app registration's client secrets and certificates, via Microsoft Graph.
+
+    Read-only; ``cloud_identity_discovery.listing`` output. Needs the same Graph
+    application permission as :func:`service_principal_object_id`, and a refusal comes back
+    as the listing's ``no_permission`` state, never as an empty list.
+    """
+    import httpx
+    from datetime import datetime, timezone
+    from . import cloud_identity_discovery as cid
+    credential, _sub = await _ensure_creds()
+
+    def _run():
+        token = credential.get_token(f"{_GRAPH}/.default").token
+        with httpx.Client(timeout=30) as client:
+            def get_json(url):
+                resp = client.get(url, headers={"Authorization": f"Bearer {token}"})
+                try:
+                    body = resp.json()
+                except ValueError:
+                    body = {}
+                return resp.status_code, body
+            return cid.list_azure_secrets_sync(get_json, datetime.now(timezone.utc))
+
+    return await _to_thread(_run)
+
+
+_KEY_VAULT_SCOPE = "https://vault.azure.net/.default"
+
+
+async def list_key_vault_secrets() -> dict:
+    """Every key vault's secret attributes in the subscription, as
+    ``cloud_secret_discovery.listing`` output. Read-only and never a value: ARM lists the
+    vaults, each vault's ``GET /secrets`` lists ids and attributes. The data-plane token is
+    sent only to vault hosts the listing has checked."""
+    import httpx
+    from datetime import datetime, timezone
+    from . import cloud_secret_discovery as csd
+    credential, sub_id = await _ensure_creds()
+
+    def _run():
+        arm = credential.get_token(f"{_ARM}/.default").token
+        vault = credential.get_token(_KEY_VAULT_SCOPE).token
+        with httpx.Client(timeout=30) as client:
+            return csd.list_azure_secrets_sync(
+                _json_getter(client, arm), _json_getter(client, vault), sub_id,
+                datetime.now(timezone.utc))
+
+    return await _to_thread(_run)
+
+
 async def ensure_role_assignment(*, scope: str, role: str, principal_id: str,
                                  principal_type: str = "ServicePrincipal") -> dict:
     """Idempotently assign ``role`` on ``scope`` to ``principal_id``.
@@ -3525,19 +3646,26 @@ from .azure_aci_runners import (  # noqa: E402,F401
     _ACI_RESTART_MAP,
     _ANSIBLE_RUNNER_PREFIX,
     _K8S_RUNNER_PREFIX,
+    _TENANT_ROBOT_CONTAINER,
+    _TENANT_ROBOT_POLLS,
+    _TENANT_ROBOT_PREFIX,
     _deploy_compose_aci_sync,
     _list_aci_container_instances_sync,
     _run_aci_ansible_local_sync,
     _run_aci_ansible_sync,
     _run_aci_k8s_sync,
+    _run_aci_tenant_robot_sync,
     _stop_aci_container_group_sync,
+    _sweep_tenant_robot_groups_sync,
     _windows_ssh_args,
     deploy_compose_aci,
     list_aci_container_instances,
     run_aci_ansible_local_task,
     run_aci_ansible_task,
     run_aci_k8s_task,
+    run_aci_tenant_robot_task,
     stop_aci_container_group,
+    sweep_tenant_robot_groups,
 )
 
 

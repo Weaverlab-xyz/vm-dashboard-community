@@ -29,7 +29,7 @@
 # digest carried 44 fixable HIGH/CRITICAL findings (OpenSSL, expat, python3, rsync,
 # ansible-core); this one has none.
 #   willhallonline/ansible:latest as of 2026-10-26
-FROM willhallonline/ansible:latest@sha256:0684d4ebed1cc11212f9d45b2768b6bd4ce27d04d5d690b8658d6b26a8b61c96
+FROM willhallonline/ansible:latest@sha256:6b56af843d6160dc68da5f4adc1aa1379a9a727fd0a3f5e3f94ae8cf9c06878a
 
 # The upstream image now defaults to the unprivileged `ansible` user. Both RUN layers
 # below write to system paths, and every runner that consumes this image ran as root for

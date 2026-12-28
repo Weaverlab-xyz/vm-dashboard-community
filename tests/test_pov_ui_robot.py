@@ -16,7 +16,6 @@ stubs the Docker Engine. No network, no FastAPI.
 Runs under pytest, or standalone:
     python tests/test_pov_ui_robot.py
 """
-import importlib.util
 import json
 import os
 import pathlib
@@ -28,17 +27,18 @@ sys.path.insert(0, _ROOT)
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-pov-ui-robot")
 
 from web_dashboard import database as d  # noqa: E402
+from web_dashboard.database import User  # noqa: E402
+from web_dashboard.utils.clock import utcnow  # noqa: E402
+from datetime import timedelta  # noqa: E402
 
 d.Base.metadata.create_all(bind=d.engine)
 
 from web_dashboard.services import (agent_service, agent_ui_robot_meta,  # noqa: E402
                                     bt_tenant_service, pov_broker, pov_env_service,
                                     pov_ui_robot)
+from _agent_src import load_agent, agent_source  # noqa: E402
 
-_AGENT_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
-_spec = importlib.util.spec_from_file_location("agent_ui_robot_t", _AGENT_PATH)
-agent = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(agent)
+agent = load_agent("agent_ui_robot_t")
 
 
 def _name(prefix):
@@ -78,8 +78,10 @@ def _ready(db):
     row = _agent(db)
     ps, pra = _tenant(db, "password_safe"), _tenant(db, "pra")
     env = _env(db, broker_agent_id=row.id, ps_tenant_id=ps["id"], pra_tenant_id=pra["id"])
-    pov_ui_robot.set_credentials(env, {"ps_user": "svc-ps", "ps_password": "ps-pw-123456",
-                                       "ps_totp_secret": "TOTPSECRET234567"})
+    pov_ui_robot.set_credentials({"robot_user": "svc-robot", "robot_password": "ps-pw-123456",
+                                  "robot_totp_secret": "AAAABBBBCCCCDDDD"})
+    from web_dashboard.services import config_service
+    config_service.set("pov_ui_robot_dashboard_url", "https://pov.example.com/")
     return env, row
 
 
@@ -126,7 +128,7 @@ def test_a_ready_pov_queues_a_job_with_no_credential_in_it():
     job = pov_ui_robot.queue(db, env, task="installer", created_by="tester")
     assert job.job_type == "agent_ui_robot"
     blob = repr(job.metadata_dict)
-    for secret in ("ps-pw-123456", "TOTPSECRET234567", "svc-ps"):
+    for secret in ("ps-pw-123456", "AAAABBBBCCCCDDDD", "svc-robot"):
         assert secret not in blob
     assert job.metadata_dict["environment_id"] == env.id
     assert job.metadata_dict["task"] == "installer"
@@ -164,19 +166,21 @@ def test_a_pov_with_no_control_node_is_refused():
 def test_missing_logins_are_named_and_never_echoed():
     db = d.SessionLocal()
     env, _row = _ready(db)
-    pov_ui_robot.set_credentials(env, {"ps_password": ""})
+    pov_ui_robot.set_credentials({"robot_password": ""})
     text = _refusal(lambda: pov_ui_robot.preflight(db, env, "installer"))
-    assert "ps_password" in text and "Nothing was queued." in text
+    assert "robot_password" in text and "Nothing was queued." in text
     assert "ps-pw-123456" not in text
     db.close()
 
 
-def test_the_integration_needs_pra_and_the_ps_api_key():
+def test_the_integration_needs_no_password_safe_credential_from_anyone():
+    """The robot makes its own Password Safe credentials, so a tenant with no API client id and
+    secret is not a reason to refuse, and nothing is asked of the presenter."""
     db = d.SessionLocal()
     env, _row = _ready(db)
-    text = _refusal(lambda: pov_ui_robot.preflight(db, env, "integration"))
-    for field in ("pra_user", "pra_password", "ps_api_key", "ps_runas_user"):
-        assert field in text
+    ps = bt_tenant_service.resolve(db, "password_safe", env.ps_tenant_id)
+    bt_tenant_service.update(db, ps.id, client_id="", updated_by="t")
+    assert pov_ui_robot.preflight(db, env, "integration")
     db.close()
 
 
@@ -193,8 +197,8 @@ def test_an_unknown_task_is_refused():
 def test_stored_logins_are_reported_as_flags_never_values():
     db = d.SessionLocal()
     env, _row = _ready(db)
-    state = pov_ui_robot.credential_state(env)
-    assert state["ps_user"] is True and state["pra_user"] is False
+    state = pov_ui_robot.credential_state()
+    assert state["robot_user"] is True and state["robot_totp_secret"] is True
     assert all(isinstance(v, bool) for v in state.values())
     db.close()
 
@@ -202,46 +206,120 @@ def test_stored_logins_are_reported_as_flags_never_values():
 def test_an_unknown_credential_field_is_refused_not_dropped():
     db = d.SessionLocal()
     env, _row = _ready(db)
-    assert "bogus" in _refusal(lambda: pov_ui_robot.set_credentials(env, {"bogus": "x"}))
+    assert "bogus" in _refusal(lambda: pov_ui_robot.set_credentials({"bogus": "x"}))
     db.close()
 
 
-def test_teardown_clears_the_logins():
+def test_the_shared_account_lives_in_the_settings_keys_and_a_reference_resolves():
+    """One account for every POV, kept under the Settings panel's keys. A secret reference in
+    any of them is resolved when the bundle is built (config_service.get does that), so the
+    bundle holds the real value and the panel never has to."""
+    from web_dashboard.services import config_service
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    pov_ui_robot.set_credentials({"robot_user": "svc-robot"})
+    assert config_service.get("pov_ui_robot_user") == "svc-robot"
+    assert config_service.get("pov/ui_robot/robot_user") == ""
+    config_service.set("pov_ui_robot_password", "aws_sm://dashboard/robot_password")
+    real = config_service._resolve_external
+    try:
+        config_service._resolve_external = lambda raw, workgroup=None: "from-the-vault"
+        assert pov_ui_robot._get("robot_password") == "from-the-vault"
+    finally:
+        config_service._resolve_external = real
+    pov_ui_robot.set_credentials({"robot_password": "ps-pw-123456"})
+    db.close()
+
+
+def test_an_account_stored_by_the_pov_page_is_still_read():
+    """Before the Settings panel the POV page wrote pov/ui_robot/<field>. An install that
+    stored its account then must keep working until it is saved again in Settings."""
+    from web_dashboard.services import config_service
+    config_service.delete("pov_ui_robot_totp_secret")
+    config_service.set("pov/ui_robot/robot_totp_secret", "LEGACYTOTP234567")
+    try:
+        assert pov_ui_robot._get("robot_totp_secret") == "LEGACYTOTP234567"
+        assert pov_ui_robot.credential_state()["robot_totp_secret"] is True
+        pov_ui_robot.set_credentials({"robot_totp_secret": "NEWTOTP234567"})
+        assert config_service.get("pov/ui_robot/robot_totp_secret") == ""
+        assert pov_ui_robot._get("robot_totp_secret") == "NEWTOTP234567"
+    finally:
+        pov_ui_robot.set_credentials({"robot_totp_secret": ""})
+        config_service.delete("pov/ui_robot/robot_totp_secret")
+
+
+def test_the_settings_panel_is_wired_everywhere_it_has_to_be():
+    """The panel needs the model, the registry entry, the config-only entry (no toggle), the
+    secret list (so GET never returns a value and the Secrets page can move them to a vault),
+    config fields, the integrations row and the include. Missing any one fails silently."""
+    from web_dashboard.api import setup as setup_api
+    from web_dashboard.config import Settings
+    from web_dashboard.services import secret_hygiene
+    fields = ("pov_ui_robot_user", "pov_ui_robot_password", "pov_ui_robot_totp_secret")
+    assert setup_api._FEATURE_MODELS["pov_ui_robot"] is setup_api.PovUiRobotFeatureConfig
+    assert "pov_ui_robot" in setup_api._CONFIG_ONLY_FEATURES
+    for f in fields:
+        assert f in Settings.model_fields, f
+        assert f in secret_hygiene.SECRET_KEYS, f
+        assert f in setup_api.PovUiRobotFeatureConfig.model_fields, f
+    root = pathlib.Path(_ROOT) / "web_dashboard" / "templates"
+    assert (root / "settings" / "panels" / "pov_ui_robot.html").is_file()
+    assert 'settings/panels/pov_ui_robot.html' in (root / "settings.html").read_text(encoding="utf-8")
+    assert "key: 'pov_ui_robot'" in (root / "settings" / "script" / "integrations.js").read_text(encoding="utf-8")
+    panel = (root / "settings" / "panels" / "pov_ui_robot.html").read_text(encoding="utf-8")
+    for f in fields:
+        assert f"panelCfg.{f}" in panel, f
+
+
+def test_the_pov_page_has_no_robot_form():
+    """The account is one setting for every POV, so the POV page only points at Settings."""
+    root = pathlib.Path(_ROOT) / "web_dashboard"
+    page = (root / "templates" / "pov" / "detail.html").read_text(encoding="utf-8")
+    script = (root / "static" / "js" / "pov_detail.js").read_text(encoding="utf-8")
+    for gone in ("robotDraft", "saveRobotLogins", "robotFields", "robotOpen"):
+        assert gone not in page and gone not in script, gone
+    assert 'href="/settings"' in page
+
+
+def test_teardown_leaves_the_shared_account_alone():
+    """The robot account belongs to every POV, so one POV's teardown must not delete it."""
     from web_dashboard.services import pov_resource_broker
     db = d.SessionLocal()
     env, _row = _ready(db)
     pov_resource_broker.teardown(db, env)
-    assert not any(pov_ui_robot.credential_state(env).values())
+    assert pov_ui_robot.credential_state()["robot_password"] is True
     db.close()
 
 
-def test_the_installer_bundle_holds_ps_logins_only():
+def test_the_installer_bundle_signs_in_through_pathfinder_and_carries_no_ps_login():
     db = d.SessionLocal()
     env, _row = _ready(db)
     job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
     bundle, scrub = pov_ui_robot.bundle_for_job(db, job, "https://dash.example.com/")
-    assert bundle["PS_PASSWORD"] == "ps-pw-123456"
-    assert bundle["DASHBOARD_URL"] == "https://dash.example.com"
+    assert bundle["PRA_PASSWORD"] == "ps-pw-123456"
+    assert not any(k.startswith("PS_") and k not in ("PS_URL", "PS_GROUP") for k in bundle)
+    assert bundle["DASHBOARD_URL"] == "https://pov.example.com"  # the Settings value
     assert bundle["POV_ENV_ID"] == env.id
     from urllib.parse import urlsplit
     assert urlsplit(bundle["PS_URL"]).hostname == "pas.example.com"
     assert urlsplit(bundle["PS_URL"]).scheme == "https"
     assert "/BeyondTrust" not in bundle["PS_URL"]
-    assert not any(k.startswith("PRA_") for k in bundle)
-    assert "ps-pw-123456" in scrub and "TOTPSECRET234567" in scrub
+    assert "ps-pw-123456" in scrub and "AAAABBBBCCCCDDDD" in scrub
     db.close()
 
 
-def test_the_integration_bundle_adds_pra_and_the_api_key():
+def test_the_integration_bundle_uses_the_shared_account_and_names_the_group():
     db = d.SessionLocal()
     env, _row = _ready(db)
-    pov_ui_robot.set_credentials(env, {"pra_user": "svc-pra", "pra_password": "pra-pw-123456",
-                                       "ps_api_key": "apikey-123456", "ps_runas_user": "runas"})
     job = pov_ui_robot.queue(db, env, task="integration", created_by="t")
     bundle, scrub = pov_ui_robot.bundle_for_job(db, job, "https://dash.example.com")
-    assert bundle["PRA_PASSWORD"] == "pra-pw-123456"
-    assert bundle["PS_API_KEY"] == "apikey-123456" and bundle["PS_RUNAS_USER"] == "runas"
-    assert "apikey-123456" in scrub and "pra-pw-123456" in scrub
+    assert bundle["PRA_USER"] == "svc-robot" and bundle["PRA_PASSWORD"] == "ps-pw-123456"
+    # No Password Safe credential rides along: the robot makes its own. It is told which group
+    # authorizes the Application User, which is named after the tenant.
+    assert "PS_CLIENT_ID" not in bundle and "PS_CLIENT_SECRET" not in bundle
+    ps = bt_tenant_service.resolve(db, "password_safe", env.ps_tenant_id)
+    assert bundle["PS_GROUP"] == ps.name
+    assert "sekrit" not in scrub and "ps-pw-123456" in scrub
     db.close()
 
 
@@ -259,7 +337,7 @@ def test_the_bundle_is_derived_from_the_job_row_alone():
 
 
 def test_the_seal_ref_matches_the_agent_build():
-    src = pathlib.Path(_AGENT_PATH).read_text(encoding="utf-8")
+    src = agent_source()
     assert f'UI_ROBOT_SEAL_REF = "{pov_ui_robot.SEAL_REF}"' in src
 
 
@@ -445,11 +523,10 @@ def test_describe_reports_flags_and_the_preflights_own_refusal():
     out = pov_ui_robot.describe(db, env)
     assert out["ui_robot_wanted"] is True and out["ui_robot_job_id"] == ""
     assert out["ui_robot_installer_block"] == ""
-    # The integration needs logins the installer does not; the page must say which.
-    assert "pra_user" in out["ui_robot_integration_block"]
+    assert out["ui_robot_integration_block"] == ""
     assert "Nothing was queued" not in out["ui_robot_integration_block"]
     assert all(isinstance(v, bool) for v in out["ui_robot_stored"].values())
-    for secret in ("ps-pw-123456", "TOTPSECRET234567", "svc-ps"):
+    for secret in ("ps-pw-123456", "AAAABBBBCCCCDDDD", "svc-ps"):
         assert secret not in repr(out)
     db.close()
 
@@ -461,8 +538,8 @@ def test_describe_agrees_with_what_queue_would_do():
     pov_ui_robot.queue(db, env, task="installer", created_by="t")
     out = pov_ui_robot.describe(db, env)
     assert out["ui_robot_job_id"]
-    pov_ui_robot.clear_credentials(env)
-    assert "ps_user" in pov_ui_robot.describe(db, env)["ui_robot_installer_block"]
+    pov_ui_robot.clear_credentials()
+    assert "robot_user" in pov_ui_robot.describe(db, env)["ui_robot_installer_block"]
     db.close()
 
 
@@ -517,6 +594,158 @@ def test_a_held_queue_claim_refuses_a_second_request_and_a_stale_one_is_taken():
     job.status = "completed"
     db.commit()
     db.close()
+
+
+def test_the_installer_calls_the_configured_dashboard_url_not_the_agent_host():
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
+    bundle, _scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    assert bundle["DASHBOARD_URL"] == "https://pov.example.com"
+    db.close()
+
+
+def test_the_installer_is_refused_without_a_dashboard_url_and_integration_is_not():
+    from web_dashboard.services import config_service
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    config_service.set("pov_ui_robot_dashboard_url", "")
+    try:
+        msg = _refusal(lambda: pov_ui_robot.queue(db, env, task="installer", created_by="t"))
+        assert "Dashboard URL for the robot" in msg and msg.endswith("Nothing was queued.")
+        pov_ui_robot.queue(db, env, task="integration", created_by="t")  # never calls the dashboard
+    finally:
+        config_service.set("pov_ui_robot_dashboard_url", "https://pov.example.com/")
+        db.close()
+
+
+def test_the_installer_bundle_carries_a_per_job_dashboard_client_that_authenticates():
+    from web_dashboard.services import service_accounts
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
+    bundle, scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    cid, secret = bundle["DASHBOARD_CLIENT_ID"], bundle["DASHBOARD_CLIENT_SECRET"]
+    client = service_accounts.authenticate_client(db, cid, secret)
+    assert client is not None, "the minted secret must work at the token endpoint"
+    assert client.secret_expires_at - utcnow() <= pov_ui_robot.ROBOT_SECRET_LIFETIME
+    assert secret in scrub
+    user = db.query(User).filter(User.id == client.user_id).first()
+    assert user.is_service_account and not user.is_admin
+    assert user.permissions_dict == pov_ui_robot.ROBOT_PERMISSIONS
+    db.close()
+
+
+def test_the_integration_bundle_gets_no_dashboard_client():
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="integration", created_by="t")
+    bundle, _scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    assert "DASHBOARD_CLIENT_ID" not in bundle and "DASHBOARD_CLIENT_SECRET" not in bundle
+    db.close()
+
+
+def test_the_robot_account_is_re_pinned_and_expired_clients_are_revoked():
+    from web_dashboard.database import OAuthClient
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
+    first, _s = pov_ui_robot.mint_job_client(db, job, env)
+    user = db.query(User).filter(User.username == pov_ui_robot.robot_account_name(env)).first()
+    user.permissions_dict = {"vms": ["read", "write"]}          # a hand edit that widens it
+    row = db.query(OAuthClient).filter(OAuthClient.client_id == first).first()
+    row.secret_expires_at = utcnow() - timedelta(minutes=1)    # that job's secret has lapsed
+    db.commit()
+    second, _s = pov_ui_robot.mint_job_client(db, job, env)
+    db.expire_all()
+    assert first != second
+    assert db.query(OAuthClient).filter(OAuthClient.client_id == first).first().is_active is False
+    assert db.query(OAuthClient).filter(OAuthClient.client_id == second).first().is_active is True
+    user = db.query(User).filter(User.username == pov_ui_robot.robot_account_name(env)).first()
+    assert user.permissions_dict == pov_ui_robot.ROBOT_PERMISSIONS
+    db.close()
+
+
+def test_the_robot_prefers_the_client_secret_over_the_agents_svid():
+    src = (pathlib.Path(__file__).resolve().parent.parent / "runners" / "ui-robot" / "robot"
+           / "__main__.py").read_text(encoding="utf-8")
+    fn = src[src.index("def _dashboard"):src.index("def run_installer")]
+    assert fn.index("DASHBOARD_CLIENT_SECRET") < fn.index("from_spiffe_svid"), (
+        "the agent always sets DASHBOARD_SPIFFE_JWT_FILE, so the secret must be checked first")
+
+
+def test_the_robot_account_reaches_only_its_own_pov():
+    from web_dashboard.api import pov_gates
+    from web_dashboard.api.auth import pov_env_scope
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    other = _env(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="t")
+    cid, _secret = pov_ui_robot.mint_job_client(db, job, env)
+    user = db.query(User).filter(User.username == pov_ui_robot.robot_account_name(env)).first()
+    assert pov_gates.may_on_env(user, db, env.id, "write") is True
+    assert pov_gates.may_on_env(user, db, other.id, "write") is False
+    assert pov_gates.may_on_env(user, db, env.id, "delete") is False
+    assert pov_env_scope(user, db) == {env.id}        # every other POV is a 404
+    db.close()
+
+
+def test_the_minted_secret_stages_the_key_on_its_own_pov_over_http_and_not_on_another():
+    """End to end through the real token endpoint and route gates: the POV is owned by a human
+    (or nobody), never by the service account, so access has to come from its picker."""
+    import base64
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from web_dashboard.api import oauth as oauth_api, pov as pov_api
+    oauth_api._client_ip = lambda request: "10.9.9.9"
+    app = FastAPI()
+    app.include_router(oauth_api.router)
+    app.include_router(pov_api.router)
+    c = TestClient(app)
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    other = _env(db)
+    job = pov_ui_robot.queue(db, env, task="installer", created_by="a-human")
+    b, _scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    basic = base64.b64encode(
+        f"{b['DASHBOARD_CLIENT_ID']}:{b['DASHBOARD_CLIENT_SECRET']}".encode()).decode()
+    tok = c.post("/api/oauth/token", data={"grant_type": "client_credentials"},
+                 headers={"Authorization": "Basic " + basic})
+    assert tok.status_code == 200, tok.text
+    hdr = {"Authorization": "Bearer " + tok.json()["access_token"]}
+    body = {"asset": "x.exe", "installer_key": "k", "install": False}
+    assert c.post(f"/api/pov/managed/{env.id}/resource-broker", json=body,
+                  headers=hdr).status_code == 202
+    assert c.post(f"/api/pov/managed/{other.id}/resource-broker", json=body,
+                  headers=hdr).status_code in (403, 404)
+    db.close()
+
+
+def test_the_brokers_task_is_known_and_reads_only():
+    assert "brokers" in agent_ui_robot_meta.VALID_TASKS
+    assert agent_ui_robot_meta.check({"task": "brokers"}) == ""
+    db = d.SessionLocal()
+    env, _row = _ready(db)
+    job = pov_ui_robot.queue(db, env, task="brokers", created_by="t")
+    assert job.metadata_dict["task"] == "brokers"
+    bundle, scrub = pov_ui_robot.bundle_for_job(db, job, "https://agents.example.com")
+    assert bundle["ROBOT_TASK"] == "brokers"
+    assert bundle["PRA_USER"] == "svc-robot" and bundle["PRA_PASSWORD"] == "ps-pw-123456"
+    # Read-only: no dashboard client to upload with, and no group to grant anything to.
+    assert "DASHBOARD_CLIENT_ID" not in bundle and "DASHBOARD_CLIENT_SECRET" not in bundle
+    assert "PS_GROUP" not in bundle
+    assert "ps-pw-123456" in scrub
+    db.close()
+
+
+def test_the_agent_runs_the_brokers_task_and_still_refuses_an_unknown_one():
+    engine, result, _fetched = _run_robot(task="brokers", bundle={"ROBOT_TASK": "brokers"})
+    assert result == {"task": "brokers", "ok": True}
+    try:
+        _run_robot(task="wipe", bundle={"ROBOT_TASK": "wipe"})
+    except agent.PolicyRefusal:
+        return
+    raise AssertionError("an unknown task must be refused")
 
 
 if __name__ == "__main__":

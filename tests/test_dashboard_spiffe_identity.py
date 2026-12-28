@@ -133,7 +133,8 @@ dashboard_spire._run = SPIRE
 _KEYS = ("dashboard_spiffe_identity_enabled", "dashboard_spiffe_issuer",
          "dashboard_spiffe_aud_aws", "dashboard_spiffe_aud_azure",
          "dashboard_spiffe_aud_gcp", "dashboard_spiffe_aud_wlc",
-         "wlc_identity_audience", "spire_attest_enabled")
+         "wlc_identity_audience", "spire_attest_enabled",
+         "dashboard_spiffe_aud_vault", "vault_addr", "vault_jwt_audience")
 
 
 def _fresh(**settings):
@@ -263,6 +264,20 @@ def test_audiences_that_cannot_be_resolved_say_which_setting_to_fix():
                wlc_identity_audience="api://wlc-registration")
     dashboard_identity.refresh()
     assert dashboard_identity.claims(_token(d, "wlc"))["aud"] == ["api://wlc-registration"]
+
+
+def test_the_vault_token_names_its_audience_or_the_vault_address():
+    _fresh(dashboard_spiffe_identity_enabled=True, dashboard_spiffe_aud_vault=True)
+    assert "HashiCorp Vault is ticked" in dashboard_identity.refresh()["error"]
+    d = _fresh(dashboard_spiffe_identity_enabled=True, dashboard_spiffe_aud_vault=True,
+               vault_addr="https://vault.example.com:8200")
+    dashboard_identity.refresh()
+    assert dashboard_identity.claims(_token(d, "vault"))["aud"] == \
+        ["https://vault.example.com:8200"]
+    d = _fresh(dashboard_spiffe_identity_enabled=True, dashboard_spiffe_aud_vault=True,
+               vault_addr="https://vault.example.com:8200", vault_jwt_audience="vault-prod")
+    dashboard_identity.refresh()
+    assert dashboard_identity.claims(_token(d, "vault"))["aud"] == ["vault-prod"]
 
 
 def test_a_plain_http_issuer_is_refused():

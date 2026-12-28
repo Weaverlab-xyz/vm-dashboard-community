@@ -833,6 +833,50 @@ async def azure_dashboard_stats(
     return out
 
 
+_IDENTITY_CACHE_KEY = "azure_identity_keys"
+_IDENTITY_TTL = 60
+
+
+@router.get("/identities", summary="App registration secrets and certificates: age and expiry, read-only")
+async def azure_identities(_: User = Depends(require_admin)) -> dict:
+    from ..services import feature_flags
+    if not feature_flags.flags().get("cloud_identity_discovery_enabled"):
+        # 404, not 403: with the flag off the capability does not exist.
+        raise HTTPException(status_code=404,
+                            detail="Cloud identity discovery is not enabled on this instance.")
+    try:
+        result, cached_at = await cache_service.get_or_refresh(
+            _IDENTITY_CACHE_KEY, _IDENTITY_TTL, azure_service.list_app_credentials)
+    except AzureError as exc:
+        logger.warning("App registration secrets and certificates discovery failed: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    return {**result, "cached_at": cached_at, "cloud": "azure"}
+
+
+_SECRETS_CACHE_KEY = "azure_secrets_inventory"
+
+
+@router.get("/secrets", summary="Key Vault inventory: names and dates, never a value")
+async def azure_secrets(_: User = Depends(require_admin)) -> dict:
+    """Key Vault secrets, read-only, on the Cloud credentials flag and admin gate. Lists
+    metadata only: nothing here or behind it reads a value."""
+    from ..services import feature_flags
+    if not feature_flags.flags().get("cloud_identity_discovery_enabled"):
+        raise HTTPException(status_code=404,
+                            detail="Cloud identity discovery is not enabled on this instance.")
+    try:
+        result, cached_at = await cache_service.get_or_refresh(
+            _SECRETS_CACHE_KEY, _IDENTITY_TTL, azure_service.list_key_vault_secrets)
+    except AzureError as exc:
+        logger.warning("Key Vault inventory failed: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc))
+    # The join runs on each request rather than in the cache, so a reference added in
+    # Settings shows as managed at once.
+    from ..services import cloud_secret_discovery as csd
+    result = csd.with_references(result)
+    return {**result, "cached_at": cached_at, "cloud": "azure"}
+
+
 @router.get("/vms")
 async def list_vms(
     bust: bool = False,

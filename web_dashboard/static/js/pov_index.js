@@ -20,7 +20,7 @@ function povPage(tabSlugs) {
     // card never touches the by-hand form, and the reverse.
     quickName: '',
     quick: { blueprint_id: '', products: [], pra_field: '', password_safe_field: '',
-             entitle_field: '' },
+             entitle_field: '', insights_field: '', epml_field: '', epmw_field: '' },
     savingBlueprint: false,
     error: '',
     notice: '',
@@ -63,7 +63,7 @@ function povPage(tabSlugs) {
     // generic — a fourth product is then a registry entry, not more markup.
     form: { template_id: '', name: '', workgroup: '', project_id: '',
             broker_vm_name: '', pra_field: '', password_safe_field: '',
-            entitle_field: '', suspend_on_idle_seconds: 3600,
+            entitle_field: '', insights_field: '', epml_field: '', epmw_field: '', suspend_on_idle_seconds: 3600,
             use_case_products: [] },
     // The POV types, from services/pov_use_case_scope.PRESETS via a template global.
     useCasePresets: window.__povUseCasePresets || [],
@@ -73,6 +73,11 @@ function povPage(tabSlugs) {
     selectedBlueprint: '',
     rechecking: false,
     savingTenant: false,
+    // The tenant robot (services/tenant_robot_service): `available`/`block` come from the server's
+    // own preflight, so the button can never disagree with what the route will accept.
+    tenantRobot: { available: false, block: '', busy: false, jobId: '', status: '',
+                   form: { name: '', ps_url: '', pra_url: '' } },
+    _robotPoll: null,
     editingTenants: '',
     tenantEdit: {},
     editingGateway: '',
@@ -95,7 +100,7 @@ function povPage(tabSlugs) {
     // is the "still reads connected three weeks later" problem this page avoids.
     gatewayCheck: {},
     tenantForm: { kind: 'pra', name: '', base_url: '', client_id: '', secret: '',
-                  secret_ref: '', options: {}, is_default: false },
+                  secret_ref: '', install_key: '', options: {}, is_default: false },
     // The row being edited and the values it had when Edit was pressed, so Save can send
     // only what changed — see saveTenant.
     editingTenantId: '',
@@ -201,7 +206,7 @@ function povPage(tabSlugs) {
       const chosen = this.form.use_case_products;
       this.form.use_case_products = chosen.includes(kind)
           ? chosen.filter(x => x !== kind)
-          : this.tenantKinds.map(k => k.kind).filter(x => x === kind || chosen.includes(x));
+          : this.povKinds.map(k => k.kind).filter(x => x === kind || chosen.includes(x));
     },
 
     // `strict` for the checkbox: nothing chosen ticks nothing. Without it, nothing chosen
@@ -224,6 +229,13 @@ function povPage(tabSlugs) {
       // chosen", which is a different and much more comfortable thing than "chosen, and
       // the row is gone".
       return found ? found.name : '(unknown)';
+    },
+
+    // The kinds a POV can hold a tenant of. `tenantKinds` also carries registry-only kinds
+    // (registered and verified, no POV column yet), which belong on the register form and
+    // nowhere else: choosing one in a picker would silently do nothing.
+    get povKinds() {
+      return this.tenantKinds.filter(k => k.pov_product !== false);
     },
 
     optionKeysFor(kind) {
@@ -554,6 +566,9 @@ function povPage(tabSlugs) {
           ps_tenant_id: this.useCaseProductChosen('password_safe')
                         ? this.form.password_safe_field : '',
           entitle_tenant_id: this.useCaseProductChosen('entitle') ? this.form.entitle_field : '',
+          insights_tenant_id: this.useCaseProductChosen('insights') ? this.form.insights_field : '',
+          epml_tenant_id: this.useCaseProductChosen('epml') ? this.form.epml_field : '',
+          epmw_tenant_id: this.useCaseProductChosen('epmw') ? this.form.epmw_field : '',
           suspend_on_idle_seconds: this.form.suspend_on_idle_seconds,
           blueprint_id: this.selectedBlueprint,
           use_case_products: this.form.use_case_products.length
@@ -594,14 +609,14 @@ function povPage(tabSlugs) {
       const chosen = this.quick.products;
       this.quick.products = chosen.includes(kind)
           ? chosen.filter(x => x !== kind)
-          : this.tenantKinds.map(k => k.kind).filter(x => x === kind || chosen.includes(x));
+          : this.povKinds.map(k => k.kind).filter(x => x === kind || chosen.includes(x));
     },
 
     // The kinds a picker shows for. Nothing ticked means every product's use cases show,
     // so every product needs its tenant -- the same reading the server gives it.
     get quickKinds() {
       const chosen = this.quick.products;
-      return this.tenantKinds.filter(k => !chosen.length || chosen.includes(k.kind));
+      return this.povKinds.filter(k => !chosen.length || chosen.includes(k.kind));
     },
 
     // Labels of the products still without a tenant. Mirrors
@@ -660,6 +675,9 @@ function povPage(tabSlugs) {
           pra_tenant_id: pick('pra'),
           ps_tenant_id: pick('password_safe'),
           entitle_tenant_id: pick('entitle'),
+          insights_tenant_id: pick('insights'),
+          epml_tenant_id: pick('epml'),
+          epmw_tenant_id: pick('epmw'),
           use_case_products: this.quick.products.length ? this.quick.products : null,
         });
         this.notice = `Building ${this.quickName} from ${b.name}. `
@@ -791,6 +809,64 @@ function povPage(tabSlugs) {
           this.tenantForm.base_url = this.defaultBaseUrl(this.tenantForm.kind);
         }
       } catch (e) { this.tenants = []; }
+      await this.loadTenantRobot();
+    },
+
+    async loadTenantRobot() {
+      try {
+        const res = await this.apiFetch('/api/pov/tenants/robot');
+        if (!res.ok) return;
+        const d = await res.json();
+        this.tenantRobot.available = !!d.available;
+        this.tenantRobot.block = d.block || '';
+        // A run started from another tab or by someone else: pick it up rather than let a
+        // second press be refused.
+        if (d.job_id && !this.tenantRobot.busy) {
+          this.tenantRobot.busy = true; this.tenantRobot.jobId = d.job_id;
+          this.tenantRobot.status = `Robot is already running for ${d.job_tenant || 'a tenant'}.`;
+          this.pollTenantRobot();
+        }
+      } catch (e) { /* the button stays disabled; the manual form is unaffected */ }
+    },
+
+    async runTenantRobot() {
+      this.error = ''; this.notice = '';
+      this.tenantRobot.busy = true; this.tenantRobot.status = 'Queuing…';
+      try {
+        const f = this.tenantRobot.form;
+        const d = await this.post('/api/pov/tenants/robot',
+                                  { name: f.name, ps_url: f.ps_url, pra_url: f.pra_url });
+        this.tenantRobot.jobId = d.job_id;
+        this.tenantRobot.status = 'Queued. A run takes a few minutes.';
+        this.pollTenantRobot();
+      } catch (e) {
+        this.error = e.message;
+        this.tenantRobot.busy = false; this.tenantRobot.status = '';
+      }
+    },
+
+    pollTenantRobot() {
+      if (this._robotPoll) { clearTimeout(this._robotPoll); this._robotPoll = null; }
+      this._robotPoll = setTimeout(async () => {
+        try {
+          const res = await this.apiFetch(`/api/jobs/${this.tenantRobot.jobId}`);
+          const j = res.ok ? await res.json() : null;
+          if (j && ['completed', 'failed', 'cancelled'].includes(j.status)) {
+            this.tenantRobot.busy = false;
+            this.tenantRobot.status = '';
+            if (j.status === 'completed') {
+              this.notice = `Registered ${this.tenantRobot.form.name}. Press Verify on each row.`;
+              this.tenantRobot.form = { name: '', ps_url: '', pra_url: '' };
+              await this.loadTenants();
+            } else {
+              this.error = j.error_message || `The tenant robot ${j.status}.`;
+            }
+            return;
+          }
+          if (j && j.progress_message) this.tenantRobot.status = j.progress_message;
+        } catch (e) { /* keep polling: a blip is not a failed run */ }
+        this.pollTenantRobot();
+      }, 5000);
     },
 
     async createTenant() {
@@ -803,6 +879,7 @@ function povPage(tabSlugs) {
           client_id: this.tenantForm.client_id,
           secret: this.tenantForm.secret,
           secret_ref: this.tenantForm.secret_ref,
+          install_key: this.tenantForm.install_key,
           options: this.tenantForm.options,
           is_default: this.tenantForm.is_default,
         });
@@ -815,7 +892,7 @@ function povPage(tabSlugs) {
 
     blankTenantForm(kind) {
       return { kind, name: '', base_url: this.defaultBaseUrl(kind), client_id: '',
-               secret: '', secret_ref: '', options: {}, is_default: false };
+               secret: '', secret_ref: '', install_key: '', options: {}, is_default: false };
     },
 
     startEditTenant(t) {
@@ -824,6 +901,7 @@ function povPage(tabSlugs) {
       // what `update` reads as "keep".
       this.tenantForm = { kind: t.kind, name: t.name, base_url: t.base_url,
                           client_id: t.client_id, secret: '', secret_ref: t.secret_ref || '',
+                          install_key: '',
                           options: { ...(t.options || {}) }, is_default: false };
       this.tenantOriginal = { ...t, options: { ...(t.options || {}) } };
       this.editingTenantId = t.id;
@@ -853,6 +931,7 @@ function povPage(tabSlugs) {
                                .filter(([, v]) => v).sort()));
       if (kept(f.options) !== kept(orig.options)) body.options = f.options;
       if (f.secret) body.secret = f.secret;
+      if (f.install_key) body.install_key = f.install_key;
       if (!Object.keys(body).length) { this.notice = 'Nothing to change.'; return; }
 
       this.savingTenant = true; this.error = ''; this.notice = '';
@@ -1170,53 +1249,22 @@ function povPage(tabSlugs) {
       return left < 86400000 ? 'text-amber-700' : 'text-gray-600';
     },
 
-    // The suspend schedule. Prompts rather than a modal, matching setExpiry() above: this
-    // page has no modal machinery, and inventing some for four fields an SE touches once
-    // per POV would be more surface than the feature is worth.
+    // The suspend schedule, edited in the shared picker (static/js/schedule_dialog.js):
+    // time inputs, a timezone list and day checkboxes.
     async setSchedule(env) {
       const cur = env.schedule || {};
       // A platform with its own idle timer (Skytap) suspends itself: only ask for a start.
       const startOnly = env.idle_suspend_by === 'platform';
-      const suspend = startOnly ? '' : window.prompt(
-        'Suspend this POV at what local time each day? 24-hour HH:MM.\n' +
-        'Leave blank for a start-only schedule (or to remove the schedule).',
-        cur.suspend_at_local || '19:00');
-      if (suspend === null) return;
-      let resume = '', tz = '', days = '';
-      if (startOnly) {
-        resume = window.prompt(
-          'Start this POV at what local time? 24-hour HH:MM. Leave blank to remove the schedule.',
-          cur.resume_at_local || '08:00');
-        if (resume === null) return;
-      } else if (suspend.trim()) {
-        resume = window.prompt(
-          'Resume it at what time? Blank means it stays down until you start it.',
-          cur.resume_at_local || '08:00');
-        if (resume === null) return;
-      } else {
-        resume = window.prompt(
-          'Start this POV at what local time? 24-hour HH:MM. Leave blank to remove the schedule.',
-          cur.resume_at_local || '08:00');
-        if (resume === null) return;
-      }
-      if (suspend.trim() || resume.trim()) {
-        tz = window.prompt(
-          'Which timezone? An IANA name, e.g. Europe/London. Blank means UTC.',
-          cur.schedule_timezone || 'UTC');
-        if (tz === null) return;
-        days = window.prompt(
-          'Which days? Seven characters of 0 or 1, Monday first.\n' +
-          '1111100 is Mon-Fri, 1111111 is every day.',
-          cur.schedule_days || '1111100');
-        if (days === null) return;
-      }
+      const pick = await window.openScheduleDialog({cur, startOnly});
+      if (pick === null) return;
+      const suspend = pick.suspend, resume = pick.resume, tz = pick.tz, days = pick.days;
       this.error = ''; this.notice = '';
       try {
         const data = await this.post(`/api/pov/managed/${env.id}/schedule`, {
-          suspend_at_local: suspend.trim(),
-          resume_at_local: (resume || '').trim(),
-          schedule_timezone: (tz || '').trim(),
-          schedule_days: (days || '').trim(),
+          suspend_at_local: suspend,
+          resume_at_local: resume,
+          schedule_timezone: tz,
+          schedule_days: days,
         });
         this.notice = `${env.name}: ` + (data.schedule.scheduled
           ? data.schedule.summary

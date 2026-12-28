@@ -24,11 +24,21 @@
       // Password Safe readiness. `psConfig` is null until somebody presses Check, which
       // is what the button's own label reads off.
       psConfig: null,
+      // "Set up missing items": the plan the server returned, the operator's picks, and
+      // what the last apply reported. Nothing is written until applyPsBootstrap().
+      psPlan: null,
+      psPick: {},
+      psOpts: { domain: '', workgroup: '', ad_username: '', ad_password: '', groups: '' },
+      psBootResult: null,
       psRules: [],
       psRule: '',
       psBusy: false,
       praPsBusy: false,
       praPsResult: null,
+      adForm: { domain: '', dc_vm: '', entries: '', loaded: false },
+      adBusy: false,
+      dbDomain: '',
+      dbBusy: false,
       busy: '',
       notice: '',
       env: null,
@@ -63,25 +73,33 @@
         { key: 'pra', label: 'PRA', tenant: 'pra_tenant_id' },
         { key: 'password_safe', label: 'Password Safe', tenant: 'ps_tenant_id' },
         { key: 'entitle', label: 'Entitle', tenant: 'entitle_tenant_id' },
+        { key: 'insights', label: 'Insights', tenant: 'insights_tenant_id' },
+        { key: 'epml', label: 'EPM-L', tenant: 'epml_tenant_id' },
+        { key: 'epmw', label: 'EPM-W', tenant: 'epmw_tenant_id' },
       ],
       scopeOpen: false,
-      robotOpen: '',
-      robotSaving: false,
-      robotDraft: {},
       scopeSaving: false,
       scopeGroups: [],
       scopeDraft: { products: [], excluded: [] },
       _stepPoll: null,
-      tabs: [
+      // Every tab the page can show. The product tabs (Insights, Endpoint, EPM-W) belong to
+      // a tenant this POV may not have: they appear only once one is chosen on Setup.
+      _tabs: [
         { id: 'setup',     label: 'Setup' },
         { id: 'overview',  label: 'Overview' },
         { id: 'vms',       label: 'VMs' },
-        { id: 'wired',     label: 'Wired' },
+        { id: 'wired',     label: 'Readiness' },
         { id: 'share',     label: 'Share' },
         { id: 'use-cases', label: 'Use cases' },
+        { id: 'insights',  label: 'Insights', tenant: 'insights_tenant_id' },
+        { id: 'endpoint',  label: 'Endpoint', tenant: 'epml_tenant_id' },
+        { id: 'epmw',      label: 'EPM-W', tenant: 'epmw_tenant_id' },
         { id: 'access',    label: 'Access' },
         { id: 'summary',   label: 'Summary' },
       ],
+      get tabs() {
+        return this._tabs.filter(t => !t.tenant || (this.env && this.env[t.tenant]));
+      },
 
       async init() {
         requireAuth();
@@ -89,7 +107,7 @@
         // this page links to /pov/<id>#wired, and landing on Overview instead would make
         // every card on the page point at the same screen.
         const hash = window.location.hash.slice(1);
-        if (this.tabs.some(t => t.id === hash)) this.tab = hash;
+        if (this._tabs.some(t => t.id === hash)) this.tab = hash;
         await Promise.all([this.loadEnv(), this.loadUseCases(), this.loadAccessors(),
                            this.loadSummary(), this.loadStepAssets(), this.loadTenants(),
                            this.readyLoad(), this.seedLoad()]);
@@ -99,8 +117,10 @@
         await this.loadTemplates();
         // A POV still being set up opens on the guided ladder; a finished one on Overview.
         // A deep link always wins.
-        if (!this.tabs.some(t => t.id === hash) && this.env && this.env.setup
+        if (!this._tabs.some(t => t.id === hash) && this.env && this.env.setup
             && !this.env.setup.complete) this.tab = 'setup';
+        // A deep link to a product tab this POV has no tenant for lands on Overview.
+        if (!this.tabs.some(t => t.id === this.tab)) this.tab = 'overview';
         this.watchSetup();
         this.loading = false;
       },
@@ -418,32 +438,17 @@
         const e = this.env || {};
         const cur = e.schedule || {};
         const startOnly = e.idle_suspend_by === 'platform';
-        let suspend = '';
-        if (!startOnly) {
-          suspend = window.prompt('Suspend this POV at what local time each day? 24-hour HH:MM. ' +
-            'Leave blank for a start-only schedule.', cur.suspend_at_local || '');
-          if (suspend === null) return;
-        }
-        const resume = window.prompt('Start this POV at what local time each day? 24-hour HH:MM. ' +
-          'Leave blank to remove the schedule.', cur.resume_at_local || '08:00');
-        if (resume === null) return;
-        let tz = '', days = '';
-        if (suspend.trim() || resume.trim()) {
-          tz = window.prompt('Which timezone? An IANA name, e.g. Europe/London. Blank means UTC.',
-            cur.schedule_timezone || 'UTC');
-          if (tz === null) return;
-          days = window.prompt('Which days? Seven characters of 0 or 1, Monday first. ' +
-            '1111100 is Mon-Fri, 1111111 is every day.', cur.schedule_days || '1111100');
-          if (days === null) return;
-        }
+        const pick = await window.openScheduleDialog({cur, startOnly});
+        if (pick === null) return;
+        const suspend = pick.suspend, resume = pick.resume, tz = pick.tz, days = pick.days;
         this.error = ''; this.notice = '';
         try {
           const res = await this.apiFetch(`/api/pov/managed/${this.envId}/schedule`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              suspend_at_local: suspend.trim(), resume_at_local: resume.trim(),
-              schedule_timezone: tz.trim(), schedule_days: days.trim(),
+              suspend_at_local: suspend, resume_at_local: resume,
+              schedule_timezone: tz, schedule_days: days,
             }),
           });
           const data = await res.json().catch(() => ({}));
@@ -508,7 +513,7 @@
         const power = [{ text: e.runstate || '—' }, { text: this.seenAgo(), tone: 'muted' }];
         if (e.rate_limited) power.push({ text: 'rate-limited', tone: 'warn' });
         if (e.platform_missing) power.push({ text: 'gone from the platform', tone: 'bad' });
-        const tenants = [['pra', 'PRA'], ['password_safe', 'PS'], ['entitle', 'Entitle']]
+        const tenants = [['pra', 'PRA'], ['password_safe', 'PS'], ['entitle', 'Entitle'], ['insights', 'Insights'], ['epml', 'EPM-L'], ['epmw', 'EPM-W']]
           .map(([k, short]) => {
             const name = this.tenantName(k);
             return { text: short + ': ' + (name || '—'), tone: name ? '' : 'muted' };
@@ -655,6 +660,8 @@
           ui_robot_installer: 'Fetch installer',
           resource_broker: 'Configure', entitle_agent: 'Install agent', wireup: 'Wire up',
           share: 'Share', ot_adapter: 'Deploy adapter',
+          ps_tenant: 'Set up', domain_build: 'Build the domain', domain_register: 'Add directory',
+          ad_accounts: 'Create, vault and link',
         };
         if (s.state === 'configured') return s.key === 'gateway' ? 'Check' : '';
         return labels[s.action] || '';
@@ -681,6 +688,8 @@
         }
         if (s.key === 'use_cases') { await this.openScope(); return; }
         if (s.action === 'ui_robot_installer') { await this.runRobot('installer'); return; }
+        if (s.action === 'domain_register') { await this.openDomainRegister(); return; }
+        if (s.action === 'ad_accounts') { await this.adAccountsStep(); return; }
         if (s.key === 'pra_ps') { await this.praPs(this.env.pra_ps_matched_count ? 'link' : 'check'); return; }
         this.stepBusy = s.key;
         try {
@@ -710,6 +719,23 @@
                 + 'only reported what it would do.')) return;
             const data = await this.stepPost(`${base}/ot-adapter`, { dry_run: !live });
             this.notice = data.note || 'Deploying the HMI adapter.';
+          } else if (s.action === 'ps_tenant') {
+            // The tenant items the API lets this dashboard create. Goes through the same
+            // endpoint as "Set up missing items", which audits it and records what it made.
+            const data = await this.stepPost(`${base}/ps-config/bootstrap`,
+              { keys: ['functional_accounts', 'user_groups'], options: {} });
+            const rows = data.results || [];
+            const bad = rows.filter(r => r.status === 'failed');
+            if (bad.length) {
+              this.error = 'Not everything could be created: '
+                + bad.map(r => `${r.key} — ${r.detail}`).join('; ');
+            } else {
+              this.notice = `Password Safe tenant set up: ${rows.filter(r => r.status === 'created').length} created, `
+                + `${rows.filter(r => r.status === 'exists').length} already there.`;
+            }
+          } else if (s.action === 'domain_build') {
+            const data = await this.stepPost(`${base}/domain/build`, { domain: '' });
+            this.notice = `Building ${data.domain} — job ${data.job_id}. The controller reboots, so this takes several minutes.`;
           } else if (s.action === 'wireup') {
             await this.stepPost(`${base}/wireup`, null);
             this.notice = 'Wiring the VMs. A VM already wired is skipped, not doubled.';
@@ -736,48 +762,6 @@
         if (!this.env.ui_robot_wanted) return '';
         if (s.key === 'rb_installer') return 'installer';
         return (s.key === 'pra_ps' && this.env.pra_tenant_id) ? 'integration' : '';
-      },
-
-      robotFields(s) {
-        const ps = [
-          { key: 'ps_user', label: 'Password Safe user' },
-          { key: 'ps_password', label: 'Password Safe password', secret: true },
-          { key: 'ps_totp_secret', label: 'Password Safe TOTP secret (blank if no MFA)', secret: true },
-        ];
-        const pra = [
-          { key: 'pra_user', label: 'PRA user' },
-          { key: 'pra_password', label: 'PRA password', secret: true },
-          { key: 'pra_totp_secret', label: 'PRA TOTP secret (blank if no MFA)', secret: true },
-          { key: 'ps_api_key', label: 'Password Safe API key PRA will use', secret: true },
-          { key: 'ps_runas_user', label: 'Password Safe run-as user PRA will use' },
-        ];
-        return this.robotTask(s) === 'installer' ? ps : pra;
-      },
-
-      async saveRobotLogins(s) {
-        const body = {};
-        for (const f of this.robotFields(s)) {
-          const v = (this.robotDraft[f.key] || '').trim();
-          if (v) body[f.key] = v;
-        }
-        if (!Object.keys(body).length) { this.error = 'Nothing to save: every box is blank.'; return; }
-        this.robotSaving = true; this.error = ''; this.notice = '';
-        try {
-          const res = await this.apiFetch('/api/pov/managed/' + this.envId + '/ui-robot/credentials', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.detail || ('Request failed (' + res.status + ').'));
-          this.robotDraft = {};
-          this.notice = 'Robot logins saved. They are not shown again.';
-        } catch (e) {
-          this.error = e.message;
-        } finally {
-          this.robotSaving = false;
-          await this.loadEnv();
-        }
       },
 
       async runRobot(task) {
@@ -842,6 +826,43 @@
       // button rather than on init: the readiness read is eight collections, and doing it
       // on page load would charge every visit for something most visits do not look at.
 
+      // The Setup tab's "Add directory": a POV that brings its own domain only needs its
+      // directory in Password Safe, which is typed on the Readiness tab. Opens that form with the
+      // one item chosen, through the usual preview-then-Create gate.
+      async openDomainRegister() {
+        this.select('wired');
+        await this.loadPsConfig();
+        await this.planPsBootstrap();
+        if (!this.psPlan) return;
+        if (this.$refs.psAdvanced) this.$refs.psAdvanced.open = true;
+        Object.keys(this.psPick).forEach(k => { this.psPick[k] = (k === 'directories'); });
+        this.notice = 'Name the domain, its workgroup and an admin login under Set up missing items, then Create.';
+      },
+
+      // The Setup tab's "Create, vault and link" for the domain's accounts. Needs the domain
+      // and its controller saved first, which is a form on the Readiness tab.
+      async adAccountsStep() {
+        this.error = ''; this.notice = '';
+        if (this.env.ad_accounts && this.env.ad_accounts.configured) {
+          await this.adAccounts('run');
+          return;
+        }
+        this.select('wired');
+        this.notice = 'Name the domain and its controller under Domain accounts, then press Create, vault and link.';
+      },
+
+      // Tell the POV it does, or does not, need an optional step (a POV with no domain).
+      async stepNeeded(s, needed) {
+        this.error = ''; this.notice = '';
+        try {
+          const data = await this.stepPost(
+            `/api/pov/managed/${this.envId}/setup/${s.key}/needed`, { needed });
+          if (data.environment) Object.assign(this.env, data.environment);
+        } catch (e) {
+          this.error = e.message;
+        }
+      },
+
       // The items an operator can act on. `ok` needs no remedy, and showing one for it
       // would bury the four that matter under eight that do not.
       get psUnready() {
@@ -866,6 +887,82 @@
         }
       },
 
+      // Tick or untick a setup step that has no API to check. Records the SE's word only.
+      async tickPsStep(step, done) {
+        this.error = ''; this.notice = '';
+        try {
+          const res = await this.apiFetch(
+            `/api/pov/managed/${this.envId}/ps-setup/${step.key}/tick`,
+            { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ done }) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) { this.error = data.detail || `Could not save the tick (${res.status}).`; return; }
+        } catch (e) {
+          this.error = 'Could not save the tick.';
+          return;
+        }
+        await this.loadPsConfig();
+      },
+
+      // Re-run one creatable step: open the usual preview with only that item chosen, so
+      // the write still goes through the plan-then-Create gate.
+      async rerunPsStep(step) {
+        await this.planPsBootstrap();
+        if (!this.psPlan) return;
+        Object.keys(this.psPick).forEach(k => { this.psPick[k] = (k === step.rerun); });
+      },
+
+      async planPsBootstrap() {
+        this.error = ''; this.notice = ''; this.psBusy = true; this.psBootResult = null;
+        try {
+          const res = await this.apiFetch(
+            `/api/pov/managed/${this.envId}/ps-config/plan`, { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            this.error = data.detail || `Could not plan the setup (${res.status}).`;
+            return;
+          }
+          this.psPlan = data;
+          this.psPick = {};
+          data.items.forEach(i => { this.psPick[i.key] = !!i.needed; });
+        } catch (e) {
+          this.error = 'Could not plan the Password Safe setup.';
+        } finally {
+          this.psBusy = false;
+        }
+      },
+
+      async applyPsBootstrap() {
+        const keys = Object.keys(this.psPick).filter(k => this.psPick[k]);
+        if (!keys.length) { this.error = 'Choose at least one item to create.'; return; }
+        this.error = ''; this.notice = ''; this.psBusy = true;
+        try {
+          const o = this.psOpts;
+          const options = {
+            domain: o.domain, workgroup: o.workgroup,
+            ad_username: o.ad_username, ad_password: o.ad_password,
+            groups: o.groups ? o.groups.split(',').map(s => s.trim()).filter(Boolean) : [],
+          };
+          const res = await this.apiFetch(
+            `/api/pov/managed/${this.envId}/ps-config/bootstrap`,
+            { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ keys, options }) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            this.error = data.detail || `Could not set up the tenant (${res.status}).`;
+            return;
+          }
+          this.psBootResult = data.results || [];
+          this.psPlan = null;
+          this.psOpts.ad_password = '';   // never kept in the page once sent
+        } catch (e) {
+          this.error = 'Could not set up this POV\'s Password Safe tenant.';
+        } finally {
+          this.psBusy = false;
+        }
+        await this.loadPsConfig();
+      },
+
       // `which` is 'check' or 'link'. Both answer with the refreshed row, so the counts the
       // setup ladder reads move with the button rather than on the next reload.
       async praPs(which) {
@@ -883,6 +980,64 @@
           this.error = 'Could not reach the dashboard API.';
         } finally {
           this.praPsBusy = false;
+        }
+      },
+
+      // Domain accounts: `save` stores the domain, controller and listed accounts; `run`
+      // starts the job that creates, vaults and links them. The form fills from the saved
+      // values once, so typing is never overwritten by a refresh.
+      adFill() {
+        const a = (this.env && this.env.ad_accounts) || {};
+        if (this.adForm.loaded || !this.env) return;
+        this.adForm = { domain: a.domain || '', dc_vm: a.dc_vm || '',
+                        entries: a.entries_text || '', loaded: true };
+      },
+
+      async adAccounts(which) {
+        this.error = ''; this.notice = ''; this.adBusy = true;
+        try {
+          let res;
+          if (which === 'save') {
+            res = await this.apiFetch(`/api/pov/managed/${this.envId}/ad-accounts`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ domain: this.adForm.domain, dc_vm: this.adForm.dc_vm,
+                                     entries: this.adForm.entries }),
+            });
+          } else {
+            res = await this.apiFetch(`/api/pov/managed/${this.envId}/ad-accounts/run`,
+                                      { method: 'POST' });
+          }
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) { this.error = data.detail || `Could not ${which} (${res.status}).`; return; }
+          if (data.environment) Object.assign(this.env, data.environment);
+          this.notice = which === 'save' ? 'Saved.'
+            : `Creating, vaulting and linking the domain accounts — job ${data.job_id}.`;
+        } catch (e) {
+          this.error = 'Could not reach the dashboard API.';
+        } finally {
+          this.adBusy = false;
+        }
+      },
+
+      // Build this POV's own domain on its domain-controller guest. A job; blank domain
+      // means the default name. Re-runnable: it only does what is missing.
+      async domainBuild() {
+        this.error = ''; this.notice = ''; this.dbBusy = true;
+        try {
+          const res = await this.apiFetch(`/api/pov/managed/${this.envId}/domain/build`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ domain: this.dbDomain }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) { this.error = data.detail || `Could not build the domain (${res.status}).`; return; }
+          this.notice = `Building ${data.domain} — job ${data.job_id}. It takes several minutes; `
+            + 'the controller reboots.';
+        } catch (e) {
+          this.error = 'Could not reach the dashboard API.';
+        } finally {
+          this.dbBusy = false;
         }
       },
 
@@ -1341,6 +1496,22 @@
         }
       },
 
+      // A bare <a href> would be anonymous: the API takes a bearer header, no cookie.
+      async downloadEvidence(fmt) {
+        this.error = '';
+        try {
+          const res = await this.apiFetch(`/api/pov/managed/${this.envId}/evidence?fmt=${fmt}`);
+          if (!res.ok) throw new Error(`Could not build the evidence report (${res.status}).`);
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url; a.download = `evidence-${this.envId.slice(0, 8)}.${fmt}`;
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (e) {
+          this.error = e.message;
+        }
+      },
+
       copySummary() {
         this.copy(this.summaryMarkdown());
         this.notice = 'Summary copied.';
@@ -1572,6 +1743,27 @@
         }
       },
 
+      // The Refresh button beside the tabs. Re-reads the STORED state the page loads on
+      // init (never the live tenant reads, which stay behind their own buttons) so a tab
+      // can be brought current without a reload. The product tabs are their own Alpine
+      // components, so they are reached by an event, not a method call: each listener
+      // pushes its promise onto `jobs` and the spinner waits for all of them.
+      refreshing: false,
+      async refreshTab() {
+        if (this.refreshing) return;
+        this.refreshing = true;
+        try {
+          const jobs = [this.loadEnv(), this.loadUseCases(), this.loadSummary(),
+                        this.loadAccessors(), this.readyLoad(), this.seedLoad()];
+          // Only if it was already read: it is a live call into the customer's tenant.
+          if (this.tab === 'wired' && this.psConfig) jobs.push(this.loadPsConfig());
+          window.dispatchEvent(new CustomEvent('pov-refresh', { detail: { tab: this.tab, jobs } }));
+          await Promise.all(jobs);
+        } finally {
+          this.refreshing = false;
+        }
+      },
+
       select(id) {
         this.tab = id;
         // Written so a card's link is copyable and a reload lands where you were.
@@ -1584,6 +1776,10 @@
           { key: 'pra',           label: 'Privileged Remote Access', tenant: !!p.pra,           wired: !!p.wired },
           { key: 'password_safe', label: 'Password Safe',            tenant: !!p.password_safe, wired: !!p.onboarded },
           { key: 'entitle',       label: 'Entitle',                  tenant: !!p.entitle,       wired: !!p.entitle_wired },
+          // Nothing is wired for Insights: the tenant is the whole of it.
+          { key: 'insights',      label: 'Identity Security Insights', tenant: !!p.insights,    wired: !!p.insights_ready },
+          { key: 'epml',          label: 'EPM for Linux',            tenant: !!p.epml,        wired: !!p.epml_ready },
+          { key: 'epmw',          label: 'EPM for Windows',          tenant: !!p.epmw,        wired: !!p.epmw_ready },
         ];
       },
 

@@ -256,6 +256,7 @@ class FeaturesSetup(BaseModel):
     remote_agents_enabled: bool = False
     mcp_server_enabled: bool = False
     cloud_unmanaged_discovery_enabled: bool = False
+    cloud_identity_discovery_enabled: bool = False
     vm_spend_cap_enabled: bool = False
 
 
@@ -591,6 +592,8 @@ def _apply_config(payload: SetupPayload) -> None:
         "mcp_server_enabled":       "1" if payload.features.mcp_server_enabled else "0",
         "cloud_unmanaged_discovery_enabled":
             "1" if payload.features.cloud_unmanaged_discovery_enabled else "0",
+        "cloud_identity_discovery_enabled":
+            "1" if payload.features.cloud_identity_discovery_enabled else "0",
         "vm_spend_cap_enabled": "1" if payload.features.vm_spend_cap_enabled else "0",
     })
 
@@ -930,6 +933,17 @@ class CloudUnmanagedDiscoveryFeatureConfig(BaseModel):
     enabled: bool = False
 
 
+class CloudIdentityDiscoveryFeatureConfig(BaseModel):
+    """Read-only discovery of long-lived cloud credentials (AWS IAM access keys first).
+    Enabled-only; the scope is whatever the AWS credentials already reach.
+
+    Keyed "cloud_identity_discovery" so _feature_to_cfg_key derives
+    `cloud_identity_discovery_enabled`, the key config.py and feature_flags.flags() both
+    read. Renaming it would silently point the toggle at a key nothing reads.
+    """
+    enabled: bool = False
+
+
 class RemoteAgentsFeatureConfig(BaseModel):
     """Remote on-prem agents.
 
@@ -951,6 +965,9 @@ class RemoteAgentsFeatureConfig(BaseModel):
     # Opt-in: credentials the dashboard holds are released only to agents that attested
     # through SPIRE (auth_mode "spiffe"). Off, Ed25519 agents receive them as before.
     dashboard_secrets_require_spire: bool = False
+    # Opt-in: those credentials are released only under a post-quantum seal, which an agent
+    # older than 2.19 cannot open. Off, such an agent gets an X25519 seal as before.
+    dashboard_secrets_require_pq: bool = False
     # The SPIRE server itself, and the dashboard's own SPIFFE identity, are not about
     # agents: they are on SpiffeFeatureConfig ("spiffe"), the SPIFFE and SPIRE panel.
 
@@ -989,6 +1006,7 @@ class SpiffeFeatureConfig(BaseModel):
     packer_azure_assertion_ttl_minutes: int = 120
     dashboard_spiffe_aud_gcp: str = ""
     dashboard_spiffe_aud_wlc: bool = False
+    dashboard_spiffe_aud_vault: bool = False
     # Where those tokens are federated to (services/cloud_federation). Azure reuses its
     # own client and tenant id, with the client secret cleared.
     aws_federation_role_arn: str = ""
@@ -1334,6 +1352,112 @@ class EPMLFeatureConfig(BaseModel):
     # "pat" (above) or "workload" (the shared BeyondTrust platform identity).
     epml_auth_mode: str = "pat"
     epml_workload_service_name: str = ""
+
+class InsightsFeatureConfig(BaseModel):
+    """Identity Security Insights (preview) -- connection settings for the read-only client.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns
+    ``insights_enabled``; this panel holds the connection. Workload identity (the shared
+    BeyondTrust platform identity) is the default and the PAT is the fallback, as for
+    EPM-L. ``insights_pat`` is in ``SECRET_KEYS``, so the panel never returns it and an
+    untouched box leaves it alone.
+    """
+    insights_site_id: str = ""      # blank = the shared bt_platform_site_id
+    insights_base_url: str = "https://api.beyondtrust.io"
+    insights_pat: str = ""          # fallback only
+    # "workload" (default) or "pat".
+    insights_auth_mode: str = "workload"
+    insights_workload_service_name: str = ""
+
+class EpmwFeatureConfig(BaseModel):
+    """EPM for Windows (preview) -- the demo instance's own connection to an EPM-W instance.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns ``epmw_enabled``;
+    this panel holds the connection. It is an OAuth API account (client id + secret) on the
+    instance's own host, not a PAT and not workload identity. ``epmw_client_secret`` is in
+    ``SECRET_KEYS``, so the panel never returns it and an untouched box leaves it alone.
+    """
+    epmw_base_url: str = ""         # https://<tenant>-services.pm.beyondtrustcloud.com
+    epmw_client_id: str = ""
+    epmw_client_secret: str = ""
+    # Agent install and policy write (see docs/preview/epmw.md). The install key is in
+    # SECRET_KEYS, so it is never returned and an untouched box leaves it alone.
+    epmw_tenant_id: str = ""
+    epmw_installation_id: str = ""
+    epmw_group_id: str = ""
+    epmw_service_uri: str = ""
+    epmw_install_key: str = ""
+    epmw_policy_id: str = ""
+    epmw_assignable_groups: str = ""
+
+
+class PipelineTrustFeatureConfig(BaseModel):
+    """CI/CD workload identity (preview) -- whether the page may create narrow IAM roles.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns
+    ``pipeline_trust_enabled`` and the page reads with this off. On, an administrator can
+    build a role trusting one repository and one branch or environment
+    (``services/pipeline_role_service``).
+    """
+    pipeline_trust_writes_enabled: bool = False
+
+
+class IdentityCenterFeatureConfig(BaseModel):
+    """AWS IAM Identity Center (preview) -- the region its instance lives in.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns
+    ``identity_center_enabled``. Blank reads the configured ``aws_region``.
+    """
+    identity_center_region: str = ""
+
+
+class VaultFeatureConfig(BaseModel):
+    """HashiCorp Vault (preview) -- the address and sign-in ``vault://`` references use.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the preview toggle owns ``vault_enabled``.
+    ``vault_token`` and ``vault_approle_secret_id`` are in ``SECRET_KEYS``, so the panel
+    never returns them. The save is checked by ``_guard_vault``: an address the dashboard
+    would send its token to has to pass ``vault_service.normalize_addr``.
+    """
+    vault_addr: str = ""
+    vault_namespace: str = ""
+    vault_ca_cert: str = ""
+    vault_auth_mode: str = "token"
+    vault_token: str = ""
+    vault_approle_mount: str = "approle"
+    vault_approle_role_id: str = ""
+    vault_approle_secret_id: str = ""
+    vault_jwt_mount: str = "jwt"
+    vault_jwt_role: str = ""
+    vault_jwt_audience: str = ""
+    # Dynamic cloud credentials for workload_credential_lease (slice 4).
+    vault_aws_dynamic_enabled: bool = False
+    vault_aws_mount: str = "aws"
+    vault_aws_role: str = ""
+    vault_aws_readonly_role: str = ""
+    vault_azure_dynamic_enabled: bool = False
+    vault_azure_mount: str = "azure"
+    vault_azure_role: str = ""
+    vault_azure_readonly_role: str = ""
+
+
+class PovUiRobotFeatureConfig(BaseModel):
+    """The one shared login the POV UI robot (a Playwright browser on the control node) signs
+    in with, for every POV: a local Pathfinder account that administers the POV tenants.
+
+    Config-only (see ``_CONFIG_ONLY_FEATURES``): the robot is used per POV, on demand, so the
+    panel has no enable toggle. All three are in ``SECRET_KEYS``, so the panel never returns
+    them and an untouched box leaves them alone. Each may be a typed value or a secret
+    reference (``aws_sm://`` ``azure_kv://`` ``gcp_sm://`` ``bt_safe://``), which
+    ``config_service.get`` resolves when the job bundle is built.
+    """
+    enabled: bool = True
+    pov_ui_robot_user: str = ""
+    pov_ui_robot_password: str = ""
+    pov_ui_robot_totp_secret: str = ""
+    pov_ui_robot_dashboard_url: str = ""
+    pov_ui_robot_egress_ips: str = ""
+    tenant_robot_image: str = "chrweav/tenant-robot:latest"
 
 class PortainerFeatureConfig(BaseModel):
     """Portainer CE — both the connection to a server and the knobs for deploying a
@@ -2343,6 +2467,7 @@ class NotificationsFeatureConfig(BaseModel):
     notify_max_per_flush: int = 50
     notify_max_queue: int = 500
     notify_retention_days: int = 30
+    notify_audit_forward_prefixes: str = ""
 
 
 class FeedbackFeatureConfig(BaseModel):
@@ -2480,6 +2605,7 @@ _FEATURE_MODELS = {
     "spiffe":       SpiffeFeatureConfig,
     "mcp_server":   MCPServerFeatureConfig,
     "cloud_unmanaged_discovery": CloudUnmanagedDiscoveryFeatureConfig,
+    "cloud_identity_discovery": CloudIdentityDiscoveryFeatureConfig,
     "vm_spend_cap": VMSpendCapFeatureConfig,
     # The three BeyondTrust products, split out of a single "beyondtrust" panel.
     # These keys must stay exactly as-is: _feature_to_cfg_key suffixes "_enabled" to
@@ -2511,8 +2637,14 @@ _FEATURE_MODELS = {
     "credential_gateway": CredentialGatewayFeatureConfig,
     "cert_lab": CertLabFeatureConfig,
     "spire_lab": SpireLabFeatureConfig,
+    "insights": InsightsFeatureConfig,
+    "epmw": EpmwFeatureConfig,
+    "vault": VaultFeatureConfig,
+    "pipeline_trust": PipelineTrustFeatureConfig,
+    "identity_center": IdentityCenterFeatureConfig,
     "workload_credentials": WorkloadCredentialsFeatureConfig,
     "bt_platform_identity": BtPlatformIdentityFeatureConfig,
+    "pov_ui_robot":   PovUiRobotFeatureConfig,
     "worker":         WorkerFeatureConfig,
     "change_windows": ChangeWindowsFeatureConfig,
 }
@@ -2527,9 +2659,10 @@ _FEATURE_MODELS = {
 # present, a job with no schedule behaves exactly as it always did, and an enable toggle
 # would be a switch with one position.
 _CONFIG_ONLY_FEATURES = {"vdesktops", "multi_region", "oidc", "worker",
-                         "cert_lab", "spire_lab", "directories",
+                         "cert_lab", "spire_lab", "directories", "insights", "epmw",
+                         "vault", "pipeline_trust", "identity_center",
                          "bt_platform_identity", "spiffe",
-                         "change_windows"}
+                         "change_windows", "pov_ui_robot"}
 
 # Never returned by a feature panel's GET. The app-wide list -- see
 # secret_hygiene.SECRET_KEYS.
@@ -2669,6 +2802,23 @@ def _write_feature(feature: str, payload_dict: dict, touched: set | None = None)
         except Exception:
             pass
 
+    if feature == "vault":
+        # A cached AppRole token, mount lookups and resolved values all belong to the old
+        # settings; a save must take effect now, not when they expire.
+        try:
+            from ..services import vault_service
+            vault_service.reset()
+        except Exception:
+            logger.warning("Vault: could not clear its caches after a settings change.")
+        # The dynamic AWS and Azure settings live here too, so a save can reroute a cloud's
+        # leases or fix the role that was failing: as for Workload Credentials above.
+        try:
+            from ..services import workload_credential_lease
+            workload_credential_lease.invalidate()
+            workload_credential_lease.clear_backoff()
+        except Exception:
+            logger.warning("Vault: could not clear the lease backoff after a settings change.")
+
     if feature == "bt_platform_identity":
         # The memo is keyed on platform|audience|client id, but a changed service
         # name or token file is not in the key — clear it so a save always takes.
@@ -2687,6 +2837,71 @@ def _write_feature(feature: str, payload_dict: dict, touched: set | None = None)
             external_workload.clear_state()
         except Exception:
             pass
+
+
+def _guard_vault(filtered: dict) -> None:
+    """Refuse a HashiCorp Vault save the client would refuse at every read.
+
+    The address is normalised in place (``https://host:8200/`` and ``…/v1`` both store as
+    ``https://host:8200``), so what is stored is what is sent to. A Vault sign-in secret
+    stored as a ``vault://`` reference is refused here as well as at read time: it would
+    ask Vault for the key to Vault.
+    """
+    from ..services import config_service, vault_service
+    try:
+        if filtered.get("vault_addr"):
+            filtered["vault_addr"] = vault_service.normalize_addr(filtered["vault_addr"])
+    except vault_service.VaultError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    mode = (filtered.get("vault_auth_mode") or "").strip().lower()
+    if "vault_auth_mode" in filtered:
+        if mode not in vault_service.AUTH_MODES:
+            raise HTTPException(status_code=400,
+                                detail="vault_auth_mode must be token, approle or jwt.")
+        filtered["vault_auth_mode"] = mode
+    ns = (filtered.get("vault_namespace") or "").strip().strip("/")
+    if "vault_namespace" in filtered:
+        if not vault_service.valid_namespace(ns):
+            raise HTTPException(status_code=400, detail="The Vault namespace may hold only "
+                                "letters, digits, dots, dashes, underscores and slashes.")
+        filtered["vault_namespace"] = ns
+    for key, label in (("vault_approle_mount", "AppRole"), ("vault_jwt_mount", "JWT"),
+                       ("vault_aws_mount", "AWS"), ("vault_azure_mount", "Azure")):
+        if key in filtered:
+            mount = str(filtered[key] or "").strip().strip("/")
+            if mount and not vault_service.valid_mount(mount):
+                raise HTTPException(status_code=400, detail=f"The {label} mount may hold only "
+                                    "letters, digits, dots, dashes, underscores and slashes.")
+            filtered[key] = mount
+    for cloud in vault_service.DYNAMIC_CLOUDS:
+        for key in (f"vault_{cloud}_role", f"vault_{cloud}_readonly_role"):
+            if key in filtered:
+                role = str(filtered[key] or "").strip()
+                if role and not vault_service.valid_role(role):
+                    raise HTTPException(status_code=400, detail=f"The Vault {cloud.upper()} "
+                                        "role is a role name: letters, digits and . _ - only.")
+                filtered[key] = role
+        if filtered.get(f"vault_{cloud}_dynamic_enabled") and (
+                config_service.get_bool("workload_credentials_enabled")
+                and config_service.get_bool(f"wlc_{cloud}_enabled")):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{cloud.upper()} already takes its credentials from BeyondTrust "
+                       "Workload Credentials. Turn that off on the Workload Credentials "
+                       "panel first; a cloud has one issuer.")
+    if "vault_jwt_audience" in filtered:
+        aud = str(filtered["vault_jwt_audience"] or "").strip()
+        if any(c.isspace() for c in aud) or len(aud) > 512:
+            raise HTTPException(status_code=400, detail="The JWT audience is one string, "
+                                "with no spaces, such as https://vault.example.com:8200.")
+        filtered["vault_jwt_audience"] = aud
+    for key in vault_service.SECRET_FIELDS:
+        if str(filtered.get(key) or "").strip().startswith(vault_service.PREFIX):
+            raise HTTPException(
+                status_code=400,
+                detail="The dashboard signs in to Vault with this value, so it cannot be a "
+                       "vault:// reference. Store it here, or as a reference into another "
+                       "backend.")
 
 
 def _guard_wlc_auth_mode(filtered: dict, touched: set | None) -> None:
@@ -2759,6 +2974,8 @@ _DEFAULT_WHEN_BLANK = (
     "pra_auth_mode", "pra_workload_api_url",
     "ps_auth_mode", "ps_workload_api_url",
     "epml_auth_mode",
+    "insights_auth_mode",
+    "vault_auth_mode", "vault_approle_mount", "vault_jwt_mount",
     "entitle_auth_mode", "entitle_workload_api_url",
 )
 
@@ -2821,6 +3038,8 @@ def patch_feature_config(feature_name: str, payload: dict, request: Request):
         )
     if feature_name == "workload_credentials":
         _guard_wlc_auth_mode(filtered, touched)
+    if feature_name == "vault":
+        _guard_vault(filtered)
     _write_feature(feature_name, filtered, touched=touched)
     logger.info("Feature '%s' configuration updated.", feature_name)
     return {"ok": True}
@@ -3102,9 +3321,9 @@ _PREVIEW_FLAGS = {
         "Directories",
         "Preview. Build or register Active Directory domains for Windows servers on AWS "
         "and GCP, register on-prem AD and LDAP directories reached through a remote "
-        "agent, and browse Entra ID, Okta and PingOne users and groups, with opt-in "
-        "group-membership changes. Managed AD bills around the clock and has no "
-        "auto-delete timer."),
+        "agent, and browse Entra ID, Okta, PingOne, Google Workspace and Keycloak users "
+        "and groups, with opt-in group-membership changes. Managed AD bills around the "
+        "clock and has no auto-delete timer."),
     "cert_lab_enabled": (
         "Certificate Lab",
         "Preview. Build a private CA (GCP CAS or AWS Private CA) that can be destroyed "
@@ -3133,6 +3352,107 @@ _PREVIEW_FLAGS = {
         "Kubernetes credentials. Needs the MCP server on and a SPIRE lab on the host. "
         "The agent's token is minted against a user you pick, and an administrator is "
         "refused."),
+    # Preview because no call has been made against a live site: the docs publish one
+    # concrete path (GET /v1/identities) and no response shape, and whether Pathfinder
+    # accepts this install's workload identity for Insights is unobserved. Off means no
+    # route exists and nothing else changes. Read-only: the status-update call is not built.
+    "insights_enabled": (
+        "Identity Security Insights",
+        "Preview. Read the identities your BeyondTrust Insights site reports, over its "
+        "public API, using this dashboard's own workload identity (a Personal Access "
+        "Token is the fallback). Read-only, administrators only. Needs the Insights "
+        "product added to the platform identity's Product Scopes in Pathfinder."),
+    # Preview because no call has been made against a live instance: the list shapes and the
+    # event fields are read defensively (docs/design/epm-windows.md). Off means no route
+    # exists and nothing else changes. Read-only here: installing the agent and editing a
+    # policy are POV features, which use a per-customer tenant and not these settings.
+    "epmw_enabled": (
+        "EPM for Windows",
+        "Preview. Read the computers, policies and recent events of a BeyondTrust Endpoint "
+        "Privilege Management for Windows instance, over its Management API, with an API "
+        "account you create in its console. Can also install the agent on a synced Windows VM "
+        "and add an application to one policy, once configured. Administrators only."),
+    # Preview because namespaces have not run against Vault Enterprise, and dynamic cloud
+    # credentials have run only against a mock of the AWS and Azure engines
+    # (docs/design/identity-and-platform-gaps.md §3.2). Off means a vault:// reference does
+    # not resolve, Vault is not offered as a secrets backend or a lease issuer, and nothing
+    # calls Vault.
+    "vault_enabled": (
+        "HashiCorp Vault",
+        "Preview. Resolve vault:// references to secrets in HashiCorp Vault KV mounts, and "
+        "use Vault as a secrets backend the Secrets page can write to and migrate into, "
+        "signing in with a token, AppRole or the dashboard's own SPIFFE identity. AWS and "
+        "Azure can take short-lived credentials from Vault's secrets engines. A vault:// "
+        "reference reads only KV mounts: a path on a "
+        "credential engine is refused."),
+    # Preview because no listing has run against a real account: the AWS, Graph, ARM and GCP
+    # IAM calls and their shapes follow the providers' documentation and are tested on dicts. Off means no route
+    # exists and nothing else changes. Read-only.
+    "pipeline_trust_enabled": (
+        "CI/CD workload identity",
+        "Preview. List the AWS roles, Azure app registrations and managed identities, and GCP "
+        "workload identity pools that GitHub Actions and GitLab pipelines can sign in as "
+        "with no stored key, and how broad each trust is: any repository on the platform, "
+        "any repository of one organisation, any branch of one repository, or one branch "
+        "or environment. Read-only, administrators only."),
+    # Preview because no read has run against a real organisation: the sso-admin and
+    # identitystore calls follow AWS's documentation and are tested on fakes. Off means no
+    # route exists and nothing else changes. Read-only.
+    "identity_center_enabled": (
+        "IAM Identity Center",
+        "Preview. List AWS IAM Identity Center's permission sets, the account assignments "
+        "that give a user or group one in an account, and the identity store's users and "
+        "groups, flagging administrator-equivalent permission sets. Read-only, "
+        "administrators only. Identity Center is read from the management account or a "
+        "delegated administrator; from anywhere else the page says so."),
+    # Preview because no read has run against a real tenant: the Graph PIM and Conditional
+    # Access calls follow Microsoft's documentation and are tested on fakes. Off means no
+    # route exists and nothing else changes. Read-only.
+    "entra_governance_enabled": (
+        "Entra privileged access",
+        "Preview. For each registered Entra ID directory, list who holds a directory role "
+        "now and who is eligible to activate one through PIM, with each assignment's end "
+        "date, and the tenant's Conditional Access policies: on, off or report-only, who "
+        "and what each covers, and what it requires. Read-only, administrators only. Needs "
+        "the Graph application permissions RoleManagement.Read.Directory and "
+        "Policy.Read.All on the directory's app."),
+    # Preview because no read has run against a real account: GetAccountAuthorizationDetails
+    # and its shapes follow AWS's documentation and are tested on fakes. Off means no route
+    # exists and nothing else changes. Read-only.
+    "aws_privileged_access_enabled": (
+        "AWS privileged access",
+        "Preview. On the Privileged access page, list the IAM roles in the dashboard's AWS "
+        "account that grant admin-equivalent access, who each role's trust policy lets "
+        "assume it (this account, another account, anyone, a pipeline, a service) and "
+        "whether MFA is required, and the IAM users who hold admin all the time. "
+        "Read-only, administrators only. Needs iam:GetAccountAuthorizationDetails."),
+    # Preview because no read has run against a real project: the IAM and PAM shapes follow
+    # Google's discovery documents and are tested on fakes. Off means no route exists.
+    "gcp_privileged_access_enabled": (
+        "GCP privileged access",
+        "Preview. On the Privileged access page, list who holds admin on the dashboard's GCP "
+        "project all the time and who only for a while, which admin service accounts can be "
+        "acted as and by whom, and the Privileged Access Manager entitlements that make "
+        "admin eligible. Read-only, administrators only. Needs roles/iam.securityReviewer, "
+        "and roles/privilegedaccessmanager.viewer for the entitlements."),
+    # Preview because no read has run against a real Entitle tenant: the shapes follow
+    # Entitle's API reference and are tested on fakes. Off means no route exists.
+    "entitle_privileged_enabled": (
+        "Entitle requestable access",
+        "Preview. On the Privileged access page, list the AWS, Azure and GCP roles people can "
+        "request through Entitle, the workflow approving each and how many are held now, and "
+        "the Entitle policies that grant cloud roles automatically. Read-only, administrators "
+        "only. Needs the Entitle integration (Settings → Integrations → Entitle) with an "
+        "administrator API token."),
+    # Preview because no read has run against a real Insights site, and rows match Insights
+    # nodes by name until the id properties are known. Off means no route exists.
+    "insights_privileged_enabled": (
+        "Insights on Privileged access",
+        "Preview. On the Privileged access page, show for each row the paths to privilege "
+        "Identity Security Insights found to it, with their steps, and Insights' AI "
+        "explanation of a path when you ask for one. Rows match Insights by name. Needs "
+        "Insights configured (Settings → Integrations → Insights); an explanation spends "
+        "your Insights AI budget."),
     "netcell_enabled": (
         "Network Demo Cell",
         "Preview. Deploy a VyOS router/firewall with no external IP, reached only "
@@ -3157,6 +3477,11 @@ _PREVIEW_FLAG_CONFIG = {
     "cert_lab_enabled": "cert_lab",
     "directories_enabled": "directories",
     "spire_lab_enabled": "spire_lab",
+    "insights_enabled": "insights",
+    "epmw_enabled": "epmw",
+    "vault_enabled": "vault",
+    "pipeline_trust_enabled": "pipeline_trust",
+    "identity_center_enabled": "identity_center",
 }
 
 

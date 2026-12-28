@@ -17,18 +17,15 @@ No network: the client is driven against a stubbed requests.Session.
 
 Runs under pytest, or standalone:  python tests/test_agent_ps_checkout.py
 """
-import importlib.util
 import os
 import sys
 import tempfile
+from _agent_src import load_agent  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
 
 try:
-    _spec = importlib.util.spec_from_file_location("agent_runner_ps", _PATH)
-    agent = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(agent)
+    agent = load_agent("agent_runner_ps")
 except Exception as exc:  # noqa: BLE001
     print(f"SKIP: {exc}")
     sys.exit(0)

@@ -1265,7 +1265,7 @@
             povOut.push({ id: 'pov:wiring:' + p.id, severity: 'error',
                           title: p.wiring_error_count + ' of ' + (p.vm_count || 0)
                                  + ' VMs failed to wire on ' + p.name,
-                          detail: "the POV's Wired tab has each row's reason",
+                          detail: "the POV's Readiness tab has each row's reason",
                           time: null, href: to + '#wired' });
           }
           // One rule for most of the ladder's blockers, because the ladder already

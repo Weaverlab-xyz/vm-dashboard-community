@@ -58,6 +58,16 @@ brokered tunnel — so "private" stops meaning "inconvenient".
 
 **Guide:** [Databases](../../../cloud-services/databases.md)
 
+### Start from the databases Password Safe already found
+
+Password Safe's own discovery scan already knows each database's platform, port and requestable
+accounts. Import the ones you pick and they appear here with nothing typed in. It only reads:
+nothing in Password Safe changes. The scan itself, and its discovery credentials, are set up in
+the Password Safe console beforehand; the public API has no endpoint for them. This card does
+not discover cloud identities, service accounts or SSH keys, because nothing here does.
+
+**Guide:** [Importing databases from Password Safe](../../../cloud-services/databases/import.md)
+
 ### Rotate the token a service uses to reach the database
 
 The non-human identity nobody rotates because nobody is sure what depends on it, rotated on a
@@ -65,10 +75,19 @@ schedule with the consumer picking up the new value.
 
 **Guide:** [Kubernetes ServiceAccount token rotation](../../../design/k8s-sa-token-rotation.md)
 
+### Temporary sysadmin on a SQL Server
+
+Managed SQL Server cannot grant `sysadmin`, so Entitle's SQL Server connector is off for it. One
+click runs a SQL Server the dashboard owns and registers it, so a login with `sysadmin` exists only
+for the length of a grant. This is a lab pattern on the Developer edition, not a home for real data.
+
+**Guide:** [A SQL Server governed by Entitle](../../../beyondtrust/entitle/sqlserver.md)
+
 ## What to enable
 
 **Cloud databases**, **Password Safe** and **Entitle**. Add **Privileged Remote Access** for
-the private-endpoint card, and **Kubernetes** for the service-account token card.
+the private-endpoint card, and **Kubernetes** for the service-account token card. The SQL Server card needs **Portainer** and
+**Entitle resource registration**.
 
 **This focus needs an estate instance** for its own cards: cloud databases are estate-owned, so on
 a [POV instance](../../pov/README.md) they are masked. The cards say so rather than offering a

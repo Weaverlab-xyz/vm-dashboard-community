@@ -204,6 +204,10 @@
                   <span x-show="updateAvailable(a)" x-cloak
                         :title="'Release ' + (targetFor(a) ? targetFor(a).version : '') + ' is on this agent\'s track'"
                         class="ml-1 inline-flex px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-sans text-[10px] font-medium">update</span>
+                  <span x-show="a.agent_version && !a.pq_sealing" x-cloak
+                        title="Dashboard-held credentials reach this agent without post-quantum sealing. Update it to 2.19 or later."
+                        :class="requirePqSecrets ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-600'"
+                        class="ml-1 inline-flex px-1.5 py-0.5 rounded font-sans text-[10px] font-medium">classical seal</span>
                   <span x-show="a.upgrade_ring === 'canary'" x-cloak
                         title="Upgrades first in a rollout"
                         class="ml-1 inline-flex px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-sans text-[10px] font-medium">canary</span>
@@ -882,6 +886,7 @@ function agentsPage() {
     discoverOpen: false,
     audienceBlock: '',   // the 409 explaining why a mint was refused; sticky until dismissed
     spireEnabled: false,       // from GET /api/agents: the dashboard accepts SPIRE attestation
+    requirePqSecrets: false,   // Settings: refuse credentials without a post-quantum seal
     spireMinVersion: '2.6.0',  // the first agent image that can attest
     spireDismissed: {},        // per-agent "Not now" on the SPIRE banner (localStorage)
     secretsRequireSpire: false, // dashboard-held credentials go only to SPIRE-attested agents
@@ -956,6 +961,7 @@ function agentsPage() {
         this.spireEnabled = !!r.spire_attest_enabled;
         this.spireMinVersion = r.spire_min_agent_version || '2.6.0';
         this.secretsRequireSpire = !!r.dashboard_secrets_require_spire;
+        this.requirePqSecrets = !!r.dashboard_secrets_require_pq;
         this.newestRelease = r.newest_release || null;
         this.releaseLag = r.release_lag || 0;
         this.notEnabled = false;

@@ -35,8 +35,8 @@ from web_dashboard import database as d  # noqa: E402
 d.Base.metadata.create_all(bind=d.engine)
 
 from web_dashboard.services import (bt_tenant_service, pov_env_service,  # noqa: E402
-                                    pov_pra_ps_link as link, pov_wireup,
-                                    pra_ps_vault_api)
+                                    pov_ad_accounts, pov_pra_ps_link as link, pov_vendor_credentials,
+                                    pov_wireup, pra_ps_vault_api)
 
 
 def _name(prefix):
@@ -59,13 +59,16 @@ def _env(db, **kw):
     return env
 
 
-def _vm(db, env, name, *, os_family="linux", jump="101", onboarded=True):
+def _vm(db, env, name, *, os_family="linux", jump="101", onboarded=True, vendor=True):
     row = d.PovEnvironmentVM(environment_id=env.id, platform_vm_id=_name("vm"), name=name,
                              os_family=os_family, private_ip="10.9.0.10",
                              pra_jump_id=jump,
                              ps_managed_system_id="55" if onboarded else None)
     db.add(row)
     db.commit()
+    if onboarded and vendor:
+        # What the wire-up records once the vendor account is vaulted beside the admin.
+        pov_vendor_credentials._record_ps_account(db, env, row, 77)
     return row
 
 
@@ -109,6 +112,13 @@ class _FakePRA:
 
 
 def _acct(acct_id, env, vm):
+    """The VENDOR account PRA lists for one guest's managed system."""
+    return {"id": acct_id, "name": f"povvendor@{vm.name}", "username": "povvendor",
+            "system": pov_wireup.ps_system_name(env, vm), "workgroup": "POV"}
+
+
+def _admin(acct_id, env, vm):
+    """The guest's admin account, on the SAME managed system: it must never be linked."""
     return {"id": acct_id, "name": f"adminuser@{vm.name}", "username": "adminuser",
             "system": pov_wireup.ps_system_name(env, vm), "workgroup": "POV"}
 
@@ -141,9 +151,49 @@ def test_check_that_sees_nothing_returns_the_checklist_and_records_zero():
     finally:
         pra.restore()
     assert got["matched"] == 0
-    assert got["checklist"] and "Password Safe integration" in got["checklist"][0]
+    assert got["checklist"] and any("Vault > Connections" in l for l in got["checklist"])
+    # The two steps whose absence leaves PRA listing nothing are both on it.
+    text = " ".join(got["checklist"])
+    assert "Requestor" in text and "Discovery" in text
     assert env.pra_ps_checked_at is not None and env.pra_ps_matched_count == 0
     assert link.describe(env)["pra_ps_checked"] is True
+    db.close()
+
+
+def test_check_tells_no_accounts_from_accounts_under_other_names():
+    db = d.SessionLocal()
+    env = _env(db)
+    vm = _vm(db, env, "web01")
+    want = pov_wireup.ps_system_name(env, vm)
+    # PRA lists nothing: a sync / visibility problem, so no name lists are implied.
+    pra = _FakePRA(accounts=[]).install()
+    try:
+        none = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert none["seen"] == 0
+    assert any("lists none" in line for line in none["diagnostic"])
+    assert any(want in line for line in none["diagnostic"])
+    # PRA lists accounts, all under other names: the names are shown against ours.
+    other = {"id": 5, "name": "x", "username": "x", "system": "10.0.0.5", "workgroup": ""}
+    pra = _FakePRA(accounts=[other]).install()
+    try:
+        some = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert some["seen"] == 1 and some["matched"] == 0
+    assert "1 Password Safe account" in some["detail"]
+    assert any("10.0.0.5" in line for line in some["diagnostic"])
+    assert any(want in line for line in some["diagnostic"])
+    # Many unmatched systems are capped, not dumped.
+    many = [{"id": i, "name": "n", "username": "u", "system": f"sys-{i:03d}",
+             "workgroup": ""} for i in range(30)]
+    pra = _FakePRA(accounts=many).install()
+    try:
+        capped = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert any("and 15 more" in line for line in capped["diagnostic"])
     db.close()
 
 
@@ -157,7 +207,7 @@ def test_link_refuses_rather_than_reporting_zero_as_done():
             asyncio.run(link.link(db, env))
             raise AssertionError("a link of nothing was accepted")
         except link.LinkError as exc:
-            assert "Password Safe integration" in str(exc)
+            assert "Vault > Connections" in str(exc)
     finally:
         pra.restore()
     assert pra.calls == []
@@ -179,6 +229,51 @@ def test_link_grants_inject_to_the_vendor_policy_and_associates_the_jump_item():
     assert ("grant", "9", 1) in pra.calls and ("grant", "9", 2) in pra.calls
     assert got["linked"] == 2 and env.pra_ps_linked_count == 2
     db.close()
+
+
+def test_the_guests_admin_account_is_never_linked_or_granted():
+    """The admin sits on the same managed system as the vendor account. Matching on the
+    system alone would hand a vendor root, so only the vendor account counts."""
+    db = d.SessionLocal()
+    env = _env(db, pra_vendor_policy_id="9")
+    web = _vm(db, env, "web01")
+    pra = _FakePRA(accounts=[_admin(5, env, web), _acct(6, env, web)]).install()
+    try:
+        got = asyncio.run(link.link(db, env))
+    finally:
+        pra.restore()
+    assert got["matched"] == 1 and got["linked"] == 1
+    touched = {c[1] if c[0] == "associate" else c[2] for c in pra.calls}
+    assert touched == {6}, f"the admin account was touched: {pra.calls}"
+    db.close()
+
+
+def test_a_domain_or_local_prefix_on_the_username_still_matches():
+    db = d.SessionLocal()
+    env = _env(db)
+    dc = _vm(db, env, "dc01", os_family="windows", jump="202")
+    acct = _acct(3, env, dc)
+    acct["username"] = ".\\POVVendor"
+    pra = _FakePRA(accounts=[acct]).install()
+    try:
+        got = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert got["matched"] == 1
+    db.close()
+
+
+def test_a_pov_with_only_admin_accounts_onboarded_has_nothing_to_link():
+    db = d.SessionLocal()
+    env = _env(db)
+    _vm(db, env, "web01", vendor=False)      # onboarded, but no vendor account vaulted
+    try:
+        asyncio.run(link.check(db, env))
+        raise AssertionError("a POV with no vendor account was checked")
+    except link.LinkError as exc:
+        assert "vendor account" in str(exc)
+    finally:
+        db.close()
 
 
 def test_link_is_idempotent_on_an_account_the_policy_already_grants():
@@ -287,6 +382,87 @@ def test_the_association_adds_to_existing_criteria_and_skips_a_duplicate():
     posts = [c for c in calls if c[0] == "POST"]
     assert posts == [("POST", "/api/config/v1/vault/account/1/jump-item-association/"
                               "jump-item", {"id": 8, "type": "shell_jump"})]
+
+
+def _domain_acct(acct_id, name, system="corp.example.com"):
+    """A domain account as PRA lists it: under the directory, not under a guest."""
+    return {"id": acct_id, "name": f"{name}@{system}", "username": f"CORP\\{name}",
+            "system": system, "workgroup": "POV"}
+
+
+def _vault_domain(db, env, account, *vms, entries=None):
+    meta = env.metadata_dict
+    meta[pov_ad_accounts._META_CONFIG] = {"domain": "corp.example.com", "dc": "x",
+                                          "entries": entries or []}
+    env.metadata_dict = meta
+    db.commit()
+    pov_ad_accounts._record_account(db, env, account, 900)
+    for vm in vms:
+        pov_ad_accounts._record_link(db, env, account, vm)
+
+
+def test_domain_vendor_and_listed_accounts_are_linked_on_each_server_they_reach():
+    db = d.SessionLocal()
+    env = _env(db, pra_vendor_policy_id="9")
+    web = _vm(db, env, "web01", os_family="windows", jump="301", vendor=False)
+    app = _vm(db, env, "app01", os_family="windows", jump="302", vendor=False)
+    _vault_domain(db, env, pov_ad_accounts.VENDOR, web, app,
+                  entries=[{"account": "jsmith", "systems": ["web01"], "local_admin": False}])
+    pov_ad_accounts._record_account(db, env, "jsmith", 901)
+    pov_ad_accounts._record_link(db, env, "jsmith", web)
+    pra = _FakePRA(accounts=[_domain_acct(11, "povadvendor"),
+                             _domain_acct(12, "JSmith")]).install()
+    try:
+        got = asyncio.run(link.link(db, env))
+    finally:
+        pra.restore()
+    assert got["matched"] == 3 and got["linked"] == 3 and got["onboarded"] == 3
+    assert ("associate", 11, 301, "remote_rdp") in pra.calls
+    assert ("associate", 11, 302, "remote_rdp") in pra.calls
+    assert ("associate", 12, 301, "remote_rdp") in pra.calls
+    assert ("associate", 12, 302, "remote_rdp") not in pra.calls
+    grants = [c for c in pra.calls if c[0] == "grant"]
+    assert sorted(c[2] for c in grants) == [11, 12], "granted once per account, not per server"
+    db.close()
+
+
+def test_the_domain_admin_is_never_linked_or_granted():
+    db = d.SessionLocal()
+    env = _env(db, pra_vendor_policy_id="9")
+    dc = _vm(db, env, "dc01", os_family="windows", jump="303", vendor=False)
+    _vault_domain(db, env, pov_ad_accounts.ADMIN, dc)
+    try:
+        asyncio.run(link.link(db, env))
+        raise AssertionError("linked with only a Domain Admin vaulted")
+    except link.LinkError as exc:
+        assert "vendor account vaulted" in str(exc)
+    web = _vm(db, env, "web01", os_family="windows", jump="304", vendor=False)
+    _vault_domain(db, env, pov_ad_accounts.VENDOR, web)
+    pra = _FakePRA(accounts=[_domain_acct(20, "povdomadmin"),
+                             _domain_acct(21, "povadvendor")]).install()
+    try:
+        asyncio.run(link.link(db, env))
+    finally:
+        pra.restore()
+    touched = {c[1] if c[0] == "associate" else c[2] for c in pra.calls}
+    assert touched == {21}, f"the Domain Admin was touched: {pra.calls}"
+    db.close()
+
+
+def test_a_local_account_with_a_domain_accounts_name_is_not_taken_for_it():
+    db = d.SessionLocal()
+    env = _env(db, pra_vendor_policy_id="9")
+    web = _vm(db, env, "web01", os_family="windows", jump="305", vendor=False)
+    _vault_domain(db, env, pov_ad_accounts.VENDOR, web)
+    local = {"id": 30, "name": "povadvendor@web01", "username": "povadvendor",
+             "system": pov_wireup.ps_system_name(env, web), "workgroup": "POV"}
+    pra = _FakePRA(accounts=[local]).install()
+    try:
+        got = asyncio.run(link.check(db, env))
+    finally:
+        pra.restore()
+    assert got["matched"] == 0
+    db.close()
 
 
 if __name__ == "__main__":

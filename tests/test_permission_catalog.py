@@ -161,6 +161,10 @@ _NAV_EXEMPT = {
     # One page over every area's health -- tenants, every onboarded account, every agent,
     # across workgroups -- so it answers to the admin flag, like Audit's data does.
     "health": "estate-wide health view (require_admin)",
+    # Read-only credential discovery over /api/{aws,azure,gcp}/identities, admin-only by
+    # design: a grantable scope would put a list of every standing key in a role's reach,
+    # and the design note rules out a new scope (docs/design/cloud-identity-discovery.md).
+    "identities": "cloud credential discovery (require_admin); no new scope by design",
     # api/jobs.py filters rows by can_audit_jobs (jobs:read) rather than gating the route.
     "jobs": "row-filtered via can_audit_jobs",
     # Same shape as `jobs`, and exempt for the same reason: api/schedules.py scopes every

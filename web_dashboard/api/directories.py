@@ -16,6 +16,8 @@ Managed Active Directory API (gated by ``directories_enabled``).
   POST   /api/directories/vyos-link             — build a GCP VyOS WireGuard site link
   POST   /api/directories/{id}/check-link       — re-apply a site link's config and probe it
   GET    /api/directories/{id}/onprem-commands  — the VyOS lines for the on-prem router
+  POST   /api/directories/{id}/preshared-key    — reveal the site link's preshared key
+  POST   /api/directories/{id}/preshared-key/add — give an older site link one
   GET    /api/directories/joinable?cloud=…      — what a Windows deploy can join
   GET    /api/directories/{id}                  — one directory
   GET    /api/directories/{id}/admin-password   — the stored admin credential (audited)
@@ -23,7 +25,7 @@ Managed Active Directory API (gated by ``directories_enabled``).
   DELETE /api/directories/{id}                  — destroy (built here) or unregister
   PUT    /api/directories/{id}/join-account     — Azure: pin the Entra DS join account
 
-Cloud identity providers (Entra ID, Okta, PingOne):
+Cloud identity providers (Entra ID, Okta, PingOne, Google Workspace, Keycloak):
 
   GET    /api/directories/idp/options            — providers, auth modes, regions
   POST   /api/directories/register-idp           — record one (signs in and reads first)
@@ -57,6 +59,7 @@ import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -643,7 +646,45 @@ def onprem_commands(directory_id: str, db: Session = Depends(get_db),
     row = _row_or_404(db, directory_id, user)
     if row.provider != vyos_link_service.PROVIDER:
         raise HTTPException(status_code=404, detail="not a site link")
-    return {"commands": vyos_link_service.onprem_commands(row)}
+    return {"commands": vyos_link_service.onprem_commands(row),
+            "psk_placeholder": (vyos_link_service.PSK_PLACEHOLDER if
+                                vyos_link_service.link_config(row).get("wg_psk_ref") else "")}
+
+
+@router.post("/{directory_id}/preshared-key")
+def reveal_preshared_key(directory_id: str, db: Session = Depends(get_db),
+                         user: User = Depends(require_explicit_permission("directories", "write"))):
+    """The site link's WireGuard preshared key, for the on-prem router. A secret, so unlike
+    the commands it needs write permission, is audited, and is never cached."""
+    from ..services import vyos_link_service
+    row = _row_or_404(db, directory_id, user)
+    if row.provider != vyos_link_service.PROVIDER:
+        raise HTTPException(status_code=404, detail="not a site link")
+    try:
+        key = vyos_link_service.preshared_key(row)
+    except vyos_link_service.VyosLinkError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    job_service.log_audit(db, user.username, "directory_vyos_link_psk_revealed",
+                          details={"name": row.name, "directory_id": row.id})
+    return JSONResponse(content={"preshared_key": key},
+                        headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+@router.post("/{directory_id}/preshared-key/add")
+def add_preshared_key(directory_id: str, db: Session = Depends(get_db),
+                      user: User = Depends(require_explicit_permission("directories", "write"))):
+    """Give a site link built before preshared keys one. The key itself is not returned:
+    the reveal above is the one audited way to read it."""
+    from ..services import vyos_link_service
+    row = _row_or_404(db, directory_id, user)
+    try:
+        out = vyos_link_service.add_preshared_key(db, directory_id=row.id,
+                                                  created_by=user.username)
+    except vyos_link_service.VyosLinkError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    job_service.log_audit(db, user.username, "directory_vyos_link_psk_added",
+                          details={"name": row.name, "directory_id": row.id})
+    return out
 
 
 @router.get("/{directory_id}/admin-password")
@@ -711,18 +752,19 @@ def delete_directory(directory_id: str, db: Session = Depends(get_db),
     return out
 
 
-# ── Cloud identity providers (Entra ID, Okta, PingOne) ────────────────────────
+# ── Cloud identity providers (Entra, Okta, PingOne, Google Workspace, Keycloak) 
 #
 # Reads are directories:read; membership changes and editing the row are
 # directories:write, and the row must also have writes turned on (change_membership
 # refuses otherwise). Every change is audited with the tenant, group and user ids.
 
 class RegisterIdPRequest(BaseModel):
-    provider: str                   # entra_id | okta | pingone
+    provider: str                   # entra_id | okta | pingone | google_workspace | keycloak
+                                    # | aws_identity_center (read-only)
     name: str = ""
-    endpoint: str = ""              # Okta org URL | PingOne region TLD
-    tenant_id: str = ""             # Entra tenant | PingOne environment
-    client_id: str = ""
+    endpoint: str = ""              # Okta org URL | PingOne TLD | Google domain | Keycloak URL
+    tenant_id: str = ""             # Entra tenant | PingOne environment | Keycloak realm
+    client_id: str = ""             # Google: the admin email the service account acts as
     auth_mode: str = ""             # blank = the provider's first mode
     credentials_ref: str = ""       # a vault ref, never the secret
     managed_account: Optional[ManagedAccountRef] = None
@@ -748,13 +790,16 @@ def _idp_or_404(db: Session, directory_id: str, user: User):
 @router.get("/idp/options")
 def idp_options(user: User = Depends(require_explicit_permission("directories", "read"))):
     from ..services import directory_idp
-    from ..services.directory_idp import pingone
+    from ..services.directory_idp import google_workspace, pingone
     return {
         "providers": [{"id": p, "label": directory_service.PROVIDER_LABELS[p],
                        "auth_modes": list(directory_idp.AUTH_MODES[p]),
                        "options": list(directory_idp.OPTION_KEYS[p])}
                       for p in directory_service.IDP_PROVIDERS],
         "pingone_regions": list(pingone.TLDS),
+        "google_workspace_scopes": list(google_workspace.READ_SCOPES),
+        "google_workspace_write_scope": google_workspace.WRITE_SCOPE,
+        "read_only_providers": list(directory_service.READ_ONLY_IDPS),
         "vault_prefixes": list(directory_idp.vault_prefixes()),
     }
 

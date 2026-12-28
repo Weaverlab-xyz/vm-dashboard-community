@@ -228,7 +228,36 @@ def create_job(
     db.add(job)
     db.commit()
     db.refresh(job)
+    if job.approval_required:
+        _announce_approval_needed(db, job)
     return job
+
+
+def _announce_approval_needed(db: Session, job) -> None:
+    """Tell the notification endpoints a change is waiting for a second person.
+
+    ``job.awaiting_approval`` was declared in the notify policy and shipped on by default
+    but nothing ever emitted it, so a team routing approvals through a ticket queue (a
+    webhook into ServiceNow or Jira) was never told. Emitted from this one funnel, after
+    the commit, so every job type that can need approval is covered.
+    """
+    try:
+        from . import notification_service, notify_policy
+        when = job.scheduled_for.isoformat() if job.scheduled_for else ""
+        notification_service.emit_safe(db, notify_policy.NotificationEvent(
+            event_type="job.awaiting_approval",
+            title=f"Change awaiting approval: {job.job_type}",
+            body=(f"{job.created_by or 'someone'} raised a {job.job_type} change that "
+                  f"cannot run until a second person approves it."),
+            resource_id=f"job:{job.id}", resource_kind="change",
+            resource_name=job.vm_path or job.job_type, workgroup=job.workgroup or "",
+            url=f"/jobs/{job.id}",
+            fields={"job_id": job.id, "job_type": job.job_type,
+                    "requested_by": job.created_by or "", "scheduled_for": when,
+                    "approve": f"POST /api/change-windows/approvals/{job.id}"}))
+    except Exception:  # noqa: BLE001
+        logger.warning("could not announce change %s as awaiting approval", job.id,
+                       exc_info=True)
 
 
 def set_cloud_resource_id(db: Session, job_id: str, resource_id: str) -> Optional[Job]:
@@ -846,6 +875,20 @@ def _audit_lock(db: Session) -> None:
         db.execute(text("SELECT pg_advisory_xact_lock(:i)"), {"i": _AUDIT_LOCK_ID})
 
 
+def _forward_audit(db: Session, entry) -> None:
+    """Queue a just-committed audit entry to SIEM endpoints. Best-effort, never raises:
+    the entry is already durable, and a forwarding problem must not fail the action."""
+    try:
+        from . import notification_service, notify_policy
+        if not (notify_policy.enabled()
+                and notify_policy.audit_action_forwarded(entry.action)):
+            return
+        notification_service.emit_safe(db, notify_policy.audit_event(entry))
+    except Exception:  # noqa: BLE001
+        logger.warning("could not forward audit entry %s", getattr(entry, "seq", "?"),
+                       exc_info=True)
+
+
 def log_audit(
     db: Session,
     username: str,
@@ -902,6 +945,7 @@ def log_audit(
             )
             db.add(entry)
             db.commit()
+            _forward_audit(db, entry)
             return
         except IntegrityError:
             # A concurrent writer took this seq first (SQLite race). Roll back and

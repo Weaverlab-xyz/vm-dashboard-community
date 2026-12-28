@@ -409,6 +409,52 @@ MIGRATIONS: tuple = (
     # live, or destroyed before this column (and not counted).
     Migration("0017_cell_member_ended_at",
               (add_column("custom_cell_members", "ended_at", "TIMESTAMP"),)),
+    # A POV's Identity Security Insights tenant (the fourth product, kind "insights").
+    # NULL: this POV does not include Insights, which is every POV from before this.
+    # The REFERENCES is inline so an upgraded database carries the same foreign key a
+    # fresh install gets from the model (test_postgres_migrations compares them).
+    Migration("0018_pov_insights_tenant",
+              (add_column("pov_environments", "insights_tenant_id",
+                          "VARCHAR(36) REFERENCES beyondtrust_tenants(id) ON DELETE SET NULL"),
+               create_index("ix_pov_environments_insights_tenant_id", "pov_environments",
+                            "insights_tenant_id"))),
+    # A POV's EPM for Linux tenant (kind "epml"). NULL: no EPM on this POV. Inline FK as
+    # in 0018, so an upgraded database matches a fresh install.
+    Migration("0019_pov_epml_tenant",
+              (add_column("pov_environments", "epml_tenant_id",
+                          "VARCHAR(36) REFERENCES beyondtrust_tenants(id) ON DELETE SET NULL"),
+               create_index("ix_pov_environments_epml_tenant_id", "pov_environments",
+                            "epml_tenant_id"))),
+    # A POV's EPM for Windows tenant (kind "epmw"). NULL: no EPM-W on this POV. Inline FK
+    # as in 0018/0019, so an upgraded database matches a fresh install.
+    Migration("0020_pov_epmw_tenant",
+              (add_column("pov_environments", "epmw_tenant_id",
+                          "VARCHAR(36) REFERENCES beyondtrust_tenants(id) ON DELETE SET NULL"),
+               create_index("ix_pov_environments_epmw_tenant_id", "pov_environments",
+                            "epmw_tenant_id"))),
+    # The EPM for Windows installation key: a second encrypted credential on a tenant row
+    # (docs/design/epm-windows.md, D2). NULL for every existing tenant and every other kind.
+    Migration("0021_tenant_install_key",
+              (add_column("beyondtrust_tenants", "install_key_enc", "TEXT"),)),
+    # Entra ID bearer auth on a notification endpoint (services/notify_auth). All NULL for
+    # every existing endpoint, which reads as "none": the URL stays the whole credential.
+    Migration("0022_notification_endpoint_entra_auth",
+              (add_column("notification_endpoints", "auth_mode", "VARCHAR(16)"),
+               add_column("notification_endpoints", "auth_tenant_id", "VARCHAR(128)"),
+               add_column("notification_endpoints", "auth_client_id", "VARCHAR(128)"),
+               add_column("notification_endpoints", "auth_client_secret", "TEXT"),
+               add_column("notification_endpoints", "auth_scope", "VARCHAR(255)"))),
+    # Generic OAuth2 client-credentials (auth_mode "oauth2"): the operator names the token
+    # URL, and optionally an audience. NULL for every existing endpoint.
+    Migration("0023_notification_endpoint_oauth2_token_url",
+              (add_column("notification_endpoints", "auth_token_url", "VARCHAR(512)"),
+               add_column("notification_endpoints", "auth_audience", "VARCHAR(255)"))),
+    # Azure and GCP pipeline trusts (services/pipeline_role_service): what the pipeline acts
+    # as (a managed identity, a service account) and, on GCP, the pool the provider joins.
+    # NULL for every existing row, all of which are AWS roles.
+    Migration("0024_pipeline_role_targets",
+              (add_column("pipeline_roles", "target", "VARCHAR(1024)"),
+               add_column("pipeline_roles", "pool", "VARCHAR(512)"))),
 )
 
 

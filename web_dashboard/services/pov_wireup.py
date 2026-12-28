@@ -73,8 +73,10 @@ from sqlalchemy.orm import Session
 from ..database import PovEnvironment, PovEnvironmentVM
 from .pra_tenant_api import PRATenantError
 from . import (bt_tenant_service, config_service, entitle_registration_service,
-               job_service, pov_cell_roles, pov_functional_account, pov_gateway,
-               pov_vendor_access, pov_windows_functional, pra_vendor_api, ps_api_service,
+               job_service, pov_ad_accounts, pov_cell_roles, pov_domain, pov_functional_account,
+               pov_gateway,
+               pov_vendor_access, pov_vendor_credentials, pov_windows_functional,
+               pra_vendor_api, ps_api_service,
                ps_resource_service, terraform_pra_service)
 
 logger = logging.getLogger(__name__)
@@ -406,7 +408,7 @@ async def ps_context(db: Session, env: PovEnvironment, *, mint: bool = True) -> 
         # credential that works nowhere.
         if (family == "windows" and pov_windows_functional.applies(env)
                 and not any(pov_windows_functional.prepared(env, vm)
-                            for vm in pov_windows_functional.windows_guests(db, env))):
+                            for vm in pov_windows_functional.prepare_guests(db, env))):
             problems[family] = (f"no Windows guest has the {pov_windows_functional.ACCOUNT} "
                                 f"account yet, so there is no functional account to create.")
             continue
@@ -647,30 +649,21 @@ async def wire_vm(db: Session, env: PovEnvironment, vm: PovEnvironmentVM, *,
 
     try:
         if windows:
-            # The RDP path creates the Vault account in the SAME workspace, so one state
-            # destroys both — which is why `vault_tf_state` stays NULL here rather than
-            # holding a copy. A credential is optional: without one the jump item still
-            # works, the user just types the password.
-            username, password = "", ""
-            try:
-                from . import pov_resource_broker
-                username, password = await pov_resource_broker.platform_login(
-                    db, env.id, vm.platform_vm_id)
-            except Exception as exc:  # noqa: BLE001
-                # Best-effort, and quiet by design: a template with no stored credential
-                # is normal, and a jump item without injection is still a working jump
-                # item. The reason is logged, never surfaced as a failure.
-                logger.info("POV %s: no injectable credential for %s (%s)",
-                            env.id, vm.name, type(exc).__name__)
+            # No Vault account is made here. Password Safe is the only vault: the guest's
+            # admin is onboarded there (`onboard_vm`) and the VENDOR account is added beside
+            # it (`pov_vendor_credentials`), and PRA's Password Safe integration offers that
+            # account on this jump item (`pov_pra_ps_link`). A second copy of the admin
+            # password directly in the PRA Vault was never connected to either, so PRA's
+            # Password Safe tab stayed empty while the same login sat unused beside it.
+            # Without an injectable credential the jump item still works; the user just
+            # types one.
             result = await terraform_pra_service.provision_rdp_jump(
                 name=label, hostname=vm.private_ip,
                 jump_group_name=tenant["jump_group_name"], jumpoint_name=gateway,
-                rdp_username=username, tag=JUMP_TAG,
-                admin_password=password,
-                vault_account_name=f"{label}-admin" if (username and password) else "",
+                rdp_username="", tag=JUMP_TAG,
                 tenant=tenant["env"])
             jump_id = str(result.get("rdp_jump_id") or "")
-            vault_id = str(result.get("vault_account_id") or "")
+            vault_id = ""
         else:
             result = await terraform_pra_service.provision_jump(
                 vm_name=label, hostname=vm.private_ip,
@@ -723,6 +716,13 @@ async def onboard_vm(db: Session, env: PovEnvironment, vm: PovEnvironmentVM, *,
     is invisible here.
     """
     family = vm.guest_os
+    if pov_windows_functional.is_domain_controller(vm):
+        # Not a SKIP-by-accident: a domain controller has no local accounts to manage, and
+        # onboarding it would rotate the Administrator that IS the domain's. It is reached
+        # as the domain admin the domain build makes, vaulted through the directory.
+        return (f"{vm.name}: skipped Password Safe as a local-account system — it is this "
+                f"POV's domain controller, reached as the domain admin "
+                f"povdomadmin through the directory instead.")
     own_account = family == "windows" and pov_windows_functional.applies(env)
     if vm.ps_managed_system_id:
         line = f"{vm.name}: already in Password Safe (system {vm.ps_managed_system_id})."
@@ -963,7 +963,7 @@ async def run_env_wireup(job_id: str, meta: dict) -> None:
         # whole run.
         prep_problems = {}
         if (pov_windows_functional.wanted(env)
-                and pov_windows_functional.windows_guests(db, env)):
+                and pov_windows_functional.prepare_guests(db, env)):
             prep_problems = await pov_windows_functional.ensure_prepared(
                 db, env, created_by=str(meta.get("created_by") or ""),
                 log=lambda line: job_service.append_job_log(db, job_id, line))
@@ -976,6 +976,19 @@ async def run_env_wireup(job_id: str, meta: dict) -> None:
             ps_note = str(exc)
         if ps:
             ps["prep_problems"] = prep_problems
+
+        # The vendor account goes on each guest BEFORE the loop, for the same reason the
+        # Windows functional account does: creating it is a run per guest that has to log
+        # on, and on AWS `onboard_vm` rotates Administrator the moment it onboards, after
+        # which the platform's own copy no longer works. Vaulting it in Password Safe
+        # happens per guest below, once that guest is a managed system. A guest that fails
+        # is a problem RETURNED, and its vault line says why.
+        vendor_problems = {}
+        if (ps and pov_vendor_credentials.wanted(env)
+                and pov_vendor_credentials.prepare_guests(db, env)):
+            vendor_problems = await pov_vendor_credentials.ensure_prepared(
+                db, env, created_by=str(meta.get("created_by") or ""),
+                log=lambda line: job_service.append_job_log(db, job_id, line))
 
         # And the Entitle half, on exactly the same terms.
         ent = {}
@@ -1066,6 +1079,11 @@ async def run_env_wireup(job_id: str, meta: dict) -> None:
                 job_service.append_job_log(db, job_id, ps_line)
                 if "FAILED" not in ps_line and "skipped" not in ps_line:
                     onboarded += 1
+                if pov_vendor_credentials.wanted(env):
+                    job_service.append_job_log(
+                        db, job_id,
+                        await pov_vendor_credentials.vault_vm(
+                            db, env, vm, ps=ps, problems=vendor_problems))
 
             if ent and not wireable(vm):
                 ent_line = await register_vm_entitle(db, env, vm, ent=ent)
@@ -1074,7 +1092,8 @@ async def run_env_wireup(job_id: str, meta: dict) -> None:
                     registered += 1
 
         summary = {"environment_id": env.id, "wired": wired, "skipped": skipped,
-                   "failed": failed, "onboarded": onboarded, "registered": registered}
+                   "failed": failed, "onboarded": onboarded, "registered": registered,
+                   "vendor_accounts": pov_vendor_credentials.vaulted_count(env)}
         if failed and not wired:
             # Nothing worked, so this is a failure rather than a partial success — the
             # distinction matters because a green job with zero artifacts is the one an
@@ -1435,6 +1454,9 @@ async def _teardown_password_safe(db: Session, env: PovEnvironment, rows: list) 
                  for fam in pov_functional_account.FAMILIES)
     if not onboarded and not minted:
         _forget_windows_functional(db, env)
+        await pov_vendor_credentials.cleanup(db, env, ps=None)
+        await pov_ad_accounts.cleanup(db, env, ps=None)
+        await pov_domain.cleanup(db, env, ps=None)
         return ""
     try:
         # `mint=False`: this is a teardown. A creating read here would mint an account
@@ -1448,6 +1470,13 @@ async def _teardown_password_safe(db: Session, env: PovEnvironment, rows: list) 
         return (f"This POV names no Password Safe tenant, so {len(onboarded)} managed "
                 f"system(s){_and_accounts(minted)} could not be off-boarded — remove them "
                 f"by hand.")
+
+    # The vendor accounts first: they sit on the managed systems about to come off, and
+    # `cleanup` never raises, so a failure here cannot stop the off-boarding below.
+    vendor_line = await pov_vendor_credentials.cleanup(db, env, ps=ps)
+    await pov_ad_accounts.cleanup(db, env, ps=ps)
+    # After the accounts: Password Safe refuses to delete a directory that still holds some.
+    domain_line = await pov_domain.cleanup(db, env, ps=ps)
 
     removed = problems = 0
     for vm in onboarded:
@@ -1492,7 +1521,7 @@ async def _teardown_password_safe(db: Session, env: PovEnvironment, rows: list) 
         # survived the cleanup above still needs its password.
         if not pov_functional_account.recorded_id(env, "windows"):
             _forget_windows_functional(db, env)
-    return f"{line} {fa_line}".strip()
+    return f"{line} {vendor_line} {domain_line} {fa_line}".replace("  ", " ").strip()
 
 
 def _forget_windows_functional(db: Session, env: PovEnvironment) -> None:
@@ -1535,12 +1564,18 @@ def describe(db: Session, env: PovEnvironment) -> dict:
     return {
         "vm_count": len(rows),
         "os_unknown_count": len(unknown),
+        # For the domain steps: a POV with no Windows server has no domain to speak of.
+        "windows_count": sum(1 for r in rows if r.guest_os == "windows"),
         # Capped: this rides the list endpoint once per row, and the page needs enough to
         # act on rather than the whole inventory.
         "os_unknown_names": [(r.name or r.platform_vm_id or "?") for r in unknown][:4],
         "wired_count": sum(1 for r in rows if r.pra_jump_id),
         "onboarded_count": sum(1 for r in rows if r.ps_managed_system_id),
         "entitle_count": sum(1 for r in rows if r.entitle_integration_id),
+        # Guests whose vendor account is vaulted in Password Safe: the artifact, not a job
+        # status, is what says the vendor half is done.
+        "vendor_account_count": (pov_vendor_credentials.vaulted_count(env)
+                                 + pov_ad_accounts.exposed_count(env)),
         "wiring_error_count": sum(1 for r in rows if r.wiring_error),
         # Demo-cell roles, per role: how many guests play it, and how many of those are
         # fully wired (the base jump item plus every item the role adds). What the cell

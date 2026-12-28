@@ -57,6 +57,23 @@ tool the team already watches rather than one somebody has to remember to open.
 
 **Guide:** [Notifications](../../../admin/notifications.md)
 
+### Send the audit trail to the SIEM
+
+Forward selected audit entries to a signed webhook as they are written. Each carries its
+sequence number and hash, so the SIEM can recheck the chain from its own copy instead of
+taking the stream on trust. Pick the families with `notify_audit_forward_prefixes` and list
+`audit.event` on the SIEM's endpoint only.
+
+**Guide:** [Sending audit entries to a SIEM](../../../admin/notifications.md#sending-audit-entries-to-a-siem)
+
+### Raise a ticket when a change needs approval
+
+A change that cannot run until a second person approves it posts to the customer's ticket
+queue, with the job in the payload, and closing the ticket can release the change through a signed
+callback that names the approver and the ticket.
+
+**Guide:** [Routing change approvals to a ticket queue](../../../admin/notifications.md#routing-change-approvals-to-a-ticket-queue)
+
 ### Nothing privileged outlives its purpose
 
 Every resource carries an expiry, and the ones that pass it are removed. The antidote to an
@@ -64,13 +81,120 @@ estate nobody can account for.
 
 **Guide:** [Auto-delete Timer](../../../operations/auto-delete-timer.md)
 
+### Identity threats, in one queue
+
+Open **Insights → Detections**. The detections BeyondTrust Insights has raised against the site's
+identities, ordered by the privilege of the identity involved, so the one that matters most is
+first. Each carries its status. This is the ITDR view an analyst triages from, in place of one
+console per directory.
+
+**Guide:** [Identity Security Insights](../../../preview/insights.md)
+
+### Ask why a finding matters, in plain language
+
+Open **Insights → Recommendations**, pick one and press **Explain**. Insights writes what is wrong,
+who it affects and what to change, and the text arrives as it is generated. Needs AI explanations
+enabled on the Insights site; if they are off, the page says so rather than failing quietly.
+
+**Guide:** [Identity Security Insights](../../../preview/insights.md)
+
+### Watch a session live, then end it
+
+Open a session onto a machine the dashboard built, then switch to the PRA console, watch it as it
+happens and terminate it from there. This is narrated in the PRA console: the dashboard creates the
+jump item and does not read or control live sessions.
+
+**Guide:** [Privileged Remote Access](../../../beyondtrust/privileged-remote-access.md)
+
+### Find the one thing that was run, in the recording
+
+Start from a change on a machine and work back to the session and the point in its recording where
+it happened. Narrated in the PRA console, on a session run earlier in the demo. Needs **Privileged
+Remote Access** enabled.
+
+**Guide:** [Privileged Remote Access](../../../beyondtrust/privileged-remote-access.md)
+
+### Let one blocked application run, with a record
+
+Open **Preview → EPM for Windows → Add application**. Add the application the agent just
+stopped to the one configured policy, then assign the new revision to a computer group. You
+choose and confirm both groups first, only the groups listed in settings are offered, nothing is
+ever deleted, and the audit trail records the change whether or not it succeeds. Needs the policy
+ID and assignable groups in the feature's settings.
+
+**Guide:** [EPM for Windows (preview)](../../../preview/epmw.md)
+
+### Find the standing admin rights in Entra
+
+Open **Preview → Privileged access**. In its Entra ID section, for each Entra directory
+registered under Directories, three cards sit above the lists: privileged roles held permanently rather than
+through PIM, Conditional Access policies that only report, and enforced policies that leave
+out a break-glass account. Break-glass accounts holding Global Administrator are expected and
+not counted. If the directory is linked to Entitle, a role Entitle granted is labelled
+*via Entitle* and not counted either. A section the directory's app cannot read is shown as not checked, never as
+zero. Read-only. Needs the Graph permissions `RoleManagement.Read.Directory` and
+`Policy.Read.All` on the directory's app.
+
+**Guide:** [Entra privileged access (preview)](../../../preview/entra-governance.md)
+
+### Find who can become an AWS administrator
+
+Open **Preview → Privileged access**. Its AWS section lists the IAM roles in the dashboard's
+AWS account that grant admin, who each role's trust policy lets assume it (this account,
+another account, anyone, a pipeline, a service) and whether MFA is required, and the IAM
+users who hold admin all the time. Three cards sit above the lists: IAM users holding admin,
+admin roles another account or anyone can assume, and admin roles people in this account can
+assume without MFA. AWS has no PIM, so this is the nearest view: standing admin against
+admin you have to assume. Read-only. Needs `iam:GetAccountAuthorizationDetails` (in the
+`SecurityAudit` managed policy).
+
+**Guide:** [AWS privileged access (preview)](../../../preview/aws-privileged-access.md)
+
+### Find who can become a GCP project administrator
+
+Open **Preview → Privileged access**. Its GCP section lists who holds Owner, Editor, Project
+IAM Admin or Security Admin on the dashboard's GCP project, all the time or until a set end
+(how Privileged Access Manager grants), which of the project's service accounts hold admin and
+who can act as each, and the Privileged Access Manager entitlements that make admin eligible.
+Four cards sit above the lists: people and groups holding admin all the time, admin service
+accounts anyone or a whole domain can act as, admin service accounts with a downloaded key,
+and default service accounts with Editor or Owner. Read-only. Needs
+`roles/iam.securityReviewer`, and `roles/privilegedaccessmanager.viewer` for the entitlements.
+
+**Guide:** [GCP privileged access (preview)](../../../preview/gcp-privileged-access.md)
+
+### See what cloud admin can be requested through Entitle
+
+Open **Preview → Privileged access**. Its **Requestable through Entitle** section lists, for
+each Entitle integration on AWS, Azure or GCP, the roles people can request, the workflow
+that approves each and how many hold it now, and the Entitle policies that grant cloud roles
+with no request. Three cards sit above the lists: privileged roles with an auto-approving
+workflow, privileged roles a policy grants automatically, and every privileged role that can
+be requested. Privileged and auto-approving are judged by name, and the section says so. The
+AWS and GCP sections also label what Entitle granted. Read-only. Needs an administrator
+Entitle API token.
+
+**Guide:** [Entitle requestable access (preview)](../../../preview/entitle-requestable.md)
+
 ## What to enable
 
 **Notifications**, **Admission control** and the **Auto-delete timer** — all three default off,
 and the cards that need them will say so. Add **Secrets scanning** for the discovery card.
 
-Every one of these is profile-neutral, so this focus works identically on an estate instance and a
-[POV instance](../../pov/README.md).
+The two Insights cards need **Identity Security Insights** under Preview features, and a
+workload identity (or a PAT) set up as the [guide](../../../preview/insights.md) describes. They
+are estate-only, unlike the other cards.
+
+The two session cards (watch a live session and end it, and find the one command in a recording)
+need **Privileged Remote Access**.
+
+The EPM for Windows card needs **EPM for Windows** under Preview features, configured as the
+[guide](../../../preview/epmw.md) describes.
+
+Nine of the twelve cards are profile-neutral and work the same on an estate instance and a
+[POV instance](../../pov/README.md). The two Insights cards and the EPM for Windows card are estate-only: on a POV the
+equivalent cards read the customer's own Insights site instead (see
+[Identity Security Insights](../../../preview/insights.md#on-a-pov-the-fourth-product)).
 
 Read [Auto-delete Timer](../../../operations/auto-delete-timer.md) before switching it on. It deletes
 infrastructure, and it has its own second gate for exactly that reason.

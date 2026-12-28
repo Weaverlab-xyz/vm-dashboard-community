@@ -82,3 +82,8 @@ corp-ca/*
 # Playwright for scripts/ci/browser_smoke.sh (npm install, never committed)
 node_modules/
 .coverage-data/
+
+# Policies saved by scripts/posture/ before a repair. They name real accounts.
+posture-backups/
+*-trust-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].json
+*-iam-policy-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].json

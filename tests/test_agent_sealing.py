@@ -265,6 +265,72 @@ def test_the_nonce_is_random_and_the_right_length():
     assert len(base64.b64decode(nonces.pop())) == sealing.NONCE_BYTES == 12
 
 
+def _refuses(fn, why=""):
+    try:
+        fn()
+    except sealing.SealError as exc:
+        assert why in str(exc), str(exc)
+        return
+    raise AssertionError(f"accepted; expected a refusal naming {why!r}")
+
+
+# ── v2: ML-KEM-768 + X25519 ───────────────────────────────────────────────────
+
+def test_v2_round_trips_and_says_so():
+    priv, pub = sealing.generate_reply_keypair_pq()
+    envelope = sealing.seal(pub, SECRET, **CTX)
+    assert set(envelope) == {"v", "alg", "ct"} and envelope["v"] == 2
+    assert SECRET not in str(envelope)
+    assert sealing.open_sealed(priv, envelope, **CTX) == SECRET
+    assert sealing.seal(pub, SECRET, **CTX)["ct"] != envelope["ct"]
+    for text in ("", "z" * 100_000):
+        assert sealing.open_sealed(priv, sealing.seal(pub, text, **CTX), **CTX) == text
+
+
+def test_v2_binds_every_context_field_and_the_ciphertext():
+    priv, pub = sealing.generate_reply_keypair_pq()
+    envelope = sealing.seal(pub, SECRET, **CTX)
+    for field in CTX:
+        _refuses(lambda: sealing.open_sealed(priv, envelope, **{**CTX, field: "other"}),
+                 "did not authenticate")
+    for index in (0, 1100, -1):      # the ML-KEM part, the X25519 part, the tag
+        _refuses(lambda: sealing.open_sealed(priv, _mutate(envelope, "ct", index), **CTX),
+                 "did not authenticate")
+    _refuses(lambda: sealing.open_sealed(sealing.generate_reply_keypair_pq()[0], envelope,
+                                         **CTX), "did not authenticate")
+
+
+def test_neither_version_opens_the_other():
+    """A v1 answer to a v2 key is a downgrade. The private key decides, not the envelope."""
+    (priv1, pub1), (priv2, pub2) = _pair(), sealing.generate_reply_keypair_pq()
+    one, two = sealing.seal(pub1, SECRET, **CTX), sealing.seal(pub2, SECRET, **CTX)
+    _refuses(lambda: sealing.open_sealed(priv2, one, **CTX), "only opens version 2")
+    _refuses(lambda: sealing.open_sealed(priv1, two, **CTX), "version")
+    _refuses(lambda: sealing.open_sealed(priv2, {**two, "v": 1}, **CTX), "version")
+
+
+def test_both_halves_of_a_v2_key_matter():
+    """Hybrid means both: a wrong ML-KEM half or a wrong X25519 half must each fail."""
+    priv, pub = sealing.generate_reply_keypair_pq()
+    other, _ = sealing.generate_reply_keypair_pq()
+    mine, theirs = base64.b64decode(priv), base64.b64decode(other)
+    envelope = sealing.seal(pub, SECRET, **CTX)
+    for mixed in (theirs[:64] + mine[64:], mine[:64] + theirs[64:]):
+        _refuses(lambda: sealing.open_sealed(base64.b64encode(mixed).decode(), envelope, **CTX),
+                 "did not authenticate")
+
+
+def test_requiring_v2_refuses_only_v1():
+    _, pub1 = _pair()
+    _, pub2 = sealing.generate_reply_keypair_pq()
+    sealing.check_reply_key(pub1)
+    sealing.check_reply_key(pub2)
+    sealing.check_reply_key(pub2, require_pq=True)
+    _refuses(lambda: sealing.check_reply_key(pub1, require_pq=True), "2.19")
+    _refuses(lambda: sealing.check_reply_key(base64.b64encode(b"\xff" * 1216).decode()),
+             "ML-KEM")
+
+
 def test_the_info_string_is_constant():
     """Domain separation only. All variable context belongs in the AAD, so that there is
     exactly one canonicalization of variable data rather than two that have to agree."""

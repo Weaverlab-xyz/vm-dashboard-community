@@ -1435,7 +1435,7 @@ window.changeWindowsEditor = changeWindowsEditor;
 function notificationEndpoints() {
     return {
         notif: {
-            endpoints: [], formats: [], knownEvents: [], summary: null,
+            endpoints: [], formats: [], knownEvents: [], defaultAuthScope: '', summary: null,
             deliveries: [], loading: false, error: '',
             draft: null,           // the endpoint being added/edited, or null
             saving: false, testingId: '',
@@ -1462,6 +1462,7 @@ function notificationEndpoints() {
                 this.notif.endpoints = eps.endpoints || [];
                 this.notif.formats = eps.formats || [];
                 this.notif.knownEvents = eps.known_events || [];
+                this.notif.defaultAuthScope = eps.default_auth_scope || '';
                 this.notif.summary = sum;
                 this.notif.deliveries = (del && del.deliveries) || [];
             } catch (e) {
@@ -1473,7 +1474,11 @@ function notificationEndpoints() {
 
         newEndpoint() {
             this.notif.draft = { id: '', name: '', url: '', fmt: 'custom', secret: '',
-                                 event_types: '', enabled: true };
+                                 event_types: '', enabled: true,
+                                 auth_mode: 'none', auth_tenant_id: '', auth_client_id: '',
+                                 auth_client_secret: '', auth_scope: '',
+                                 auth_token_url: '', auth_audience: '',
+                                 has_auth_client_secret: false };
         },
 
         editEndpoint(ep) {
@@ -1481,7 +1486,16 @@ function notificationEndpoints() {
             // a blank means "leave it alone" on save. Typing in either field replaces it.
             this.notif.draft = { id: ep.id, name: ep.name, url: '', fmt: ep.fmt, secret: '',
                                  event_types: ep.event_types || '', enabled: ep.enabled,
-                                 url_hint: ep.url_hint, has_secret: ep.has_secret };
+                                 url_hint: ep.url_hint, has_secret: ep.has_secret,
+                                 // The Entra client secret, like the URL and signing secret, is
+                                 // never sent back: blank on edit means "keep the stored one".
+                                 auth_mode: ep.auth_mode || 'none',
+                                 auth_tenant_id: ep.auth_tenant_id || '',
+                                 auth_client_id: ep.auth_client_id || '',
+                                 auth_client_secret: '', auth_scope: ep.auth_scope || '',
+                                 auth_token_url: ep.auth_token_url || '',
+                                 auth_audience: ep.auth_audience || '',
+                                 has_auth_client_secret: ep.has_auth_client_secret };
         },
 
         async saveEndpoint() {
@@ -1494,11 +1508,27 @@ function notificationEndpoints() {
                                    enabled: d.enabled };
                     if (d.url) body.url = d.url;         // omitted = keep the stored URL
                     if (d.secret) body.secret = d.secret;
+                    body.auth_mode = d.auth_mode;
+                    if (d.auth_mode !== 'none') {
+                        body.auth_client_id = d.auth_client_id;
+                        body.auth_scope = d.auth_scope;
+                        if (d.auth_mode === 'entra') body.auth_tenant_id = d.auth_tenant_id;
+                        if (d.auth_mode === 'oauth2') {
+                            body.auth_token_url = d.auth_token_url;
+                            body.auth_audience = d.auth_audience;
+                        }
+                        if (d.auth_client_secret) body.auth_client_secret = d.auth_client_secret;
+                    }
                     await API.patch(`/api/notifications/endpoints/${d.id}`, body);
                 } else {
                     await API.post('/api/notifications/endpoints', {
                         name: d.name, url: d.url, fmt: d.fmt, secret: d.secret,
-                        event_types: d.event_types, enabled: d.enabled });
+                        event_types: d.event_types, enabled: d.enabled,
+                        auth_mode: d.auth_mode, auth_tenant_id: d.auth_tenant_id,
+                        auth_client_id: d.auth_client_id,
+                        auth_client_secret: d.auth_client_secret,
+                        auth_scope: d.auth_scope, auth_token_url: d.auth_token_url,
+                        auth_audience: d.auth_audience });
                 }
                 this.notif.draft = null;
                 await this.loadNotifications();

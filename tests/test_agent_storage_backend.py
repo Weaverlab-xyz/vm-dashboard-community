@@ -6,7 +6,7 @@ Three separate surfaces meet here and each has its own failure mode:
     agent. Its job is to make a path unsayable rather than merely refused.
   * ``storage_service`` — the dispatch table, which now holds coroutine ops beside the
     synchronous ones, plus the listing cache whose key must be scoped per share.
-  * ``runners/agent/agent.py`` — the policy grant and the second, independent path check.
+  * ``runners/agent/dashboard_agent/__init__.py`` — the policy grant and the second, independent path check.
     The agent must not trust the dashboard's validation; both are tested.
 
 Pure Python: config_service, cloud_executor, cache_service and the agent bridge are
@@ -21,6 +21,7 @@ import sys
 import tempfile
 import textwrap
 import types
+from _agent_src import load_agent  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -40,7 +41,7 @@ def _load(path, name):
 
 META = _load(os.path.join(_ROOT, "web_dashboard", "services", "agent_storage_meta.py"),
              "agent_storage_meta")
-AGENT = _load(os.path.join(_ROOT, "runners", "agent", "agent.py"), "agent_under_test")
+AGENT = load_agent("agent_under_test")
 
 
 # ── agent_storage_meta: what may cross the wire ──────────────────────────────

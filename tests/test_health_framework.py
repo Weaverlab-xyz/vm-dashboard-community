@@ -455,6 +455,15 @@ def test_agent_checks():
     assert core.overall(old) == "warn" and "Upgrade it." in old[1]["detail"]
 
 
+def test_agent_sealing_is_amber_only_when_the_policy_refuses_it():
+    agent = SimpleNamespace(last_seen_at=NOW - timedelta(minutes=1), agent_version="2.18.1")
+    for can, required, want in ((True, True, "ok"), (True, False, "ok"),
+                                (False, False, "ok"), (False, True, "warn")):
+        checks = agents.agent_checks(agent, state="online", directories=0, can_directory=True,
+                                     hint="", now=NOW, pq_sealing=can, require_pq=required)
+        assert core.overall(checks) == want, (can, required)
+
+
 def _agent(auth_mode, **kw):
     return SimpleNamespace(last_seen_at=NOW - timedelta(minutes=1), agent_version="2.7.0",
                            auth_mode=auth_mode, **kw)

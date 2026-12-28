@@ -55,6 +55,16 @@ function containersDashboard() {
       env: [],
     },
 
+    // Grafana governed by Entitle (deploy + register)
+    showGrafanaModal: false,
+    grafanaDeploying: false,
+    grafanaForm: { public_host: '', stack_name: 'grafana-entitle', port: 3000, private: false },
+
+    // SQL Server governed by Entitle (deploy + register)
+    showSqlModal: false,
+    sqlDeploying: false,
+    sqlForm: { public_host: '', stack_name: 'sqlserver-entitle', port: 1433, private: false, eula_accepted: false },
+
     // Deploy compose to cloud (ECS / ACI / GCE)
     showComposeModal: false,
     composeDeploying: false,
@@ -418,6 +428,47 @@ function containersDashboard() {
 
     _resetStackForm() {
       this.stackForm = { name: '', compose_content: '', env: [] };
+    },
+
+    // ── SQL Server governed by Entitle ─────────────────────────────────────
+    async submitSql() {
+      this.sqlDeploying = true;
+      try {
+        const resp = await API.post('/api/containers/portainer/sqlserver-entitle', {
+          endpoint_id: parseInt(this.selectedEndpointId),
+          public_host: this.sqlForm.public_host.trim(),
+          stack_name: this.sqlForm.stack_name.trim(),
+          port: this.sqlForm.port,
+          private: !!this.sqlForm.private,
+          eula_accepted: !!this.sqlForm.eula_accepted,
+        });
+        this.showSqlModal = false;
+        window.location.href = `/jobs/${resp.job_id}`;
+      } catch (e) {
+        toast(e.message, 'error');
+      } finally {
+        this.sqlDeploying = false;
+      }
+    },
+
+    // ── Grafana governed by Entitle ────────────────────────────────────────
+    async submitGrafana() {
+      this.grafanaDeploying = true;
+      try {
+        const resp = await API.post('/api/containers/portainer/grafana-entitle', {
+          endpoint_id: parseInt(this.selectedEndpointId),
+          public_host: this.grafanaForm.public_host.trim(),
+          stack_name: this.grafanaForm.stack_name.trim(),
+          port: this.grafanaForm.port,
+          private: !!this.grafanaForm.private,
+        });
+        this.showGrafanaModal = false;
+        window.location.href = `/jobs/${resp.job_id}`;
+      } catch (e) {
+        toast(e.message, 'error');
+      } finally {
+        this.grafanaDeploying = false;
+      }
     },
 
     // ── Deploy compose to cloud (ECS / ACI / GCE) ──────────────────────────

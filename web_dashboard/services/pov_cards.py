@@ -59,12 +59,25 @@ from .personas import UseCase
 # `pra` here means "this POV has a PRA tenant on its row". Both are true on a POV instance
 # running a Password-Safe-only POV, and only the second one answers the question a card
 # asks. Sharing the flag vocabulary is how the two would silently become one.
-POV_PRODUCTS = ("pra", "password_safe", "entitle")
+#
+# `insights` is the fourth, and the only one with nothing to wire: it is the customer's own
+# Identity Security Insights site, read through a tenant's site id and Personal Access
+# Token. A POV "includes" it by having that tenant, and the cards are ready the moment it
+# does.
+# `epml` is the fifth, built the same way: the customer's own EPM for Linux site, a tenant
+# with a site id and a Personal Access Token, nothing wired. For now it only reads the
+# agent packages; activating the agent on a guest is a later slice.
+# `epmw` is the sixth, the same shape: the customer's own EPM for Windows instance, an
+# OAuth API account as a tenant, nothing wired. It only reads for now.
+POV_PRODUCTS = ("pra", "password_safe", "entitle", "insights", "epml", "epmw")
 
 _PRODUCT_LABELS = {
     "pra": "Privileged Remote Access",
     "password_safe": "Password Safe",
     "entitle": "Entitle",
+    "insights": "Identity Security Insights",
+    "epml": "Endpoint Privilege Management for Linux",
+    "epmw": "Endpoint Privilege Management for Windows",
 }
 
 # The artifact each product leaves on a POV once the wire-up has actually run. A POV can
@@ -75,6 +88,14 @@ _PRODUCT_ARTIFACT = {
     "pra": "wired",
     "password_safe": "onboarded",
     "entitle": "entitle_wired",
+    # No wire-up, so the tenant IS the artifact: `pov_use_cases.products_for` sets this
+    # beside "insights" rather than leaving the key out, because a missing artifact key
+    # reads as "tenant present, nothing wired" and every card would say needs_wiring.
+    "insights": "insights_ready",
+    # Same: the tenant is the artifact until agent activation is built.
+    "epml": "epml_ready",
+    # Same: the tenant is the artifact until the agent install is built.
+    "epmw": "epmw_ready",
 }
 
 # What to run when the tenant is there and the artifact is not. Named per product because
@@ -85,6 +106,10 @@ _PRODUCT_REMEDY = {
     "pra": "PRA jump items — run the wire-up",
     "password_safe": "Password Safe onboarding — needs a Resource Broker, then the wire-up",
     "entitle": "the Entitle integration — needs an SSH key on this POV, then the wire-up",
+    # Unreachable while the tenant is the artifact; kept so the table is complete.
+    "insights": "the Insights tenant — needs its site ID and a token",
+    "epml": "the EPM-L tenant — needs its site ID and a token",
+    "epmw": "the EPM-W tenant — needs its instance URL and an API account",
 }
 
 # The demo-cell roles a card can require (``UseCase.requires_cell_roles``). Not products,
@@ -154,6 +179,14 @@ _GROUP_BLURBS = {
                      "without breaking what uses them.",
     "entitle": "Access that arrives when it is asked for and leaves on its own, so nothing "
                "in the environment is standing.",
+    "insights": "Who holds more privilege than anyone granted them, the paths that lead "
+                "to it, and what is wrong with the identity posture — read from the "
+                "customer's own Insights site, changing nothing.",
+    "epml": "Privilege on the endpoint: the agent built for this customer's own EPM site, "
+            "so elevating one command no longer means making the user an administrator.",
+    "epmw": "Privilege on the Windows endpoint: the computers and policies of this "
+            "customer's own EPM instance, read without changing a thing, so the "
+            "evaluation talks about the customer's estate and not a demo tenant's.",
     OT: "The plant floor: devices on the process network, the HMI and the PLC behind it, "
         "and the integrator who needs two hours on one of them.",
     ENVIRONMENT: "Not a customer use case. What the presenter sets up, checks and shows "
@@ -169,6 +202,9 @@ _GROUP_DOCS = {
     "pra": ("beyondtrust/privileged-remote-access",),
     "password_safe": ("beyondtrust/password-safe",),
     "entitle": ("beyondtrust/entitle",),
+    "insights": ("preview/insights",),
+    "epml": ("beyondtrust/epml",),
+    "epmw": ("beyondtrust/epmw",),
     OT: ("profiles/pov/demo-cells",),
     ENVIRONMENT: ("profiles/pov/lifecycle",),
 }
@@ -290,6 +326,39 @@ _PRA_CARDS = (
         requires_products=("pra",),
     ),
     UseCase(
+        id="pov-security-live-terminate",
+        title="Watch a session live, then end it",
+        summary="Open a session into the lab, watch it from the PRA console as it "
+                "happens, and terminate it from there. Narrated in the PRA console: "
+                "this dashboard builds the jump item and does not drive live sessions.",
+        target="#wired",
+        minutes=8,
+        docs="beyondtrust/privileged-remote-access",
+        requires_products=("pra",),
+    ),
+    UseCase(
+        id="pov-security-find-the-command",
+        title="Find the one thing that was run, in the recording",
+        summary="Start from “something changed on this guest” and work back to the "
+                "session and the moment in its recording. Narrated in the PRA console, "
+                "on a session run during this evaluation.",
+        target="#wired",
+        minutes=10,
+        docs="beyondtrust/privileged-remote-access",
+        requires_products=("pra",),
+    ),
+    UseCase(
+        id="pov-security-limit-vendor-session",
+        title="Give a third party a session that can only do so much",
+        summary="Hand a vendor a login scoped to this lab’s jump types, with TOTP "
+                "required and an expiry on the account, so it lapses on its own. The "
+                "expiry limits the account, not the length of one session.",
+        target="#wired",
+        minutes=10,
+        docs="profiles/pov/customer-access/vendor-access",
+        requires_products=("pra",),
+    ),
+    UseCase(
         id="pov-sre-private-api",
         title="Reach a private management API",
         summary="Point a normal client at a service in the lab that has no public "
@@ -323,6 +392,28 @@ _PASSWORD_SAFE_CARDS = (
         target="#wired",
         minutes=12,
         docs="platform/remote-worker",
+        requires_products=("password_safe",),
+    ),
+    UseCase(
+        id="pov-devops-pipeline-injection",
+        title="A pipeline run that is handed its credential for one run",
+        summary="Launch a run whose login is injected only for its duration, then open "
+                "the job record — it names the variable, never the value, and the "
+                "output is scrubbed. The pipeline never held the secret.",
+        target="#wired",
+        minutes=8,
+        docs="platform/remote-worker",
+        requires_products=("password_safe",),
+    ),
+    UseCase(
+        id="pov-security-committed-credential",
+        title="Find the credential somebody left on a guest, then take it over",
+        summary="Search a lab guest for a password sitting in a file, bring that account "
+                "under management and rotate it — so the copy in the file stops working "
+                "and the next one is never written down.",
+        target="#vms",
+        minutes=10,
+        docs="beyondtrust/password-safe",
         requires_products=("password_safe",),
     ),
     UseCase(
@@ -377,6 +468,19 @@ _PASSWORD_SAFE_CARDS = (
         target="#vms",
         minutes=12,
         docs="beyondtrust/password-safe",
+        requires_products=("password_safe",),
+    ),
+    UseCase(
+        id="pov-itops-discover-and-onboard",
+        title="Let discovery find the systems, and onboard them on its own",
+        summary="Re-run the Smart Rule that onboards what Password Safe's discovery "
+                "scan found, and watch the guests arrive as managed systems with "
+                "nothing typed in. The scan and its credentials are set up in the "
+                "Password Safe console beforehand; this shows what happens after "
+                "it finds something, not the scan itself.",
+        target="#wired",
+        minutes=10,
+        docs="profiles/pov/ps-runbook",
         requires_products=("password_safe",),
     ),
     UseCase(
@@ -607,10 +711,161 @@ _ENVIRONMENT_CARDS = (
 )
 
 
+# Every card reads the customer's own Insights site through the POV's Insights tab and
+# changes nothing there. `#insights` is that tab. The ids carry `security` for the same
+# reason the others carry a role: it is whose question each one answers.
+_INSIGHTS_CARDS = (
+    UseCase(
+        id="pov-security-privilege-gap",
+        title="Who holds more privilege than anyone granted them",
+        summary="This customer's identities ranked by true privilege beside what each is "
+                "granted directly. The gap is access reached through other identities and "
+                "groups, which no one assigned and no access review lists — shown on their "
+                "own site, not a demo estate.",
+        target="#insights",
+        minutes=10,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+    UseCase(
+        id="pov-security-paths-to-privilege",
+        title="The paths to privilege nobody drew",
+        summary="Chains that lead an ordinary identity to a privileged one on this "
+                "customer's site — lateral movement, escalation, a hop across providers — "
+                "each with its steps, so the fix is to cut one link.",
+        target="#insights",
+        minutes=10,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+    UseCase(
+        id="pov-security-identity-posture",
+        title="What is wrong with the identity posture, by theme",
+        summary="Insights' recommendations for this site grouped by theme — excessive "
+                "access, hygiene, misconfiguration — so the evaluation starts from what "
+                "is actually found rather than from a framework.",
+        target="#insights",
+        minutes=8,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+    UseCase(
+        id="pov-security-identity-threats",
+        title="Identity threats, in one queue",
+        summary="The detections Insights has raised against this customer's identities, "
+                "worst-privileged first, with their status — the ITDR view an analyst "
+                "triages from.",
+        target="#insights",
+        minutes=8,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+    UseCase(
+        id="pov-security-explain-finding",
+        title="Have Insights explain a finding in plain language",
+        summary="Pick a detection, recommendation or path and have Insights write what "
+                "is wrong, who it affects and what to change, streamed as it is written. "
+                "Needs AI explanations enabled on the customer's site.",
+        target="#insights",
+        minutes=6,
+        docs="preview/insights",
+        requires_products=("insights",),
+    ),
+)
+
+
+# Two cards, and each claims only what the Endpoint tab does: list the agent packages the
+# customer's own EPM-L site has built, and activate that agent on a guest against that site
+# (the token minted per run, on the server). `#endpoint` is that tab.
+_EPML_CARDS = (
+    UseCase(
+        id="pov-endpoint-agent-packages",
+        title="The endpoint agent, built for this customer's site",
+        summary="The EPM for Linux agent packages this customer's own site has built, with "
+                "version, architecture and build date, so the evaluation installs the "
+                "customer's agent against the customer's policies, not a demo tenant's.",
+        target="#endpoint",
+        minutes=5,
+        docs="beyondtrust/epml",
+        requires_products=("epml",),
+    ),
+    UseCase(
+        id="pov-endpoint-activate-agent",
+        title="Activate the agent against the customer's own site",
+        summary="Register the EPM for Linux agent on a lab guest with this customer's site, "
+                "using an installation token minted for that run alone, so the host appears "
+                "in the customer's console under the customer's policies and the token is "
+                "never shown or kept.",
+        target="#endpoint",
+        minutes=8,
+        docs="beyondtrust/epml",
+        requires_products=("epml",),
+    ),
+)
+
+
+# Four cards, and each claims only what the EPM-W tab does: read the customer's own instance,
+# read its events, install the agent on a lab guest, and add one application to its policy (the write, off until the tenant names a policy and
+# the computer groups it may assign).
+_EPMW_CARDS = (
+    UseCase(
+        id="pov-epmw-instance",
+        title="The customer's Windows endpoint estate, read from their own instance",
+        summary="The computers and policies of this customer's own EPM for Windows "
+                "instance, read through an API account scoped for the evaluation, so "
+                "the conversation is about the customer's endpoints and nothing is "
+                "changed.",
+        target="#epmw",
+        minutes=5,
+        docs="beyondtrust/epmw",
+        requires_products=("epmw",),
+    ),
+    UseCase(
+        id="pov-epmw-events",
+        title="What the endpoint did: elevations and blocks, from the customer's instance",
+        summary="The recent events the customer's own EPM for Windows instance recorded, "
+                "with computer, event, application, user and Workstyle, read without "
+                "changing anything, so the evaluation can show what the agent allowed or "
+                "stopped after an application was elevated.",
+        target="#epmw",
+        minutes=5,
+        docs="beyondtrust/epmw",
+        requires_products=("epmw",),
+    ),
+    UseCase(
+        id="pov-epmw-install",
+        title="Install the agent on a lab Windows guest, enrolled in the customer's instance",
+        summary="Put the EPM for Windows agent you uploaded on a lab Windows guest and "
+                "enroll it with this customer's own instance, using the tenant's "
+                "installation key, which is never shown or kept on the job, so the "
+                "computer appears in the customer's console under the customer's policies.",
+        target="#epmw",
+        minutes=8,
+        docs="beyondtrust/epmw",
+        requires_products=("epmw",),
+    ),
+    UseCase(
+        id="pov-epmw-elevate",
+        title="Elevate one application by adding it to a policy group",
+        summary="Add one application to an application group in the customer's own EPM "
+                "for Windows policy and assign the new revision to a computer group the "
+                "tenant allows, as a single confirmed action that is audited, so the "
+                "evaluation shows the application running elevated on a lab guest.",
+        target="#epmw",
+        minutes=10,
+        docs="beyondtrust/epmw",
+        requires_products=("epmw",),
+    ),
+)
+
+
 _CARDS = {
     "pra": _PRA_CARDS,
     "password_safe": _PASSWORD_SAFE_CARDS,
     "entitle": _ENTITLE_CARDS,
+    "insights": _INSIGHTS_CARDS,
+    "epml": _EPML_CARDS,
+    "epmw": _EPMW_CARDS,
     OT: _OT_CARDS,
     ENVIRONMENT: _ENVIRONMENT_CARDS,
 }

@@ -31,6 +31,7 @@ import ast
 import os
 import re
 import sys
+from _agent_src import agent_files  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _WEB = os.path.join(_ROOT, "web_dashboard")
@@ -241,9 +242,17 @@ def test_the_operator_half_is_admin_only():
     # token — a presigned STS GetCallerIdentity sent only to a regional STS host, or a
     # Google-signed ID token — matched against the configured runner. Nothing in the body
     # selects the credential; the grant does. See services/runner_credential.
+    #
+    # tenant_robot_result is the fifth and the only one that takes credentials IN: the one-shot
+    # ACI tenant robot posts the two it made. ACI has no platform identity to prove (ECS and
+    # Cloud Run do), so it clears the bar with the token alone: 256 bits, stored only as a hash,
+    # burnt before anything else, thirty minutes, bound to the job and to the name and URLs the
+    # dashboard froze when it queued the job, and refused unless that job is running. The body
+    # selects nothing: it carries only the two credentials. See services/tenant_robot_service.
     agent_half = {"enroll_agent", "attest_agent", "lease_job", "heartbeat", "push_logs",
                   "complete", "job_secret", "job_ansible_bundle", "job_gateway_key",
-                  "job_k8s_bundle", "job_ui_robot_bundle", "runner_credential"}
+                  "job_k8s_bundle", "job_ui_robot_bundle", "runner_credential",
+                  "tenant_robot_result"}
 
     # The list above and the router each function is decorated with are two spellings of
     # the same membership, and the second one is the one that decides what the agent
@@ -308,7 +317,7 @@ def test_the_protocol_router_carries_no_operator_shaped_route():
     assert protocol, "no agent-protocol routes found — did they get renamed?"
     # /runner-credential: a cloud Ansible runner task's one-shot collect — see the list in
     # test_the_operator_half_is_admin_only for why it belongs on the published router.
-    top = ("/enroll", "/attest", "/lease", "/runner-credential")
+    top = ("/enroll", "/attest", "/lease", "/runner-credential", "/tenant-robot/result")
     assert all(p in top or p.startswith("/jobs/") for p in protocol), (
         f"the agent-protocol router declares a route that is not part of the protocol: "
         f"{[p for p in protocol if not (p in top or p.startswith('/jobs/'))]}")
@@ -485,6 +494,20 @@ def test_the_envelope_dispatch_has_no_fall_through_default():
                 "an `else: return ...` is a fall-through default wearing a different hat")
 
 
+def _agent_function_source(name):
+    """One top-level function's source, from whichever agent file defines it. Found with
+    ast rather than by slicing up to the next definition, so it does not depend on what
+    sits after the function or on which module of the package holds it."""
+    found = []
+    for path in agent_files():
+        text = _read(path)
+        for node in ast.parse(text).body:
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                found.append(ast.get_source_segment(text, node))
+    assert len(found) == 1, f"expected one {name} in the agent, found {len(found)}"
+    return found[0]
+
+
 def test_the_gateway_envelope_carries_the_action_the_agent_reads():
     """The two sides of one wire, pinned together.
 
@@ -497,9 +520,7 @@ def test_the_gateway_envelope_carries_the_action_the_agent_reads():
                            "GATEWAY_META_KEYS")
     assert "gateway_action" in keys, "the envelope must carry the action"
 
-    agent_src = _read(os.path.join(_ROOT, "runners", "agent", "agent.py"))
-    handler = agent_src[agent_src.index("def run_gateway("):]
-    handler = handler[:handler.index("\nHANDLERS")]
+    handler = _agent_function_source("run_gateway")
     for key in keys:
         assert f'payload.get("{key}")' in handler, (
             f"agent_gateway_meta sends {key!r} but run_gateway never reads it")

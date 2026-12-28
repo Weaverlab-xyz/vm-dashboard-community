@@ -7,11 +7,12 @@ imported from it below is defined.
 """
 
 from fastapi import Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
-from ..services import (job_service, pov_env_service, pov_seed, pov_signoff, pov_summary,
+from ..services import (job_service, pov_env_service, pov_evidence, pov_seed, pov_signoff, pov_summary,
                         pov_use_case_scope, pov_use_cases)
 from .auth import get_current_user
 from .pov import _POV_USE, _POV_WRITE_OWN, _env_or_404, logger, router
@@ -134,6 +135,30 @@ def get_summary(env_id: str, db: Session = Depends(get_db),
     if env is None:
         raise HTTPException(status_code=404, detail="No such POV environment")
     return pov_summary.build(db, env)
+
+
+@router.get("/managed/{env_id}/evidence")
+def get_evidence(env_id: str, fmt: str = Query("json", pattern="^(json|csv|md)$"),
+                 db: Session = Depends(get_db),
+                 current_user: User = Depends(get_current_user)):
+    """Who had access, who approved it and what was done, for one POV. Read-only.
+
+    Same gates as ``/summary`` (the router's ``pov:read`` floor and instance gate); it
+    exposes nothing the POV's own audit entries and access rows do not already, so it adds
+    no scope. Serves a destroyed POV. Generating it is itself audited.
+    """
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    report = pov_evidence.build(db, env)
+    job_service.log_audit(db, getattr(current_user, "username", "") or "", "pov_evidence_exported",
+                          target_vm=env.name, details={"environment_id": env.id, "fmt": fmt})
+    if fmt == "json":
+        return report
+    body, mime = ((pov_evidence.to_csv(report), "text/csv") if fmt == "csv"
+                  else (pov_evidence.to_markdown(report), "text/markdown"))
+    return Response(body, media_type=mime, headers={
+        "Content-Disposition": f'attachment; filename="evidence-{env.id[:8]}.{fmt}"'})
 
 
 @router.post("/managed/{env_id}/signoff", dependencies=_POV_WRITE_OWN)

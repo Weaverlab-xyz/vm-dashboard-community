@@ -640,6 +640,9 @@ MIN_GATEWAY_VERSION = (2, 4)
 # The agent build that first carried the `agent_ui_robot` handler and its own job slot.
 MIN_UI_ROBOT_VERSION = (2, 18)
 
+# The first agent that seals with ML-KEM (agent_sealing v2).
+MIN_PQ_SEAL_VERSION = (2, 19)
+
 # The agent build that first carried the `agent_storage` handler and the shares.yaml
 # reader — the remote filesystem / UNC storage backend. Below this the job type is not in
 # HANDLERS at all, so the agent refuses it by name.
@@ -668,7 +671,7 @@ MIN_CLOUD_WINDOWS_VERSION = (2, 9)
 MIN_K8S_VERSION = (2, 13)
 
 # The agent's own ceiling on `ansible.max_concurrent` (ANSIBLE_MAX_CONCURRENT_CEILING in
-# runners/agent/agent.py). A report above it is clamped: the value sizes a throttle, and an
+# runners/agent/dashboard_agent/__init__.py). A report above it is clamped: the value sizes a throttle, and an
 # agent claiming a thousand slots must not buy itself a thousand times the request budget.
 MAX_REPORTED_ANSIBLE_SLOTS = 8
 
@@ -747,6 +750,11 @@ def ansible_upgrade_hint(agent: RemoteAgent) -> str:
             f"with its own `targets:` list, and the runner image for the kind of run "
             f"pulled — chrweav/ansible-winrm for VMs, chrweav/ansible-cloud for databases, "
             f"not the hypervisor sibling; see docs/platform/spiffe/remote-agents.md. Nothing was queued.")
+
+
+def supports_pq_sealing(agent: RemoteAgent) -> bool:
+    """Whether this agent asks for credentials under a post-quantum seal (agent_sealing v2)."""
+    return _version_at_least(agent, MIN_PQ_SEAL_VERSION)
 
 
 def supports_directory(agent: RemoteAgent) -> bool:

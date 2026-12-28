@@ -772,6 +772,13 @@
       <!-- SPIRE Lab (preview): the lab defaults, and who may reach the server API -->
 {%- include "settings/panels/spire_lab.html" %}
 
+      <!-- Identity Security Insights (preview): site id + workload identity / PAT -->
+{%- include "settings/panels/insights.html" %}
+{%- include "settings/panels/epmw.html" %}
+{%- include "settings/panels/vault.html" %}
+{%- include "settings/panels/pipeline_trust.html" %}
+{%- include "settings/panels/identity_center.html" %}
+
       <!-- Cloud Functions (config panel; enable/disable via the feature toggle):
            package stores + optional VPC/VNet attachment -->
 {%- include "settings/panels/directories.html" %}
@@ -790,6 +797,9 @@
 
       <!-- Multi-region: per-region config sets for AWS, GCP and Azure -->
 {%- include "settings/panels/multi_region.html" %}
+
+      <!-- POV UI robot account: the one shared browser-robot login -->
+{%- include "settings/panels/pov_ui_robot.html" %}
 
     </div>
 

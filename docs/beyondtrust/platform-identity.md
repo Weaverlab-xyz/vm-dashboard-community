@@ -21,14 +21,17 @@ of these products can use it:
 | Password Safe | Password Safe | `ps_auth_mode` | OAuth client credentials |
 | EPM for Linux | EPM for Linux | `epml_auth_mode` | Personal Access Token |
 | Entitle | Entitle | `entitle_auth_mode` | API token |
+| Identity Security Insights | Insights | `insights_auth_mode` (defaults to workload) | Personal Access Token |
 
 Each product opts in separately and defaults to its native mode, so turning one on
 changes nothing for the others.
 
 > **Status.** Workload Credentials on workload identity is verified live. PRA, Password
-> Safe, EPM-L and Entitle are wired, but have **not** been verified against a live tenant
-> yet. That is why each product's **Workload API URL** is a setting rather than a
-> constant: see [The workload API URL](#the-workload-api-url).
+> Safe, EPM-L, Entitle and Insights are wired, but have **not** been verified against a
+> live tenant yet. That is why each product's **Workload API URL** is a setting rather
+> than a constant: see [The workload API URL](#the-workload-api-url). Which products a
+> workload identity can reach at all is still open: see
+> [Which products accept it](#which-products-accept-it-still-to-check).
 
 ## What it does not cover
 
@@ -120,6 +123,42 @@ token is accepted.
 identity but still calls `Auth/SignAppIn`, because a Password Safe API session normally
 needs it. If the gateway answers that call with 404 or 405, the bearer token is taken as
 the whole session, and the dashboard logs this once.
+
+## Which products accept it: still to check
+
+BeyondTrust's [Workload identities](https://docs.beyondtrust.com/bt-docs/docs/workload-identities)
+page says a registration's **Product Scopes** list "shows only the products available
+on that site", but it does not name them. Nothing published confirms that each product
+below takes the identity on the Pathfinder gateway. Until that is checked on a real site,
+only Workload Credentials is known to work, and each product's stored credential has to
+stay.
+
+Check each product once, on one site, and write the answer in this table:
+
+| Product | Offered under Product Scopes? | Access level needed | Reads work? | Writes work? | Workload API URL that answered |
+|---|---|---|---|---|---|
+| Workload Credentials | yes (verified) | | yes | yes | |
+| EPM for Linux | | | | | `https://api.beyondtrust.io/site/{site}/epm/linux` (expected) |
+| Privileged Remote Access | | | | | |
+| Password Safe | | | | | |
+| Entitle | | | | | |
+| Identity Security Insights | | | | n/a (read-only, plus AI explanations) | |
+
+For each product:
+
+1. Open the registration in **Administration → Workload Identities** and note whether
+   the product is offered under **Product Scopes**, and at which access levels. If it is
+   not offered, stop: the product cannot use the identity on this site.
+2. Tick it, set the product's panel to **Authentication → Workload identity**, and open a
+   page that reads from it. A 404 or empty 421 means the URL is wrong, not the identity.
+   See [The workload API URL](#the-workload-api-url).
+3. Try one write the dashboard makes, against something throwaway. For Entitle, create
+   and delete an agent token. A gateway that passes only `GET` is a finding.
+4. Set the panel back, and record the result as in
+   [Recording a result](../preview/validation.md#recording-a-result).
+
+The answer for Entitle decides whether its API key can go, as planned in
+[Entitle registration without a stored API key](../design/entitle-registration-without-key.md).
 
 ## Troubleshooting
 

@@ -24,11 +24,11 @@ router = APIRouter(prefix="/api/secrets", tags=["secrets"])
 
 # ── Admin guard ───────────────────────────────────────────────────────────────
 
-def _require_admin(request: Request) -> None:
-    """Raise 401/403 unless the request carries an administrator's credential; see
-    ``auth.admin_username_from_request``."""
+def _require_admin(request: Request) -> str:
+    """The administrator's username. Raises 401/403 unless the request carries an
+    administrator's credential; see ``auth.admin_username_from_request``."""
     from .auth import admin_username_from_request
-    admin_username_from_request(request)
+    return admin_username_from_request(request)
 
 
 def _require_admin_dep(request: Request) -> None:
@@ -64,13 +64,18 @@ _BOOTSTRAP_BLOCKLIST: dict[str, frozenset[str]] = {
     # would make the backend unreadable without itself. Conditional — see
     # _bootstrap_blocked, which drops it on workload-identity auth.
     "wlc":             frozenset({"wlc_pat"}),
+    # The dashboard signs in to Vault with one of these; inside Vault they would be the key
+    # to Vault stored in Vault. vault_service refuses such a reference by name as well.
+    # Conditional like wlc_pat: on jwt sign-in nothing reads them.
+    "vault":           frozenset({"vault_token", "vault_approle_secret_id"}),
 }
 
 
 def _bootstrap_blocked(target_backend: str) -> frozenset[str]:
     """The entries of ``_BOOTSTRAP_BLOCKLIST`` that actually apply right now.
 
-    Static for every backend but one. Workload Credentials has two auth modes and
+    Static for every backend but two. HashiCorp Vault on ``jwt`` sign-in reads neither
+    stored secret, so both migrate. Workload Credentials has two auth modes and
     only the first one stores anything: on ``pat`` the dashboard authenticates with
     a stored token, so that token is a genuine bootstrap credential; on ``entra`` it
     mints a short-lived Entra token from the container's own managed identity and
@@ -84,6 +89,10 @@ def _bootstrap_blocked(target_backend: str) -> frozenset[str]:
     when the worker booted.
     """
     blocked = _BOOTSTRAP_BLOCKLIST.get(target_backend, frozenset())
+    if target_backend == "vault":
+        from ..services import vault_service
+        if vault_service.auth_mode() == vault_service.AUTH_JWT:
+            return frozenset()
     if target_backend == "wlc" and "wlc_pat" in blocked:
         from ..services import workload_credentials_service as wlc
         if wlc.auth_mode() == wlc.AUTH_MODE_WORKLOAD:
@@ -104,8 +113,13 @@ class BackendConfigPayload(BaseModel):
     secrets_bt_folder: str = "Dashboard"
     secrets_bt_owner: str = ""
     secrets_wlc_folder: str = "dashboard"
+    secrets_vault_path: str = "secret/dashboard"
     secret_max_age_days: int = 0   # flag secrets older than this; 0 = disabled
     windows_admin_secret_backend: str = ""   # "" = automatic; never "database"
+
+
+class EncryptionPayload(BaseModel):
+    aes256: bool
 
 
 class MigratePayload(BaseModel):
@@ -122,8 +136,8 @@ async def list_backends(request: Request):
     backends = [
         {
             "id":          "database",
-            "label":       "Database (Fernet-encrypted)",
-            "description": "Secrets are encrypted with Fernet and stored in the local PostgreSQL/SQLite database.",
+            "label":       "Database (encrypted)",
+            "description": "Secrets are encrypted and stored in the local PostgreSQL/SQLite database.",
         },
         {
             "id":          "aws_sm",
@@ -154,6 +168,15 @@ async def list_backends(request: Request):
             "label":       "BeyondTrust Workload Credentials",
             "description": "Static KV secrets are stored in BeyondTrust Workload Credentials "
                            "using your configured site and personal access token.",
+        })
+    # Listed only while the HashiCorp Vault preview is on (Settings -> Preview features).
+    if cs.get_bool("vault_enabled", False):
+        backends.append({
+            "id":          "vault",
+            "label":       "HashiCorp Vault (preview)",
+            "description": "Secrets are written to a HashiCorp Vault KV mount, one secret "
+                           "per key under the path below, using the sign-in configured "
+                           "under Settings -> Preview features -> HashiCorp Vault.",
         })
     return backends
 
@@ -190,6 +213,7 @@ async def get_credential_sources(request: Request):
     for cloud in ("aws", "azure", "gcp"):
         source = leases.source_for(cloud)
         entry = {"cloud": cloud, "source": source, "leases": [], "problem": "",
+                 "issuer": leases.issuer_for(cloud),
                  "federation_shadowed": cloud_federation.shadowed(cloud)}
         if source == "dynamic":
             configured = leases.purposes_for(cloud)
@@ -197,8 +221,11 @@ async def get_credential_sources(request: Request):
                 # On the dynamic tier with nothing to mint from. `credentials()` raises on
                 # this, so every call to the cloud is already failing — name the missing
                 # key rather than showing a blank row and letting it read as healthy.
-                entry["problem"] = ("on the dynamic tier but no dynamic secret is named "
-                                    f"(wlc_{cloud}_secret_name)")
+                entry["problem"] = (
+                    f"on the dynamic tier but no Vault role is named (vault_{cloud}_role)"
+                    if entry["issuer"] == leases.ISSUER_VAULT else
+                    "on the dynamic tier but no dynamic secret is named "
+                    f"(wlc_{cloud}_secret_name)")
             on_demand = set(configured) - set(leases.warm_purposes_for(cloud))
             serving = leases.default_purpose(cloud)
             for purpose in configured:
@@ -249,6 +276,29 @@ async def test_workload_credentials(request: Request):
         raise HTTPException(status_code=502, detail=str(exc))
 
 
+@router.post("/vault/test")
+async def test_vault(request: Request):
+    """Sign in to HashiCorp Vault and look the token up, without reading a secret.
+
+    Tests what is **saved**, like the Workload Credentials probe above. 400 when a setting
+    is missing or the preview is off; 502 when Vault answered with a refusal, whose text
+    (Vault's own) is what tells a wrong secret ID from a missing policy.
+    """
+    _require_admin(request)
+    from ..services import vault_service
+    if not vault_service.enabled():
+        raise HTTPException(status_code=400, detail="HashiCorp Vault is a preview feature "
+                            "and is turned off. Turn it on under Settings → Preview.")
+    if not vault_service.configured():
+        raise HTTPException(
+            status_code=400,
+            detail="Set " + ", ".join(vault_service.missing_settings()) + ", save, then test.")
+    try:
+        return await asyncio.to_thread(vault_service.test_connection)
+    except vault_service.VaultError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
 @router.get("/config")
 async def get_backend_config(request: Request):
     _require_admin(request)
@@ -264,6 +314,7 @@ async def get_backend_config(request: Request):
         "secrets_bt_folder":   cs.get("secrets_bt_folder", "Dashboard"),
         "secrets_bt_owner":    cs.get("secrets_bt_owner", ""),
         "secrets_wlc_folder":  cs.get("secrets_wlc_folder", "dashboard"),
+        "secrets_vault_path":  cs.get("secrets_vault_path", "secret/dashboard"),
         "secret_max_age_days": int(cs.get("secret_max_age_days") or 0),
         "windows_admin_secret_backend": cs.get("windows_admin_secret_backend", ""),
     }
@@ -283,6 +334,11 @@ async def update_backend_config(payload: BackendConfigPayload, request: Request)
             detail=f"windows_admin_secret_backend {win!r} is not allowed — Windows "
                    "administrator passwords go to an external secret manager, never the "
                    "dashboard database. Leave it blank for automatic.")
+    from ..services import vault_service
+    try:
+        vault_path = vault_service.valid_base_path(payload.secrets_vault_path)
+    except vault_service.VaultError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     from ..services import config_service as cs
     cs.set_many({
         "secrets_backend":      payload.backend,
@@ -295,11 +351,37 @@ async def update_backend_config(payload: BackendConfigPayload, request: Request)
         "secrets_bt_folder":    payload.secrets_bt_folder,
         "secrets_bt_owner":     payload.secrets_bt_owner,
         "secrets_wlc_folder":   payload.secrets_wlc_folder,
+        "secrets_vault_path":   vault_path,
         "secret_max_age_days":  str(max(0, payload.secret_max_age_days)),
         "windows_admin_secret_backend": win,
     })
     logger.info("Secrets backend config updated: backend=%s", payload.backend)
     return {"ok": True}
+
+
+@router.get("/encryption")
+def get_encryption(request: Request):
+    """How the secrets in the dashboard's own database are encrypted. Counts, no values."""
+    _require_admin(request)
+    from ..database import SessionLocal
+    from ..services import config_service as cs
+    with SessionLocal() as db:
+        return cs.encryption_status(db)
+
+
+@router.post("/encryption")
+def set_encryption(payload: EncryptionPayload, request: Request):
+    """Re-encrypt every stored secret as AES-256-GCM, or back to Fernet before going back to
+    a release that reads only that. Safe to repeat."""
+    username = _require_admin(request)
+    from ..database import SessionLocal
+    from ..services import config_service as cs
+    from ..services import job_service
+    with SessionLocal() as db:
+        moved = cs.set_aes256(db, payload.aes256)
+        job_service.log_audit(db, username, "stored_secret_encryption_changed",
+                              details={"aes256": payload.aes256, "moved": moved})
+        return {"moved": moved, **cs.encryption_status(db)}
 
 
 @router.post("/test")
@@ -426,6 +508,14 @@ async def migrate_secrets(payload: MigratePayload, request: Request):
                    "site) before migrating secrets into it.",
         )
 
+    if payload.target_backend == "vault" and not cs.get_bool("vault_enabled", False):
+        raise HTTPException(
+            status_code=400,
+            detail="HashiCorp Vault is a preview feature and is turned off. Turn it on under "
+                   "Settings -> Preview features and configure it before migrating secrets "
+                   "into it.",
+        )
+
     target_prefix = _BACKEND_PREFIXES[payload.target_backend]
     blocked = _bootstrap_blocked(payload.target_backend)
 
@@ -476,7 +566,7 @@ async def migrate_secrets(payload: MigratePayload, request: Request):
             })
             continue
 
-        # raw is a Fernet-encrypted DB value — resolve the plaintext
+        # raw is an encrypted DB value — resolve the plaintext
         plaintext = cs.get(key)
         if not plaintext:
             skipped.append({"key": key, "reason": "decryption returned empty value"})

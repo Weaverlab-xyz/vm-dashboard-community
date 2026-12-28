@@ -34,6 +34,23 @@ class Settings(BaseSettings):
     # adapter; see services/lab_platforms.py for the registry and the capability
     # table. These are POV-profile-only and inert on a demo instance.
     skytap_enabled: bool = False        # Skytap lab platform (pov profile only)
+    # The ONE browser-robot login for every POV (services/pov_ui_robot.py): a local Pathfinder
+    # account that administers the POV tenants. Each may be a typed value or a secret reference
+    # (aws_sm:// | azure_kv:// | gcp_sm:// | bt_safe://). Encrypted at rest when typed.
+    pov_ui_robot_user: str = ""
+    pov_ui_robot_password: str = ""
+    pov_ui_robot_totp_secret: str = ""  # blank when the account has no MFA
+    # The address the robot calls to upload the installer and stage its key: the dashboard's
+    # UI/API host. NOT the agent host, which forwards /api/agent/* only (a bare 404 elsewhere).
+    pov_ui_robot_dashboard_url: str = ""
+    # The tenant robot (services/tenant_robot_service): a one-shot container the DASHBOARD
+    # launches to onboard a customer tenant. It signs in as the same shared account above.
+    # `egress_ips` is the comma list of addresses the new Password Safe API registration admits:
+    # the DASHBOARD's, because the dashboard is what calls Password Safe. Blank = the address an
+    # echo service reports (right behind a NAT gateway; on Container Apps the outbound pool is
+    # several hundred addresses, so set the few that Password Safe actually sees).
+    pov_ui_robot_egress_ips: str = ""
+    tenant_robot_image: str = "chrweav/tenant-robot:latest"
     # Skytap authenticates with HTTP Basic: username + an API SECURITY TOKEN from the
     # account page. NOT the account password — that is the single most common setup
     # mistake, so the Settings panel and the 401 message both say so.
@@ -205,6 +222,10 @@ class Settings(BaseSettings):
     # than the identifiers the deploy jobs name, which is more cloud calls and, on a large
     # estate, a great many more rows. Discovered VMs can be powered, never destroyed.
     cloud_unmanaged_discovery_enabled: bool = False
+    # Read-only list of IAM users' access keys (id, age, last use -- never the secret) that
+    # this dashboard did not create. Off by default because it reads IAM for the whole
+    # account. See docs/design/cloud-identity-discovery.md.
+    cloud_identity_discovery_enabled: bool = False
     admission_control_enabled: bool = False
     admission_gated_actions: str = ""          # e.g. aws:ec2:deploy,clouddb:provision
     admission_allowed_regions: str = ""        # allow-list; empty = no region restriction
@@ -294,6 +315,18 @@ class Settings(BaseSettings):
     entitle_rancher_token_key: str = "api_token"  # (unused — see above)
     entitle_rancher_integration_id: str = ""      # set by register_rancher_in_entitle
     entitle_rancher_tfstate: str = ""             # terraform state for the Rancher integration (for deregister)
+    # Self-hosted Grafana deployed through Portainer and registered in Entitle (E10).
+    entitle_grafana_integration_id: str = ""
+    entitle_grafana_tfstate: str = ""             # terraform state for the Grafana integration (for deregister)
+    entitle_grafana_stack_name: str = ""          # Portainer stack to remove on retire
+    entitle_grafana_endpoint_id: str = ""         # Portainer environment the stack lives on
+    # Self-hosted SQL Server deployed through Portainer and registered in Entitle (E4).
+    entitle_sqlserver_integration_id: str = ""
+    entitle_sqlserver_tfstate: str = ""           # terraform state for the SQL Server integration (for deregister)
+    entitle_sqlserver_stack_name: str = ""        # Portainer stack to remove on retire
+    entitle_sqlserver_endpoint_id: str = ""       # Portainer environment the stack lives on
+    # The secret path segment of the URL Entitle posts its audit log to (E8). Blank = feed off.
+    entitle_audit_webhook_secret: str = ""
     # K8s Phase 4 (Feature D) — in-cluster Password Safe secret delivery via the
     # External Secrets Operator. The BeyondTrust ClusterSecretStore authenticates
     # with the configured Password Safe OAuth client (pscli_api_url / pscli_client_id
@@ -457,6 +490,9 @@ class Settings(BaseSettings):
     # Release dashboard-held credentials (/jobs/{id}/secret, /gateway-key, /ansible-bundle)
     # only to agents that attested through SPIRE. Off by default: Ed25519 agents keep them.
     dashboard_secrets_require_spire: bool = False
+    # Release them only under a post-quantum seal (docs/design/post-quantum.md). Off by
+    # default: agents older than 2.19 can only open the X25519 one.
+    dashboard_secrets_require_pq: bool = False
     # The dashboard's own SPIFFE identity (docs/design/dashboard-workload-identity.md):
     # JWT-SVID files for spiffe://<td>/dashboard, one per audience, for federated cloud
     # access. Off by default; a stored cloud key still wins over a token file.
@@ -469,6 +505,7 @@ class Settings(BaseSettings):
     packer_azure_assertion_ttl_minutes: int = 120
     dashboard_spiffe_aud_gcp: str = ""    # the workload identity provider's full resource name
     dashboard_spiffe_aud_wlc: bool = False
+    dashboard_spiffe_aud_vault: bool = False  # vault.jwt, for HashiCorp Vault's JWT sign-in
     # Federation targets for those tokens (services/cloud_federation). Azure reuses
     # azure_client_id / azure_tenant_id with the client secret cleared.
     aws_federation_role_arn: str = ""          # the role the dashboard's identity assumes
@@ -1101,6 +1138,99 @@ class Settings(BaseSettings):
     # "pat" (above) or "workload" (the shared BeyondTrust platform identity — no PAT).
     epml_auth_mode: str = "pat"
     epml_workload_service_name: str = ""
+
+    # Identity Security Insights (preview) -- Pathfinder public API gateway, addressed by
+    # SITE id in the path: {base}/sites/<site>/insights/v1/... (EPM-L's is site/<id>/...).
+    # Workload identity is the default; the PAT is the fallback. Off by default.
+    insights_enabled: bool = False
+    insights_base_url: str = "https://api.beyondtrust.io"
+    insights_site_id: str = ""       # blank falls back to the shared bt_platform_site_id
+    insights_pat: str = ""           # fallback only; encrypted at rest when set via the UI
+    insights_auth_mode: str = "workload"
+    insights_workload_service_name: str = ""
+
+    # EPM for Windows (preview) -- the DEMO profile's own instance. Unlike every other BeyondTrust
+    # product it has no PAT and no workload identity: the Management API takes an OAuth API
+    # account (client id + secret) on the instance's own host. A POV never reads these; it
+    # uses a registry tenant (services/epmw_service, docs/design/epm-windows.md). Off by default.
+    epmw_enabled: bool = False
+    epmw_base_url: str = ""          # https://<tenant>-services.pm.beyondtrustcloud.com
+    epmw_client_id: str = ""
+    epmw_client_secret: str = ""     # encrypted at rest when set via the UI
+
+    # CI/CD workload identity (preview) -- which GitHub Actions and GitLab pipelines each
+    # cloud trusts, read-only (services/pipeline_trust, docs/design/identity-and-platform-
+    # gaps.md §3.4). Off by default.
+    pipeline_trust_enabled: bool = False
+
+    # AWS IAM Identity Center (preview) -- instances, permission sets, account assignments,
+    # users and groups, read-only (services/identity_center, docs/design/identity-and-
+    # platform-gaps.md §3.5). Off by default. Identity Center is regional: blank reads the
+    # configured aws_region.
+    identity_center_enabled: bool = False
+    identity_center_region: str = ""
+
+    # Entra ID privileged access (preview) -- PIM role assignments and Conditional Access
+    # policies of each registered Entra directory, read-only (services/entra_governance,
+    # docs/design/identity-and-platform-gaps.md §3.6). Off by default.
+    entra_governance_enabled: bool = False
+    # AWS privileged access (preview) -- admin-equivalent IAM roles, who their trust
+    # policies let assume them, and IAM users holding admin, read-only
+    # (services/aws_privileged_access). Shares the Privileged access page. Off by default.
+    aws_privileged_access_enabled: bool = False
+    # GCP privileged access (preview) -- who holds admin on the dashboard's GCP project,
+    # who can act as its admin service accounts, and PAM entitlements, read-only
+    # (services/gcp_privileged_access). Shares the Privileged access page. Off by default.
+    gcp_privileged_access_enabled: bool = False
+    # Entitle requestable access (preview) -- what can be requested through Entitle on
+    # AWS, Azure and GCP, the workflow approving each, and what its policies grant
+    # automatically, read-only (services/entitle_privileged). Shares the Privileged access
+    # page. Off by default.
+    entitle_privileged_enabled: bool = False
+    # Insights on Privileged access (preview) -- Identity Security Insights' paths to
+    # privilege for each section's rows, and its AI explanation of a path on request
+    # (services/insights_privileged). Needs Insights configured. Off by default.
+    insights_privileged_enabled: bool = False
+    # Creating a narrow IAM role for one pipeline (services/pipeline_role_service). Off by
+    # default and separate from the flag above: the page reads with it off, and writes to
+    # the account's IAM only with it on.
+    pipeline_trust_writes_enabled: bool = False
+
+    # HashiCorp Vault (preview) -- vault:// references into KV mounts (services/vault_service,
+    # docs/design/identity-and-platform-gaps.md §3.2). Read-only for now. Off by default.
+    vault_enabled: bool = False
+    vault_addr: str = ""             # https://vault.example.com:8200
+    vault_namespace: str = ""        # Vault Enterprise / HCP only; blank = the root namespace
+    vault_ca_cert: str = ""          # PEM, added to the trusted bundle; blank = system CAs
+    vault_auth_mode: str = "token"   # token | approle | jwt (the dashboard's SPIFFE identity)
+    vault_token: str = ""            # encrypted at rest when set via the UI
+    vault_approle_mount: str = "approle"
+    vault_approle_role_id: str = ""
+    vault_approle_secret_id: str = ""  # encrypted at rest when set via the UI
+    vault_jwt_mount: str = "jwt"     # the JWT auth method's mount
+    vault_jwt_role: str = ""         # the role on it that trusts the dashboard's SPIFFE ID
+    vault_jwt_audience: str = ""     # the aud of vault.jwt; blank = the Vault address
+    # Dynamic AWS / Azure credentials from Vault's secrets engines, as the issuer for
+    # workload_credential_lease instead of Workload Credentials (one issuer per cloud).
+    vault_aws_dynamic_enabled: bool = False
+    vault_aws_mount: str = "aws"
+    vault_aws_role: str = ""            # an assumed_role or federation_token role
+    vault_aws_readonly_role: str = ""   # optional: the everyday lease; blank = vault_aws_role
+    vault_azure_dynamic_enabled: bool = False
+    vault_azure_mount: str = "azure"
+    vault_azure_role: str = ""
+    vault_azure_readonly_role: str = ""
+    # Where the Secrets page and migration write new secrets: KV mount + folder.
+    secrets_vault_path: str = "secret/dashboard"
+    # Agent install and policy write on this install's own instance: the same values a POV
+    # takes from its tenant (docs/design/epm-windows.md). None is a secret except the key.
+    epmw_tenant_id: str = ""
+    epmw_installation_id: str = ""
+    epmw_group_id: str = ""
+    epmw_service_uri: str = ""       # blank = the instance URL
+    epmw_install_key: str = ""       # long-lived; encrypted at rest when set via the UI
+    epmw_policy_id: str = ""         # the one policy the API account is scoped to
+    epmw_assignable_groups: str = "" # computer group ids a revision may be assigned to
 
     # EC2 deploy — instance profile + SSH keypair for dashboard-provisioned instances.
     # This block used to carry the local Packer/OVF image-building pipeline too: OVA +
@@ -1902,6 +2032,9 @@ class Settings(BaseSettings):
     notify_max_per_flush: int = 50
     notify_max_queue: int = 500                    # above this, emit() suppresses
     notify_retention_days: int = 30                # 0 = keep delivery rows forever
+    # CSV of audit-action prefixes forwarded as `audit.event` to endpoints that list that
+    # type. Empty = forward nothing; `*` = everything. See docs/admin/notifications.md.
+    notify_audit_forward_prefixes: str = ""
 
     # -- In-product feedback -------------------------------------------------
     # The "Send feedback" button in the drawer, and the POV guest's equivalent on

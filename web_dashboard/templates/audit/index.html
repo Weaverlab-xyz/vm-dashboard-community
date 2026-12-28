@@ -102,8 +102,8 @@
             <th class="text-left font-medium px-4 py-3 w-24">Details</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-gray-100">
-          <template x-for="e in entries" :key="e.id">
+        <template x-for="e in entries" :key="e.id">
+          <tbody class="border-b border-gray-100">
             <tr class="hover:bg-gray-50 align-top">
               <td class="px-4 py-3 font-mono text-xs text-gray-500" x-text="e.seq"></td>
               <td class="px-4 py-3 whitespace-nowrap" x-text="formatTimestamp(e.timestamp)"></td>
@@ -121,8 +121,6 @@
                 <span x-show="!Object.keys(e.details || {}).length" class="text-xs text-gray-400">—</span>
               </td>
             </tr>
-          </template>
-          <template x-for="e in entries" :key="'d-' + e.id">
             <tr x-show="open === e.id" x-cloak class="bg-gray-50">
               <td colspan="7" class="px-4 py-3">
                 <pre class="text-xs text-gray-700 whitespace-pre-wrap" x-text="JSON.stringify(e.details, null, 2)"></pre>
@@ -131,7 +129,9 @@
                 </p>
               </td>
             </tr>
-          </template>
+          </tbody>
+        </template>
+        <tbody>
           <tr x-show="!loading && !entries.length" x-cloak>
             <td colspan="7" class="px-4 py-10 text-center text-gray-500">
               No entries match these filters.

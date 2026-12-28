@@ -5,7 +5,7 @@ docs/design/dashboard-workload-identity.md, Slice 1. Off unless
 configured audience in ``SPIFFE_TOKEN_DIR`` — the form every federated consumer reads:
 boto3's ``AWS_WEB_IDENTITY_TOKEN_FILE``, a GCP ``external_account`` credential's
 ``credential_source.file``, Azure's assertion file, Workload Credentials' ``file``
-platform. Nothing here changes which credential a cloud call uses: a stored key still
+platform, HashiCorp Vault's JWT sign-in. Nothing here changes which credential a cloud call uses: a stored key still
 wins, exactly as before, and an operator retires it on purpose.
 
 **One writer per directory, any number of readers.** The token loop in ``main.py`` calls
@@ -50,6 +50,7 @@ AUD_AWS = "dashboard_spiffe_aud_aws"
 AUD_AZURE = "dashboard_spiffe_aud_azure"
 AUD_GCP = "dashboard_spiffe_aud_gcp"
 AUD_WLC = "dashboard_spiffe_aud_wlc"
+AUD_VAULT = "dashboard_spiffe_aud_vault"
 
 ISSUER_PATH = "/spiffe"
 DEFAULT_TOKEN_DIR = "/run/spiffe-tokens"
@@ -61,7 +62,7 @@ AWS_AUDIENCE = "sts.amazonaws.com"
 AZURE_AUDIENCE = "api://AzureADTokenExchange"
 GCP_AUDIENCE_PREFIX = "//iam.googleapis.com/"
 # File names this module owns. Anything else in the directory is left alone.
-TOKEN_NAMES = ("aws", "azure", "gcp", "wlc")
+TOKEN_NAMES = ("aws", "azure", "gcp", "wlc", "vault")
 
 JWKS_CACHE_S = 300
 _PUBLIC_JWK_MEMBERS = ("kty", "kid", "crv", "x", "y", "n", "e")
@@ -135,6 +136,16 @@ def audiences() -> dict:
                 "Workload Credentials is ticked but its identity audience is blank. Set it "
                 "under Settings → Workload Credentials first.")
         out["wlc"] = wlc
+    if config_service.get_bool(AUD_VAULT):
+        # HashiCorp Vault's JWT sign-in (services/vault_service): its own audience setting,
+        # else the Vault address, so the token names the one Vault it is for.
+        from . import vault_service
+        aud = vault_service.jwt_audience()
+        if not aud:
+            raise IdentityError(
+                "HashiCorp Vault is ticked but neither its JWT audience nor its address is "
+                "set. Set them under Settings → Preview features → HashiCorp Vault first.")
+        out["vault"] = aud
     return out
 
 

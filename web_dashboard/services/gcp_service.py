@@ -14,7 +14,7 @@ import json
 import re
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 
 from . import cloud_executor
@@ -1481,41 +1481,19 @@ async def terminate_instance(project_id: str, zone: str, instance_name: str) -> 
     await _to_thread(_terminate_instance_sync, project_id, zone, instance_name)
 
 
-# ── BeyondTrust SRA Jumpoint on COS-on-GCE ────────────────────────────────────
-# Cloud Run Service requires the container to bind to $PORT and serve HTTP; the
-# BT SRA Jumpoint is an outbound-only daemon, so Cloud Run is not viable. Use a
-# small Container-Optimised-OS GCE instance instead — closest behavioural match
-# to AWS ECS Fargate / Azure ACI for this purpose.
-
-_JUMPOINT_LABEL = "bt-jumpoint"
-
-
-def _jumpoint_container_spec_yaml(container_image: str, deploy_key: str) -> str:
-    """Generate the gce-container-declaration metadata YAML.
-    COS reads this on first boot and runs the container under containerd.
-
-    ``securityContext.privileged: true`` is load-bearing for **protocol tunneling**:
-    a BeyondTrust Jumpoint needs NET_ADMIN + NET_RAW + IPC_LOCK and access to
-    /dev/net/tun. konlet only exposes the all-or-nothing ``privileged`` flag (no
-    granular caps/devices), and privileged grants all of those plus host /dev
-    (COS ships the tun module). Without it the jumpoint registers online but
-    tunnel data times out — the same serverless limitation that rules out Cloud
-    Run. A GCE COS VM is a real VM, so privileged IS permitted here."""
-    import yaml
-    spec = {
-        "spec": {
-            "containers": [{
-                "name": "jumpoint",
-                "image": container_image,
-                "env": [{"name": "DEPLOY_KEY", "value": deploy_key}],
-                "securityContext": {"privileged": True},
-                "stdin": False,
-                "tty": False,
-            }],
-            "restartPolicy": "Always",
-        }
-    }
-    return yaml.safe_dump(spec, default_flow_style=False)
+# ── Moved to gcp_jumpoint.py ──
+# Re-exported so every `gcp_service.NAME` (private ones included) still resolves. The
+# code there reaches the shared helpers THROUGH this module at call time, so a test
+# that patches one here still reaches it.
+from .gcp_jumpoint import (  # noqa: E402,F401
+    _JUMPOINT_LABEL,
+    _jumpoint_container_spec_yaml,
+    _list_gce_jumpoints_sync,
+    _run_gce_jumpoint_sync,
+    list_gce_jumpoints,
+    run_gce_jumpoint,
+    stop_gce_jumpoint,
+)
 
 
 def _subnetwork_cidr_sync(project_id: str, region: str, subnetwork: str) -> str:
@@ -1564,404 +1542,24 @@ async def subnetwork_network(project_id: str, region: str, subnetwork: str) -> d
         raise GCPError(f"Failed to read subnetwork {subnetwork}: {e}") from e
 
 
-def _run_gce_jumpoint_sync(
-    project_id: str,
-    zone: str,
-    name: str,
-    container_image: str,
-    deploy_key: str,
-    network: str = "",
-    subnetwork: str = "",
-    machine_type: str = "e2-micro",
-    cos_image_family: str = "cos-stable",
-    create_external_ip: bool = True,
-    region: str = "",
-    tunnel_pool_spec: str = "",
-) -> dict:
-    """Launch a small COS GCE instance running the BT Jumpoint container.
-    Idempotent on existence: if an instance with the same name is already
-    RUNNING in the region, returns its info without re-creating.
-
-    On a fresh launch, sibling zones in the same region are tried on
-    ``ZONE_RESOURCE_POOL_EXHAUSTED`` — same as the Portainer/Rancher node launchers.
-    Without it a single capacity-exhausted zone silently leaves the deployment with
-    NO gateway (the ensure path is best-effort for its callers, so the error is only
-    logged), and every Web Jump and tunnel that needs a broker fails."""
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import Conflict, NotFound
-
-    creds = _gcp_creds()
-    client = compute_v1.InstancesClient(credentials=creds)
-    region = (region or (zone.rsplit("-", 1)[0] if zone else "")).strip()
-
-    # Reuse if already present — but "reused" must mean a LIVE gateway. A name match
-    # alone isn't enough: a STOPPED/TERMINATED VM was previously reported reused with a
-    # dead jumpoint (no gateway for the tunnel). If it isn't RUNNING, start it — COS
-    # re-runs the jumpoint container on boot — and wait for RUNNING before returning.
-    #
-    # Looked up REGION-wide, not in `zone` alone: with the sibling-zone fallback below
-    # an earlier launch may have landed in another zone of the region, and a
-    # zone-scoped get would 404 there and insert a DUPLICATE gateway (GCE names are
-    # unique per zone, not per region).
-    found_zone = _find_instance_zone_in_region(client, project_id, name, region) or zone
-    try:
-        if not found_zone:
-            # Nothing to reuse and nowhere to look: a blank zone with no regional match
-            # means this is a first launch. (A get with an empty zone is a 400, not the
-            # NotFound this block is written to absorb.)
-            raise NotFound("no zone to check for an existing gateway")
-        existing = client.get(project=project_id, zone=found_zone, instance=name)
-        status = existing.status
-        if status != "RUNNING":
-            logger.info("GCE Jumpoint '%s' exists but status=%s — starting it for a live gateway",
-                        name, status)
-            try:
-                start_op = client.start(project=project_id, zone=found_zone, instance=name)
-                start_op.result(timeout=180)
-                existing = client.get(project=project_id, zone=found_zone, instance=name)
-                status = existing.status
-            except Exception as start_err:
-                logger.warning("GCE Jumpoint '%s' start failed (status=%s): %s",
-                               name, status, start_err)
-        # NETWORK-TUNNEL READINESS, reported but never repaired. Unlike Azure — whose
-        # NIC is a separately-updatable ARM resource — `canIpForward` is a property of
-        # the GCE instance and is settable only at insert (or on a TERMINATED
-        # instance). Reconciling it here would mean stopping a gateway that deploys,
-        # cloud databases and k8s tunnels all share, dropping every live session, on a
-        # path they call routinely. So say so loudly and leave it alone.
-        nics = list(existing.network_interfaces or [])
-        aliases = list(getattr(nics[0], "alias_ip_ranges", []) or []) if nics else []
-        gaps = []
-        if not getattr(existing, "can_ip_forward", False):
-            gaps.append("canIpForward=false")
-        if not aliases:
-            gaps.append("no alias IP range")
-        warning = ""
-        if gaps:
-            warning = (f"gateway '{name}' predates network-tunnel support "
-                       f"({', '.join(gaps)}) — protocol tunnels are unaffected, but a "
-                       f"NETWORK tunnel needs the VM recreated")
-            logger.warning("tunnel-pool: %s", warning)
-        return {
-            "name": name, "zone": found_zone, "self_link": existing.self_link,
-            "status": status, "reused": True,
-            # Surface the ephemeral egress IP even on reuse: the Web-Jump firewall
-            # (_jumpoint_cidrs) needs it, and a reclaimed VM's IP may have changed.
-            "external_ip": _external_ip_of(existing),
-            "tunnel_pool": "" if gaps else (aliases[0].ip_cidr_range or ""),
-            "tunnel_pool_warning": warning,
-        }
-    except NotFound:
-        pass
-
-    # Zones to try, resolved BEFORE the instance is built: the subnet self-link is
-    # region-scoped, so it is qualified once against the region every candidate shares
-    # (and picking a real zone here also handles a blank ``zone``).
-    candidate_zones = [z for z in (_rancher_candidate_zones(project_id, region, zone, creds,
-                                                            log_label="gateway")
-                                   or [zone]) if z]
-    if not candidate_zones:
-        raise GCPError(f"No GCE zone to launch gateway '{name}' in "
-                       f"(region={region!r}, zone={zone!r})")
-
-    instance = compute_v1.Instance()
-    instance.name = name
-
-    # Boot disk from Container-Optimised OS
-    disk = compute_v1.AttachedDisk()
-    disk.boot = True
-    disk.auto_delete = True
-    disk.initialize_params = compute_v1.AttachedDiskInitializeParams()
-    disk.initialize_params.source_image = (
-        f"projects/cos-cloud/global/images/family/{cos_image_family}"
-    )
-    disk.initialize_params.disk_size_gb = 10
-    instance.disks = [disk]
-
-    # Network
-    nic = compute_v1.NetworkInterface()
-    if subnetwork:
-        nic.subnetwork = _qualify_subnetwork(subnetwork, project_id, candidate_zones[0])
-    elif network:
-        nic.network = _qualify_network(network)
-    if create_external_ip:
-        nic.access_configs = [compute_v1.AccessConfig(
-            name="External NAT", type_="ONE_TO_ONE_NAT",
-        )]
-
-    # NETWORK-TUNNEL ADDRESS POOL — both halves are CREATE-ONLY on GCE, which is why
-    # they are here and not in a reconcile step. `can_ip_forward` lets the gateway
-    # emit packets whose source is a leased address rather than its own; the alias
-    # range is what makes the fabric answer ARP for those addresses, without which the
-    # agent rejects its own lease (`No valid ARP reply received`). Spelled as a CIDR
-    # because that is what an alias range is — see services/tunnel_pool.py.
-    pool_cidr = ""
-    if subnetwork:
-        from . import tunnel_pool as _tp
-        pool_cidr = _tp.resolve_pool_cidr(
-            tunnel_pool_spec,
-            _subnetwork_cidr_sync(project_id, region, subnetwork), "gcp")
-    if pool_cidr:
-        instance.can_ip_forward = True
-        nic.alias_ip_ranges = [compute_v1.AliasIpRange(ip_cidr_range=pool_cidr)]
-        logger.info("tunnel-pool: gateway '%s' network-tunnel pool = %s — this must "
-                    "match Managed IP Addresses for Protocol Tunnel on the Gateway in "
-                    "the Pathfinder console", name, pool_cidr)
-    instance.network_interfaces = [nic]
-
-    # COS reads gce-container-declaration on first boot and runs the container
-    container_yaml = _jumpoint_container_spec_yaml(container_image, deploy_key)
-    instance.metadata = compute_v1.Metadata(items=[
-        compute_v1.Items(key="gce-container-declaration", value=container_yaml),
-        compute_v1.Items(key="google-logging-enabled", value="true"),
-    ])
-
-    instance.labels = {"managed-by": "vm-dashboard", "purpose": _JUMPOINT_LABEL}
-    # Network tag — paired with the sandbox firewall rule
-    # `${prefix}-allow-ssh-from-jumpoint` (source-tags=bt-jumpoint) so the
-    # Jumpoint can SSH into VMs in the user-VM subnet.
-    instance.tags = compute_v1.Tags(items=[_JUMPOINT_LABEL])
-
-    # Insert into the first candidate zone with capacity; on
-    # ZONE_RESOURCE_POOL_EXHAUSTED fall through to the region's sibling zones.
-    launch_zone, reused, last_err = "", False, None
-    for cand in candidate_zones:
-        instance.machine_type = f"zones/{cand}/machineTypes/{machine_type}"
-        logger.info(
-            "Starting GCE COS Jumpoint '%s' in %s (image=%s, machine=%s, deploy_key_len=%d)",
-            name, cand, container_image, machine_type, len(deploy_key or ""),
-        )
-        try:
-            op = client.insert(project=project_id, zone=cand, instance_resource=instance)
-            op.result(timeout=300)
-            launch_zone = cand
-            break
-        except Conflict:
-            # Lost a find-or-create race: another worker replica created this instance
-            # between our get() above and this insert. GCE instance names are unique per
-            # zone, so a 409 means the thing we wanted now exists — which is success, not
-            # failure. Returning it (rather than raising into the caller's blanket except,
-            # which would yield None) matters because the shared host is ref-counted on
-            # jumpoint_host_id: a caller that got None would record no reference and let
-            # the host be reclaimed while it still needed it.
-            logger.info("GCE Jumpoint '%s' was created concurrently — reusing it", name)
-            launch_zone, reused = cand, True
-            break
-        except Exception as e:
-            if _should_try_next_zone(e) and cand != candidate_zones[-1]:
-                logger.warning("Gateway zone %s could not take the instance (%s) — trying "
-                               "the next zone in %s", cand, e, region)
-                last_err = e
-                continue
-            raise
-    if not launch_zone:
-        raise GCPError(f"Failed to launch gateway '{name}' in region '{region}': {last_err}")
-
-    # Re-fetched after the insert (or after losing the race), so both the status and
-    # the egress IP describe whichever instance actually exists now.
-    info = client.get(project=project_id, zone=launch_zone, instance=name)
-    return {
-        "name": name, "zone": launch_zone, "self_link": info.self_link,
-        "status": info.status, "reused": reused,
-        # The Web-Jump firewall (_jumpoint_cidrs) whitelists this /32 so the Jumpoint
-        # host can reach a source-restricted Rancher/Portainer node.
-        "external_ip": _external_ip_of(info),
-        # Blank when we lost the race (that instance was built by whoever won, and
-        # may or may not carry a pool) — read back rather than assumed.
-        "tunnel_pool": ("" if reused else pool_cidr),
-        "tunnel_pool_warning": "",
-    }
-
-
-async def run_gce_jumpoint(
-    project_id: str,
-    zone: str,
-    name: str,
-    container_image: str,
-    deploy_key: str,
-    network: str = "",
-    subnetwork: str = "",
-    machine_type: str = "e2-micro",
-    create_external_ip: bool = True,
-    region: str = "",
-    tunnel_pool_spec: str = "",
-) -> dict:
-    """Async wrapper for _run_gce_jumpoint_sync.
-
-    ``tunnel_pool_spec`` is the network-tunnel alias range: blank derives one from the
-    gateway's subnetwork, an explicit CIDR pins it, and ``"off"`` disables it — which
-    is what a PER-VM paired gateway must pass, since every gateway in one subnetwork
-    would otherwise derive the same range and GCE refuses overlapping alias ranges.
-    """
-    try:
-        return await _to_thread(
-            _run_gce_jumpoint_sync,
-            project_id, zone, name, container_image, deploy_key,
-            network, subnetwork, machine_type, "cos-stable", create_external_ip,
-            region, tunnel_pool_spec,
-        )
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to start GCE Jumpoint '{name}': {e}") from e
-
-
-async def stop_gce_jumpoint(project_id: str, zone: str, name: str) -> None:
-    """Delete the GCE Jumpoint instance. Quiet no-op if it doesn't exist."""
-    try:
-        await _to_thread(_terminate_instance_sync, project_id, zone, name)
-    except Exception as e:
-        # NotFound is benign; log everything else
-        msg = str(e)
-        if "404" in msg or "not found" in msg.lower():
-            return
-        raise GCPError(f"Failed to stop GCE Jumpoint '{name}': {e}") from e
-
-
-# ── On-demand TCP forwarder (COS-on-GCE) for Entitle DB reachability ──────────
-# A private Cloud SQL instance's PSA IP is reachable ONLY from the sandbox VPC,
-# and GCP VPC peering is non-transitive — so the Entitle agent (in its own GKE
-# VPC, one peering hop away) can't route to it. This runs a tiny socat relay in
-# the sandbox VPC that the agent CAN reach over the GKE↔sandbox peering; socat
-# forwards to the Cloud SQL private IP. Driven by entitle_db_proxy_service.
-
-_DB_FORWARDER_LABEL = "bt-db-forwarder"
-
-
-def _socat_container_spec_yaml(image: str, listen_port: int,
-                               target_host: str, target_port: int) -> str:
-    """gce-container-declaration YAML for a one-container socat TCP relay
-    (``listen_port`` → ``target_host:target_port``). COS containers share the host
-    network, so the listener binds the VM's NIC directly. socat is transparent L4 —
-    the DB negotiates TLS/auth end-to-end with the client through it, so no protocol
-    handling is needed here."""
-    import yaml
-    spec = {
-        "spec": {
-            "containers": [{
-                "name": "socat",
-                "image": image,
-                # image ENTRYPOINT is `socat`; args become its CMD.
-                "args": [
-                    "-dd",
-                    f"TCP-LISTEN:{listen_port},fork,reuseaddr",
-                    f"TCP:{target_host}:{target_port}",
-                ],
-                "stdin": False,
-                "tty": False,
-            }],
-            "restartPolicy": "Always",
-        }
-    }
-    return yaml.safe_dump(spec, default_flow_style=False)
-
-
-def _run_gce_db_forwarder_sync(
-    project_id: str, zone: str, name: str,
-    listen_port: int, target_host: str, target_port: int, image: str,
-    network: str = "", subnetwork: str = "", machine_type: str = "e2-micro",
-    cos_image_family: str = "cos-stable", create_external_ip: bool = True,
-) -> dict:
-    """Launch (or reuse) a small COS GCE instance running a socat TCP relay to a
-    private DB. Idempotent on name; returns the instance's internal IP so the caller
-    can point Entitle's connection host at it. Tags: ``bt-jumpoint`` (inherits the
-    sandbox egress-allow to the Cloud SQL PSA range) + ``bt-db-forwarder`` (target of
-    the runtime ingress rule from the GKE agent)."""
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import NotFound
-
-    creds = _gcp_creds()
-    client = compute_v1.InstancesClient(credentials=creds)
-
-    def _internal_ip(info) -> str:
-        for nic in info.network_interfaces:
-            if nic.network_i_p:
-                return nic.network_i_p
-        return ""
-
-    # Reuse a RUNNING relay; start a stopped one (COS re-runs the container on boot).
-    try:
-        existing = client.get(project=project_id, zone=zone, instance=name)
-        if existing.status != "RUNNING":
-            try:
-                client.start(project=project_id, zone=zone, instance=name).result(timeout=180)
-                existing = client.get(project=project_id, zone=zone, instance=name)
-            except Exception as start_err:
-                logger.warning("db-forwarder '%s' start failed (status=%s): %s",
-                               name, existing.status, start_err)
-        return {"name": name, "zone": zone, "internal_ip": _internal_ip(existing),
-                "status": existing.status, "reused": True}
-    except NotFound:
-        pass
-
-    instance = compute_v1.Instance()
-    instance.name = name
-    instance.machine_type = f"zones/{zone}/machineTypes/{machine_type}"
-
-    disk = compute_v1.AttachedDisk()
-    disk.boot = True
-    disk.auto_delete = True
-    disk.initialize_params = compute_v1.AttachedDiskInitializeParams()
-    disk.initialize_params.source_image = (
-        f"projects/cos-cloud/global/images/family/{cos_image_family}")
-    disk.initialize_params.disk_size_gb = 10
-    instance.disks = [disk]
-
-    nic = compute_v1.NetworkInterface()
-    if subnetwork:
-        nic.subnetwork = _qualify_subnetwork(subnetwork, project_id, zone)
-    elif network:
-        nic.network = _qualify_network(network)
-    if create_external_ip:
-        nic.access_configs = [compute_v1.AccessConfig(
-            name="External NAT", type_="ONE_TO_ONE_NAT")]
-    instance.network_interfaces = [nic]
-
-    instance.metadata = compute_v1.Metadata(items=[
-        compute_v1.Items(key="gce-container-declaration",
-                         value=_socat_container_spec_yaml(image, listen_port, target_host, target_port)),
-        compute_v1.Items(key="google-logging-enabled", value="true"),
-    ])
-    instance.labels = {"managed-by": "vm-dashboard", "purpose": _DB_FORWARDER_LABEL}
-    instance.tags = compute_v1.Tags(items=[_JUMPOINT_LABEL, _DB_FORWARDER_LABEL])
-
-    logger.info("Starting GCE socat db-forwarder '%s' in %s (%s → %s:%s, image=%s)",
-                name, zone, listen_port, target_host, target_port, image)
-    client.insert(project=project_id, zone=zone, instance_resource=instance).result(timeout=300)
-    info = client.get(project=project_id, zone=zone, instance=name)
-    return {"name": name, "zone": zone, "internal_ip": _internal_ip(info),
-            "status": info.status, "reused": False}
-
-
-async def run_gce_db_forwarder(
-    project_id: str, zone: str, name: str,
-    listen_port: int, target_host: str, target_port: int, image: str,
-    network: str = "", subnetwork: str = "", machine_type: str = "e2-micro",
-    create_external_ip: bool = True,
-) -> dict:
-    """Async wrapper for :func:`_run_gce_db_forwarder_sync`."""
-    try:
-        return await _to_thread(
-            _run_gce_db_forwarder_sync, project_id, zone, name,
-            listen_port, target_host, target_port, image,
-            network, subnetwork, machine_type, "cos-stable", create_external_ip)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to start GCE db-forwarder '{name}': {e}") from e
-
-
-async def stop_gce_db_forwarder(project_id: str, zone: str, name: str) -> None:
-    """Delete the forwarder instance. Quiet no-op if it doesn't exist."""
-    try:
-        await _to_thread(_terminate_instance_sync, project_id, zone, name)
-    except Exception as e:
-        msg = str(e)
-        if "404" in msg or "not found" in msg.lower():
-            return
-        raise GCPError(f"Failed to stop GCE db-forwarder '{name}': {e}") from e
+# ── Moved to gcp_cos_compose.py ──
+# Re-exported so every `gcp_service.NAME` (private ones included) still resolves. The
+# code there reaches the shared helpers THROUGH this module at call time, so a test
+# that patches one here still reaches it.
+from .gcp_cos_compose import (  # noqa: E402,F401
+    _COMPOSE_LABEL,
+    _DB_FORWARDER_LABEL,
+    _GCE_RESTART_MAP,
+    _compose_container_spec_yaml,
+    _deploy_compose_gce_sync,
+    _list_gce_compose_sync,
+    _run_gce_db_forwarder_sync,
+    _socat_container_spec_yaml,
+    deploy_compose_gce,
+    list_gce_compose,
+    run_gce_db_forwarder,
+    stop_gce_db_forwarder,
+)
 
 
 def _ensure_firewall_rule_sync(project: str, name: str, network: str,
@@ -2228,732 +1826,46 @@ def _container_image_from_metadata(info) -> str:
     return ""
 
 
-def _list_gce_jumpoints_sync(project_id: str) -> list[dict]:
-    """List Jumpoint COS instances across all zones (labels.purpose=bt-jumpoint).
-    Aggregated list because each Jumpoint follows its paired VM's deploy zone."""
-    _require_compute()
-    from google.cloud import compute_v1
-
-    creds = _gcp_creds()
-    client = compute_v1.InstancesClient(credentials=creds)
-    request = compute_v1.AggregatedListInstancesRequest(
-        project=project_id,
-        filter=f'labels.purpose = "{_JUMPOINT_LABEL}"',
-    )
-
-    results = []
-    for zone_path, scoped in client.aggregated_list(request=request):
-        for inst in (scoped.instances or []):
-            labels = dict(inst.labels) if inst.labels else {}
-            if labels.get("purpose") != _JUMPOINT_LABEL:
-                continue
-            internal_ip = ""
-            external_ip = ""
-            for nic in inst.network_interfaces:
-                internal_ip = nic.network_i_p or internal_ip
-                for ac in nic.access_configs:
-                    if ac.nat_i_p:
-                        external_ip = ac.nat_i_p
-            results.append({
-                "name":         inst.name,
-                "zone":         zone_path.split("/")[-1],
-                "status":       inst.status,
-                "machine_type": inst.machine_type.split("/")[-1] if inst.machine_type else "",
-                "image":        _container_image_from_metadata(inst),
-                "internal_ip":  internal_ip,
-                "external_ip":  external_ip,
-                "created_at":   inst.creation_timestamp or "",
-            })
-    return results
-
-
-async def list_gce_jumpoints(project_id: str) -> list[dict]:
-    """List the BT Jumpoint container instances (COS on GCE) in the project."""
-    try:
-        return await _to_thread(_list_gce_jumpoints_sync, project_id)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to list GCE Jumpoint instances: {e}") from e
-
-
-# ── Generic Docker Compose → GCE Container-Optimized OS instance ──────────────
-# Cloud Run Jobs are single-container, so multi-service compose runs on a COS
-# GCE instance via the gce-container-declaration konlet spec (same mechanism as
-# the Jumpoint, generalized to N containers).
-
-_COMPOSE_LABEL = "compose"
-
-# konlet exposes a single instance-level restart policy.
-_GCE_RESTART_MAP = {
-    "always": "Always",
-    "unless-stopped": "Always",
-    "on-failure": "OnFailure",
-    "no": "Never",
-}
-
-
-def _compose_container_spec_yaml(services: list) -> str:
-    """Build the gce-container-declaration YAML for a parsed compose spec.
-
-    COS containers share the VM's host network, so compose port mappings aren't
-    expressed here — reachability is governed by the instance's firewall tags.
-    konlet maps `command` → image ENTRYPOINT and `args` → image CMD, so compose
-    `entrypoint` becomes konlet `command` and compose `command` becomes `args`."""
-    import yaml
-    containers = []
-    restart_policy = "Always"
-    for svc in services:
-        c: dict = {"name": svc.name, "image": svc.image, "stdin": False, "tty": False}
-        if svc.entrypoint:
-            c["command"] = list(svc.entrypoint)
-        if svc.command:
-            c["args"] = list(svc.command)
-        if svc.env:
-            c["env"] = [{"name": k, "value": v} for k, v in svc.env]
-        containers.append(c)
-        if svc.restart:
-            restart_policy = _GCE_RESTART_MAP.get(svc.restart, restart_policy)
-    spec = {"spec": {"containers": containers, "restartPolicy": restart_policy}}
-    return yaml.safe_dump(spec, default_flow_style=False)
-
-
-def _deploy_compose_gce_sync(
-    project_id: str,
-    zone: str,
-    name: str,
-    services: list,
-    machine_type: str = "e2-small",
-    network: str = "",
-    subnetwork: str = "",
-    create_external_ip: bool = False,
-    cos_image_family: str = "cos-stable",
-) -> dict:
-    """Launch a COS GCE instance running all compose services as containers."""
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import NotFound
-
-    creds = _gcp_creds()
-    client = compute_v1.InstancesClient(credentials=creds)
-
-    try:
-        client.get(project=project_id, zone=zone, instance=name)
-        raise GCPError(f"A GCE instance named '{name}' already exists in {zone}.")
-    except NotFound:
-        pass
-
-    instance = compute_v1.Instance()
-    instance.name = name
-    instance.machine_type = f"zones/{zone}/machineTypes/{machine_type}"
-
-    disk = compute_v1.AttachedDisk()
-    disk.boot = True
-    disk.auto_delete = True
-    disk.initialize_params = compute_v1.AttachedDiskInitializeParams()
-    disk.initialize_params.source_image = (
-        f"projects/cos-cloud/global/images/family/{cos_image_family}"
-    )
-    disk.initialize_params.disk_size_gb = 10
-    instance.disks = [disk]
-
-    nic = compute_v1.NetworkInterface()
-    if subnetwork:
-        nic.subnetwork = _qualify_subnetwork(subnetwork, project_id, zone)
-    elif network:
-        nic.network = _qualify_network(network)
-    if create_external_ip:
-        nic.access_configs = [compute_v1.AccessConfig(
-            name="External NAT", type_="ONE_TO_ONE_NAT",
-        )]
-    instance.network_interfaces = [nic]
-
-    container_yaml = _compose_container_spec_yaml(services)
-    instance.metadata = compute_v1.Metadata(items=[
-        compute_v1.Items(key="gce-container-declaration", value=container_yaml),
-        compute_v1.Items(key="google-logging-enabled", value="true"),
-    ])
-    instance.labels = {"managed-by": "vm-dashboard", "purpose": _COMPOSE_LABEL}
-
-    logger.info(
-        "GCE compose: creating COS instance '%s' in %s (%d services, machine=%s)",
-        name, zone, len(services), machine_type,
-    )
-    op = client.insert(project=project_id, zone=zone, instance_resource=instance)
-    op.result(timeout=300)
-
-    info = client.get(project=project_id, zone=zone, instance=name)
-    return {
-        "name": name, "zone": zone, "self_link": info.self_link,
-        "status": info.status, "containers": [s.name for s in services],
-    }
-
-
-async def deploy_compose_gce(
-    project_id: str,
-    zone: str,
-    name: str,
-    services: list,
-    machine_type: str = "e2-small",
-    network: str = "",
-    subnetwork: str = "",
-    create_external_ip: bool = False,
-) -> dict:
-    """Deploy a parsed compose spec to a new COS GCE instance."""
-    try:
-        return await _to_thread(
-            _deploy_compose_gce_sync,
-            project_id, zone, name, services, machine_type,
-            network, subnetwork, create_external_ip, "cos-stable",
-        )
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to deploy compose to GCE: {e}") from e
-
-
-def _list_gce_compose_sync(project_id: str) -> list[dict]:
-    """List compose COS instances across all zones (labels.purpose=compose)."""
-    _require_compute()
-    from google.cloud import compute_v1
-
-    creds = _gcp_creds()
-    client = compute_v1.InstancesClient(credentials=creds)
-    request = compute_v1.AggregatedListInstancesRequest(
-        project=project_id,
-        filter=f'labels.purpose = "{_COMPOSE_LABEL}"',
-    )
-    results = []
-    for zone_path, scoped in client.aggregated_list(request=request):
-        for inst in (scoped.instances or []):
-            labels = dict(inst.labels) if inst.labels else {}
-            if labels.get("purpose") != _COMPOSE_LABEL:
-                continue
-            internal_ip = ""
-            external_ip = ""
-            for nic in inst.network_interfaces:
-                internal_ip = nic.network_i_p or internal_ip
-                for ac in nic.access_configs:
-                    if ac.nat_i_p:
-                        external_ip = ac.nat_i_p
-            results.append({
-                "name":         inst.name,
-                "zone":         zone_path.split("/")[-1],
-                "status":       inst.status,
-                "machine_type": inst.machine_type.split("/")[-1] if inst.machine_type else "",
-                "image":        _container_image_from_metadata(inst),
-                "internal_ip":  internal_ip,
-                "external_ip":  external_ip,
-                "created_at":   inst.creation_timestamp or "",
-            })
-    return results
-
-
-async def list_gce_compose(project_id: str) -> list[dict]:
-    """List the compose container instances (COS on GCE) in the project."""
-    try:
-        return await _to_thread(_list_gce_compose_sync, project_id)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to list GCE compose instances: {e}") from e
-
-
-# ── Cloud Run Jobs listing (Ansible / promote / k8s runners) ─────────────────
-# The runner jobs (labels.managed-by=vm-dashboard) delete themselves when their
-# execution finishes, so this panel is meant to be an "in-flight jobs" view — the
-# GCP analogue of the ECS-tasks / ACI-container-groups panels. That self-delete is
-# best-effort though (see the `finally` blocks in the runners below: a worker
-# restart between the execution ending and the delete landing strands the job), so
-# finished runners DO accumulate in the project. They are filtered out here rather
-# than in the UI, so the containers panel and the dashboard tile — which just
-# counts what this returns — agree. Runner jobs are regional, so we sweep every
-# region a runner can target and cap the result.
-
-def _cloud_run_runner_regions() -> list[str]:
-    """Distinct regions any Cloud Run runner can target (ansible/promote/k8s)."""
-    regions: list[str] = []
-    for r in (_gcp_region(),
-              _cfg("gcp_ansible_cloud_run_region"),
-              _cfg("promote_runner_gcp_region")):
-        if r and r not in regions:
-            regions.append(r)
-    return regions
-
-
-def _cloud_run_job_status(job) -> str:
-    """Best-effort execution state for a Cloud Run Job resource."""
-    try:
-        pb = job._pb
-        if not pb.HasField("latest_created_execution"):
-            return "PENDING"
-        if pb.latest_created_execution.HasField("completion_time"):
-            return "COMPLETED"
-        return "RUNNING"
-    except Exception:
-        # Field shape varies across google-cloud-run versions; a listed runner job
-        # is almost always mid-execution (they self-delete on completion).
-        return "RUNNING"
-
-
-def _cloud_run_job_row(job, region: str) -> Optional[dict]:
-    """Shape a listed Cloud Run Job into a panel row, or None to hide it.
-
-    Hidden are foreign jobs (not ours to report) and runners whose execution has
-    already finished — this is an in-flight view, and a stranded COMPLETED job is
-    cleanup debris, not work in progress. A job whose state can't be read is KEPT:
-    the fallback in `_cloud_run_job_status` is "RUNNING", and hiding a live runner
-    is the worse error of the two.
-    """
-    labels = dict(job.labels) if job.labels else {}
-    if labels.get("managed-by") != "vm-dashboard":
-        return None
-    status = _cloud_run_job_status(job)
-    if status == "COMPLETED":
-        return None
-    image = ""
-    try:
-        conts = job.template.template.containers
-        if conts:
-            image = conts[0].image
-    except Exception:
-        pass
-    created_at = ""
-    try:
-        if job.create_time:
-            created_at = job.create_time.isoformat()
-    except Exception:
-        pass
-    return {
-        "name":       job.name.split("/")[-1],
-        "region":     region,
-        "purpose":    labels.get("purpose", ""),
-        "image":      image,
-        "status":     status,
-        "created_at": created_at,
-    }
-
-
-# ── Stranded-runner reaper ────────────────────────────────────────────────────
-# `_cloud_run_job_row` HIDES a finished runner; this reaps it. Each runner deletes
-# its own job in a `finally`, but that delete is best-effort — a worker restart (or
-# a delete that itself fails) between the execution ending and the delete landing
-# leaves a COMPLETED job sitting in the project forever. The live project was
-# holding k8s-runner jobs from four separate days that way.
-#
-# Same safety-net shape as ephemeral_gc.sweep() and the Cloud SQL orphan sweep: it
-# only ever touches a resource it can positively identify as ours and finished, it
-# runs opportunistically off a path that is already walking the regions, and every
-# failure is logged rather than raised.
-
-_CLOUD_RUN_REAP_AGE_MIN_DEFAULT = 60
-
-# A runner's own lifetime bounds how recent a job the reaper may touch: the
-# execution times out at 1200s and the poll loop waits up to 120 x 10s on top, then
-# logs are fetched, and only then does the `finally` delete run. Reaping inside that
-# window would pull the job out from under a live runner — its next get_execution
-# would 404 and fail a run whose work had actually succeeded. 30 min is the floor
-# regardless of what the config says.
-_CLOUD_RUN_REAP_AGE_MIN_FLOOR = 30
-
-
-def _cloud_run_reap_enabled() -> bool:
-    """Whether the OPPORTUNISTIC sweep runs. The explicit reap action ignores this."""
-    from . import config_service
-    return config_service.get_bool("gcp_cloud_run_job_reap_enabled", True)
-
-
-def _cloud_run_reap_min_age_s() -> int:
-    """How long a finished runner job must have sat before the reaper may delete it."""
-    raw = _cfg("gcp_cloud_run_job_reap_age_minutes")
-    if not raw:
-        from ..config import settings
-        raw = getattr(settings, "gcp_cloud_run_job_reap_age_minutes",
-                      _CLOUD_RUN_REAP_AGE_MIN_DEFAULT)
-    try:
-        minutes = int(raw)
-    except (TypeError, ValueError):
-        minutes = _CLOUD_RUN_REAP_AGE_MIN_DEFAULT
-    return max(_CLOUD_RUN_REAP_AGE_MIN_FLOOR, minutes) * 60
-
-
-def _cloud_run_job_finished_age_s(job, *, now: Optional[datetime] = None) -> Optional[float]:
-    """Seconds since this job's execution finished, or None when that can't be read.
-
-    Prefers the execution's `completion_time`. Falls back to the job's `create_time`,
-    which OVERSTATES the age by however long the run took — bounded, since the runners
-    cap an execution at 1200s, and harmless against an age guard floored well above a
-    runner's whole lifetime. The fallback matters: it keeps the reaper working across
-    the google-cloud-run field-shape drift that `_cloud_run_job_status` already guards
-    for, instead of silently leaking again.
-
-    None means "don't reap" — the reaper only ever deletes a job it can date.
-    """
-    now = now or datetime.now(timezone.utc)
-
-    def _age(ts) -> Optional[float]:
-        try:
-            if hasattr(ts, "ToDatetime"):  # protobuf Timestamp
-                ts = ts.ToDatetime()       # naive UTC on older protobuf; tz-aware on newer
-            if not isinstance(ts, datetime):
-                return None
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-            return (now - ts).total_seconds()
-        except Exception:
-            return None
-
-    try:
-        # HasField first: an UNSET protobuf Timestamp reads back as epoch 0, which
-        # would date every job to 1970 and make the age guard meaningless.
-        ref = job._pb.latest_created_execution
-        completion = ref.completion_time if ref.HasField("completion_time") else None
-    except Exception:
-        completion = None
-    if completion is not None:
-        age = _age(completion)
-        if age is not None:
-            return age
-    return _age(getattr(job, "create_time", None))
-
-
-def _cloud_run_reap_target(job, region: str, *, min_age_s: float) -> Optional[dict]:
-    """Describe a job that is safe to reap, or None to leave it alone.
-
-    Three guards, all of which must hold:
-
-      * ``labels.managed-by == vm-dashboard`` — the project holds Cloud Run Jobs we
-        did not create, and the reaper must never delete one of them;
-      * the execution has FINISHED. A PENDING or RUNNING job is live work. Note this
-        guard fails safe by construction: `_cloud_run_job_status` falls back to
-        "RUNNING" when it can't read the fields, so field-shape drift can only ever
-        make the reaper do nothing — never make it delete a running job;
-      * it finished at least ``min_age_s`` ago, so the reaper cannot race the
-        runner's own cleanup (see `_CLOUD_RUN_REAP_AGE_MIN_FLOOR`).
-    """
-    labels = dict(job.labels) if job.labels else {}
-    if labels.get("managed-by") != "vm-dashboard":
-        return None
-    if _cloud_run_job_status(job) != "COMPLETED":
-        return None
-    age = _cloud_run_job_finished_age_s(job)
-    if age is None or age < min_age_s:
-        return None
-    return {
-        "name":      job.name.split("/")[-1],
-        "full_name": job.name,
-        "region":    region,
-        "purpose":   labels.get("purpose", ""),
-        "age_s":     int(age),
-    }
-
-
-def _reap_cloud_run_jobs(jobs_client, targets: list[dict]) -> dict:
-    """Delete each target, best-effort. Returns ``{"reaped": [...], "failed": n}``.
-
-    Deletes are submitted but not waited on. The job is already finished — the LRO is
-    only tidying up — and blocking a containers-page render on N sequential waits is
-    the worse trade. A delete that never lands is simply retried by the next sweep;
-    reaping is idempotent, since a job that did go away is just NotFound next time.
-    """
-    reaped: list[dict] = []
-    failed = 0
-    for t in targets:
-        try:
-            jobs_client.delete_job(name=t["full_name"])
-        except Exception as exc:  # noqa: BLE001 — a 403/404 here must stay non-fatal
-            failed += 1
-            logger.warning("Cloud Run reaper: could not delete %s in %s: %s",
-                           t["name"], t["region"], exc)
-            continue
-        reaped.append(t)
-        logger.info("Cloud Run reaper: deleted stranded %s job %s in %s (finished %s ago)",
-                    t["purpose"] or "runner", t["name"], t["region"],
-                    timedelta(seconds=t["age_s"]))
-    return {"reaped": reaped, "failed": failed}
-
-
-def _list_cloud_run_jobs_sync(project_id: str, limit: int = 20) -> list[dict]:
-    """List in-flight dashboard-managed Cloud Run Jobs (newest first, capped at
-    `limit`). Finished jobs are dropped before the cap, so a backlog of stranded
-    COMPLETED runners can never crowd out a job that is actually running.
-
-    Doubles as the opportunistic reaper: this walk already visits every runner region
-    and already reads each job's state, so reaping what it hides costs no extra list
-    calls. Entirely best-effort — the cleanup can never fail the listing."""
-    _require_run()
-    from google.cloud import run_v2
-
-    creds = _gcp_creds()
-    jobs_client = run_v2.JobsClient(credentials=creds)
-
-    results: list[dict] = []
-    errors: list[str] = []
-    reap_targets: list[dict] = []
-    reap_age_s = _cloud_run_reap_min_age_s() if _cloud_run_reap_enabled() else None
-    regions = _cloud_run_runner_regions()
-    for region in regions:
-        parent = f"projects/{project_id}/locations/{region}"
-        try:
-            for job in jobs_client.list_jobs(parent=parent):
-                row = _cloud_run_job_row(job, region)
-                if row is not None:
-                    results.append(row)
-                elif reap_age_s is not None:
-                    # Only a HIDDEN job can be debris — anything shown is in flight.
-                    # The reap guards re-check ownership, so a foreign job hidden by
-                    # the row filter is still never a candidate here.
-                    target = _cloud_run_reap_target(job, region, min_age_s=reap_age_s)
-                    if target is not None:
-                        reap_targets.append(target)
-        except Exception as e:  # one region being unavailable shouldn't blank the panel
-            errors.append(f"{region}: {e}")
-            logger.warning("Cloud Run list_jobs failed in %s: %s", region, e)
-
-    # Every region errored (Cloud Run API off / no permission) → surface it.
-    if not results and errors and len(errors) == len(regions):
-        raise GCPError("; ".join(errors))
-
-    # Reap AFTER the walk — never delete while paging a list — and behind its own
-    # guard, so a delete that 403s can't blank the panel we are about to return.
-    if reap_targets:
-        try:
-            _reap_cloud_run_jobs(jobs_client, reap_targets)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Cloud Run reaper: opportunistic sweep failed (non-fatal): %s", exc)
-
-    results.sort(key=lambda j: j["created_at"] or "", reverse=True)
-    return results[:limit]
-
-
-async def list_cloud_run_jobs(project_id: str, limit: int = 20) -> list[dict]:
-    """List the dashboard-managed Cloud Run runner jobs currently in flight."""
-    try:
-        return await _to_thread(_list_cloud_run_jobs_sync, project_id, limit)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to list Cloud Run jobs: {e}") from e
-
-
-def _reap_stranded_cloud_run_jobs_sync(
-    project_id: str, *, min_age_s: Optional[float] = None,
-) -> dict:
-    """Sweep every runner region and delete stranded FINISHED runner jobs.
-
-    The explicit form of the opportunistic sweep in `_list_cloud_run_jobs_sync` —
-    identical guards, identical deletes — for an operator who wants the debris gone
-    now rather than on the next containers-page load, and the way to clear a backlog
-    that accrued while the automatic sweep was disabled. Returns what it reaped.
-
-    ``min_age_s`` overrides the configured guard (tests only; the endpoint does not
-    expose it). Raises :class:`GCPError` only when EVERY region failed to list —
-    unlike the listing path, an operator asking for a reap should hear that it could
-    not run at all. Individual delete failures are counted, not raised."""
-    _require_run()
-    from google.cloud import run_v2
-
-    if min_age_s is None:
-        min_age_s = _cloud_run_reap_min_age_s()
-    creds = _gcp_creds()
-    jobs_client = run_v2.JobsClient(credentials=creds)
-
-    targets: list[dict] = []
-    errors: list[str] = []
-    regions = _cloud_run_runner_regions()
-    for region in regions:
-        parent = f"projects/{project_id}/locations/{region}"
-        try:
-            for job in jobs_client.list_jobs(parent=parent):
-                target = _cloud_run_reap_target(job, region, min_age_s=min_age_s)
-                if target is not None:
-                    targets.append(target)
-        except Exception as e:  # noqa: BLE001 — one bad region shouldn't stop the rest
-            errors.append(f"{region}: {e}")
-            logger.warning("Cloud Run reaper: list_jobs failed in %s: %s", region, e)
-
-    if errors and len(errors) == len(regions):
-        raise GCPError("; ".join(errors))
-
-    outcome = _reap_cloud_run_jobs(jobs_client, targets)
-    logger.info("Cloud Run reaper: swept %s — reaped %d, failed %d",
-                ", ".join(regions) or "no regions",
-                len(outcome["reaped"]), outcome["failed"])
-    return {
-        "reaped":  outcome["reaped"],
-        "failed":  outcome["failed"],
-        "regions": regions,
-        "errors":  errors,
-    }
-
-
-async def reap_stranded_cloud_run_jobs(project_id: str) -> dict:
-    """Delete dashboard-managed Cloud Run runner jobs left behind by a run whose
-    self-delete never landed. Never touches a job that is pending or running."""
-    try:
-        return await _to_thread(_reap_stranded_cloud_run_jobs_sync, project_id)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to reap stranded Cloud Run jobs: {e}") from e
-
-
-# ── Rancher management node on COS-on-GCE ─────────────────────────────────────
-# The central Rancher server runs as a SINGLE privileged container on a COS GCE
-# VM with a PUBLIC (source-restricted) IP — the same konlet mechanism as the
-# Jumpoint above, and the direct analogue of Rancher's single-node docker
-# install (`docker run -d --privileged -p 80:80 -p 443:443 rancher/rancher`).
-# Privileged is required for Rancher's embedded components; COS runs the
-# container on the HOST network, so 80/443 bind on the VM and reachability is
-# governed by the firewall (see _ensure_rancher_firewall_sync). The node is
-# EPHEMERAL: the boot disk auto-deletes and the IP is ephemeral, so a delete
-# wipes state — acceptable for the disposable-lab posture.
-
-_RANCHER_LABEL = "rancher"
-
-# Shared-core / <4 GB machine types Rancher will OOM on. Best-effort guard; not
-# exhaustive (custom types etc.), but catches the common footguns.
-_RANCHER_TOO_SMALL = {"e2-micro", "e2-small", "f1-micro", "g1-small", "e2-highcpu-2"}
-
-
-def _rancher_container_spec_yaml(container_image: str, bootstrap_password: str,
-                                 container_args: tuple = ()) -> str:
-    """Generate the gce-container-declaration konlet YAML for the Rancher server.
-
-    ``securityContext.privileged: true`` mirrors the single-node docker install's
-    ``--privileged``. No port block is needed: COS runs the container on the host
-    network, so Rancher binds host 80/443 directly (firewall-governed). The
-    bootstrap password is injected as ``CATTLE_BOOTSTRAP_PASSWORD`` (Rancher 2.6+
-    first-run admin password)."""
-    import yaml
-    container = {
-        "name": "rancher",
-        "image": container_image,
-        "env": [{"name": "CATTLE_BOOTSTRAP_PASSWORD", "value": bootstrap_password}],
-        "securityContext": {"privileged": True},
-        "stdin": False,
-        "tty": False,
-    }
-    # konlet's "args" are the container's ARGS, not its entrypoint -- the same
-    # position docker gives everything after the image name, which is where
-    # --acme-domain goes. Omitted entirely when empty so the declaration stays
-    # byte-identical for nodes that do not use it.
-    if container_args:
-        container["args"] = [str(a) for a in container_args]
-    spec = {"spec": {"containers": [container], "restartPolicy": "Always"}}
-    return yaml.safe_dump(spec, default_flow_style=False)
-
-
-def _ensure_acme_firewall_sync(client, compute_v1, NotFound, project_id: str,
-                               network: str, tag: str, name: str, wanted: bool) -> None:
-    """Get-or-create/delete the port-80-from-anywhere rule an ACME HTTP-01 challenge
-    needs. Idempotent and self-removing, so it tracks the ACME setting rather than
-    latching open once someone tries a certificate."""
-    if not wanted:
-        try:
-            client.delete(project=project_id, firewall=name).result(timeout=60)
-            logger.info("ACME challenge firewall '%s' deleted (ACME is off)", name)
-        except NotFound:
-            pass
-        return
-
-    fw = compute_v1.Firewall()
-    fw.name = name
-    fw.network = network if "/" in network else f"global/networks/{network or 'default'}"
-    fw.direction = "INGRESS"
-    fw.allowed = [compute_v1.Allowed(I_p_protocol="tcp", ports=["80"])]
-    fw.source_ranges = ["0.0.0.0/0"]
-    fw.target_tags = [tag]
-    try:
-        client.get(project=project_id, firewall=name)
-        client.patch(project=project_id, firewall=name, firewall_resource=fw).result(timeout=60)
-    except NotFound:
-        client.insert(project=project_id, firewall_resource=fw).result(timeout=60)
-    logger.info("ACME challenge firewall '%s' in place (tcp 80 from 0.0.0.0/0, tag=%s)", name, tag)
-
-
-def _ensure_rancher_firewall_sync(
-    project_id: str,
-    network: str,
-    tag: str,
-    source_cidrs: list[str],
-    name: str,
-    acme_open: bool = False,
-) -> dict:
-    """Get-or-create/patch a source-restricted INGRESS firewall (tcp 80/443)
-    scoped to the Rancher VM's network ``tag``. Idempotent: patches source_ranges
-    on an existing rule so CIDR edits in Settings take effect on redeploy.
-
-    Fail-closed: an EMPTY ``source_cidrs`` opens nothing — if a rule by this name
-    already exists it is DELETED (removing CIDRs closes the node). The caller
-    (rancher_node_service) decides whether an empty list means "closed" or
-    (with gcp_rancher_allow_open) ["0.0.0.0/0"]."""
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import NotFound
-
-    creds = _gcp_creds()
-    client = compute_v1.FirewallsClient(credentials=creds)
-
-    # The ACME challenge is its own rule: Let's Encrypt validates HTTP-01 from
-    # addresses it does not publish, so port 80 cannot be source-restricted — but 443
-    # still must be, and one rule cannot carry two source sets. Converged before the
-    # fail-closed return below so that turning ACME off removes it even on a node
-    # whose management rule is being closed at the same time.
-    _ensure_acme_firewall_sync(client, compute_v1, NotFound, project_id,
-                               network, tag, f"{name}-acme", acme_open)
-
-    if not source_cidrs:
-        # Fail closed — ensure no rule is left open.
-        try:
-            op = client.delete(project=project_id, firewall=name)
-            op.result(timeout=60)
-            logger.warning("Rancher firewall '%s' deleted — no allowed source CIDRs (node is unreachable)", name)
-        except NotFound:
-            pass
-        return {"name": name, "opened": False, "acme_open": bool(acme_open)}
-
-    fw = compute_v1.Firewall()
-    fw.name = name
-    fw.network = network if "/" in network else f"global/networks/{network or 'default'}"
-    fw.direction = "INGRESS"
-    fw.allowed = [compute_v1.Allowed(I_p_protocol="tcp", ports=["80", "443"])]
-    fw.source_ranges = list(source_cidrs)
-    fw.target_tags = [tag]
-
-    try:
-        client.get(project=project_id, firewall=name)
-        op = client.patch(project=project_id, firewall=name, firewall_resource=fw)
-        op.result(timeout=60)
-        created = False
-    except NotFound:
-        op = client.insert(project=project_id, firewall_resource=fw)
-        op.result(timeout=60)
-        created = True
-    logger.info("Rancher firewall '%s' %s (tcp 80/443, sources=%s, tag=%s)",
-                name, "created" if created else "updated", source_cidrs, tag)
-    return {"name": name, "opened": True, "created": created,
-            "acme_open": bool(acme_open)}
-
-
-def _delete_rancher_firewall_sync(project_id: str, name: str) -> None:
-    """Delete the Rancher ingress firewall rules (quiet no-op if absent).
-
-    Both of them: the ACME challenge rule is a sibling of the management rule, and
-    leaving it behind would keep port 80 open to the world against a network tag that
-    a later node reuses.
-    """
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import NotFound
-    creds = _gcp_creds()
-    client = compute_v1.FirewallsClient(credentials=creds)
-    for fw_name in (name, f"{name}-acme"):
-        try:
-            op = client.delete(project=project_id, firewall=fw_name)
-            op.result(timeout=60)
-        except NotFound:
-            pass
+# ── Moved to gcp_cloud_run_jobs.py ──
+# Re-exported so every `gcp_service.NAME` (private ones included) still resolves. The
+# code there reaches the shared helpers THROUGH this module at call time, so a test
+# that patches one here still reaches it.
+from .gcp_cloud_run_jobs import (  # noqa: E402,F401
+    _CLOUD_RUN_REAP_AGE_MIN_DEFAULT,
+    _CLOUD_RUN_REAP_AGE_MIN_FLOOR,
+    _cloud_run_job_finished_age_s,
+    _cloud_run_job_row,
+    _cloud_run_job_status,
+    _cloud_run_reap_enabled,
+    _cloud_run_reap_min_age_s,
+    _cloud_run_reap_target,
+    _cloud_run_runner_regions,
+    _list_cloud_run_jobs_sync,
+    _reap_cloud_run_jobs,
+    _reap_stranded_cloud_run_jobs_sync,
+    list_cloud_run_jobs,
+    reap_stranded_cloud_run_jobs,
+)
+
+
+# ── Moved to gcp_rancher.py ──
+# Re-exported so every `gcp_service.NAME` (private ones included) still resolves. The
+# code there reaches the shared helpers THROUGH this module at call time, so a test
+# that patches one here still reaches it.
+from .gcp_rancher import (  # noqa: E402,F401
+    _RANCHER_LABEL,
+    _RANCHER_TOO_SMALL,
+    _delete_rancher_firewall_sync,
+    _ensure_acme_firewall_sync,
+    _ensure_rancher_firewall_sync,
+    _list_gce_rancher_sync,
+    _rancher_container_spec_yaml,
+    _run_gce_rancher_sync,
+    ensure_rancher_firewall,
+    list_gce_rancher,
+    run_gce_rancher,
+    stop_gce_rancher,
+)
 
 
 def _external_ip_of(info) -> str:
@@ -3059,701 +1971,29 @@ def _rancher_candidate_zones(project_id: str, region: str, preferred_zone: str,
     return ordered[:limit] or ([pref] if pref else [])
 
 
-def _run_gce_rancher_sync(
-    project_id: str,
-    zone: str,
-    name: str,
-    container_image: str,
-    bootstrap_password: str,
-    network: str = "",
-    subnetwork: str = "",
-    machine_type: str = "e2-medium",
-    boot_disk_gb: int = 30,
-    network_tag: str = "rancher",
-    cos_image_family: str = "cos-stable",
-    create_external_ip: bool = True,
-    region: str = "",
-    container_args: tuple = (),
-) -> dict:
-    """Launch (or reuse) a COS GCE instance running the Rancher server container.
-    Idempotent on existence: a RUNNING same-named VM is returned as-is; a stopped
-    one is started (COS re-runs the container on boot). Returns the public IP +
-    derived https URL so the caller can pin server-url and bootstrap.
-
-    ``zone`` may be blank — the launcher then auto-picks a valid zone in ``region``
-    (falling back to ``region_of(zone)`` when only a zone is given). On a fresh
-    launch it tries sibling zones in the same region on ``ZONE_RESOURCE_POOL_EXHAUSTED``
-    so a single capacity-exhausted zone doesn't fail the deploy."""
-    if machine_type in _RANCHER_TOO_SMALL:
-        raise GCPError(
-            f"machine_type '{machine_type}' has <4 GB RAM — Rancher will OOM. "
-            f"Use e2-medium (4 GB) or larger.")
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import NotFound
-
-    creds = _gcp_creds()
-    client = compute_v1.InstancesClient(credentials=creds)
-    region = (region or (zone.rsplit("-", 1)[0] if zone else "")).strip()
-
-    # Reuse a LIVE node when an exact zone is known. As with the Jumpoint, a name
-    # match isn't enough — a stopped VM has no Rancher listening, so start it and
-    # wait for RUNNING. (Skipped for a blank zone: a fresh launch has nothing to
-    # reuse, and the caller relocates any node that lives in a different region.)
-    if zone:
-        try:
-            existing = client.get(project=project_id, zone=zone, instance=name)
-            status = existing.status
-            if status != "RUNNING":
-                logger.info("GCE Rancher '%s' exists but status=%s — starting it", name, status)
-                try:
-                    start_op = client.start(project=project_id, zone=zone, instance=name)
-                    start_op.result(timeout=180)
-                    existing = client.get(project=project_id, zone=zone, instance=name)
-                    status = existing.status
-                except Exception as start_err:
-                    logger.warning("GCE Rancher '%s' start failed (status=%s): %s", name, status, start_err)
-            external_ip = _external_ip_of(existing) if create_external_ip else ""
-            return {
-                "name": name, "zone": zone, "self_link": existing.self_link,
-                "status": status, "external_ip": external_ip,
-                "internal_ip": _internal_ip_of(existing),
-                "url": f"https://{external_ip}" if external_ip else "", "reused": True,
-            }
-        except NotFound:
-            pass
-
-    candidate_zones = _rancher_candidate_zones(project_id, region, zone, creds)
-    if not candidate_zones:
-        raise GCPError(
-            f"No available zone found in region '{region or '(unknown)'}' for the "
-            f"Rancher node — check the region has a configured subnet and UP zones.")
-
-    instance = compute_v1.Instance()
-    instance.name = name
-
-    # Boot disk from Container-Optimised OS. Ephemeral: auto_delete=True — a VM
-    # delete discards /var/lib/rancher (state), matching the disposable posture.
-    disk = compute_v1.AttachedDisk()
-    disk.boot = True
-    disk.auto_delete = True
-    disk.initialize_params = compute_v1.AttachedDiskInitializeParams()
-    disk.initialize_params.source_image = (
-        f"projects/cos-cloud/global/images/family/{cos_image_family}"
-    )
-    disk.initialize_params.disk_size_gb = boot_disk_gb
-    instance.disks = [disk]
-
-    nic = compute_v1.NetworkInterface()
-    # GCE's networkInterfaces fields want partial/full self-links, not bare names
-    # (the sandbox emits bare names like 'dashboard-sandbox-vpc'). Normalize them
-    # so a custom-mode VPC lands in a valid subnetwork instead of failing with
-    # "URL is malformed" — mirrors _ensure_rancher_firewall_sync's network ref.
-    # The subnet is region-scoped and every candidate zone shares one region, so
-    # this is computed once.
-    if subnetwork:
-        if "/" in subnetwork:
-            nic.subnetwork = subnetwork
-        else:
-            nic.subnetwork = f"projects/{project_id}/regions/{region}/subnetworks/{subnetwork}"
-    elif network:
-        nic.network = network if "/" in network else f"global/networks/{network}"
-    if create_external_ip:
-        nic.access_configs = [compute_v1.AccessConfig(
-            name="External NAT", type_="ONE_TO_ONE_NAT",
-        )]
-    instance.network_interfaces = [nic]
-
-    container_yaml = _rancher_container_spec_yaml(container_image, bootstrap_password,
-                                                  container_args)
-    instance.metadata = compute_v1.Metadata(items=[
-        compute_v1.Items(key="gce-container-declaration", value=container_yaml),
-        compute_v1.Items(key="google-logging-enabled", value="true"),
-    ])
-    instance.labels = {"managed-by": "vm-dashboard", "purpose": _RANCHER_LABEL}
-    instance.tags = compute_v1.Tags(items=[network_tag])
-
-    # Insert into the first candidate zone with capacity; on
-    # ZONE_RESOURCE_POOL_EXHAUSTED fall through to the region's sibling zones.
-    launch_zone = ""
-    last_err = None
-    for cand in candidate_zones:
-        instance.machine_type = f"zones/{cand}/machineTypes/{machine_type}"
-        logger.info("Starting GCE COS Rancher '%s' in %s (image=%s, machine=%s)",
-                    name, cand, container_image, machine_type)
-        try:
-            op = client.insert(project=project_id, zone=cand, instance_resource=instance)
-            op.result(timeout=300)
-            launch_zone = cand
-            break
-        except Exception as e:
-            if _should_try_next_zone(e) and cand != candidate_zones[-1]:
-                logger.warning("Rancher zone %s could not take the instance (%s) — trying "
-                               "the next zone in %s", cand, e, region)
-                last_err = e
-                continue
-            raise
-    if not launch_zone:
-        raise GCPError(f"Failed to launch Rancher node in region '{region}': {last_err}")
-
-    info = client.get(project=project_id, zone=launch_zone, instance=name)
-    external_ip = _external_ip_of(info) if create_external_ip else ""
-    return {
-        "name": name, "zone": launch_zone, "self_link": info.self_link,
-        "status": info.status, "external_ip": external_ip,
-        "internal_ip": _internal_ip_of(info),
-        "url": f"https://{external_ip}" if external_ip else "", "reused": False,
-    }
-
-
-async def run_gce_rancher(
-    project_id: str,
-    zone: str,
-    name: str,
-    container_image: str,
-    bootstrap_password: str,
-    network: str = "",
-    subnetwork: str = "",
-    machine_type: str = "e2-medium",
-    boot_disk_gb: int = 30,
-    network_tag: str = "rancher",
-    create_external_ip: bool = True,
-    region: str = "",
-    container_args: tuple = (),
-) -> dict:
-    """Async wrapper for _run_gce_rancher_sync."""
-    try:
-        return await _to_thread(
-            _run_gce_rancher_sync,
-            project_id, zone, name, container_image, bootstrap_password,
-            network, subnetwork, machine_type, boot_disk_gb, network_tag,
-            "cos-stable", create_external_ip, region, container_args,
-        )
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to start GCE Rancher node '{name}': {e}") from e
-
-
-async def ensure_rancher_firewall(project_id: str, network: str, tag: str,
-                                  source_cidrs: list[str], name: str,
-                                  *, acme_open: bool = False) -> dict:
-    """Async wrapper for _ensure_rancher_firewall_sync."""
-    try:
-        return await _to_thread(
-            _ensure_rancher_firewall_sync, project_id, network, tag, source_cidrs, name,
-            acme_open)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to configure Rancher firewall '{name}': {e}") from e
-
-
-async def stop_gce_rancher(project_id: str, zone: str, name: str, *,
-                           delete_firewall: bool = False, firewall_name: str = "") -> None:
-    """Delete the Rancher node VM (quiet no-op if absent). Optionally delete its
-    ingress firewall rule too."""
-    try:
-        await _to_thread(_terminate_instance_sync, project_id, zone, name)
-    except Exception as e:
-        msg = str(e)
-        if not ("404" in msg or "not found" in msg.lower()):
-            raise GCPError(f"Failed to stop GCE Rancher node '{name}': {e}") from e
-    if delete_firewall and firewall_name:
-        try:
-            await _to_thread(_delete_rancher_firewall_sync, project_id, firewall_name)
-        except Exception as e:
-            logger.warning("Rancher firewall '%s' delete failed (continuing): %s", firewall_name, e)
-
-
-def _list_gce_rancher_sync(project_id: str) -> list[dict]:
-    """List Rancher node COS instances across zones (labels.purpose=rancher)."""
-    _require_compute()
-    from google.cloud import compute_v1
-
-    creds = _gcp_creds()
-    client = compute_v1.InstancesClient(credentials=creds)
-    request = compute_v1.AggregatedListInstancesRequest(
-        project=project_id,
-        filter=f'labels.purpose = "{_RANCHER_LABEL}"',
-    )
-    results = []
-    for zone_path, scoped in client.aggregated_list(request=request):
-        for inst in (scoped.instances or []):
-            labels = dict(inst.labels) if inst.labels else {}
-            if labels.get("purpose") != _RANCHER_LABEL:
-                continue
-            internal_ip = ""
-            external_ip = ""
-            for nic in inst.network_interfaces:
-                internal_ip = nic.network_i_p or internal_ip
-                for ac in nic.access_configs:
-                    if ac.nat_i_p:
-                        external_ip = ac.nat_i_p
-            results.append({
-                "name":         inst.name,
-                "zone":         zone_path.split("/")[-1],
-                "status":       inst.status,
-                "machine_type": inst.machine_type.split("/")[-1] if inst.machine_type else "",
-                "image":        _container_image_from_metadata(inst),
-                "internal_ip":  internal_ip,
-                "external_ip":  external_ip,
-                "url":          f"https://{external_ip}" if external_ip else "",
-                "created_at":   inst.creation_timestamp or "",
-            })
-    return results
-
-
-async def list_gce_rancher(project_id: str) -> list[dict]:
-    """List the Rancher management-node container instances (COS on GCE)."""
-    try:
-        return await _to_thread(_list_gce_rancher_sync, project_id)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to list GCE Rancher node instances: {e}") from e
-
-
-# ── Portainer CE server on COS-on-GCE ────────────────────────────────────────
-# The managed Portainer server runs as a single container on a COS GCE VM with a
-# PUBLIC (source-restricted) IP — the same konlet mechanism as the Rancher node
-# above, and the direct analogue of the documented docker install
-# (`docker run -d -p 9443:9443 -v portainer_data:/data portainer/portainer-ce`).
-# Unlike Rancher this container is NOT privileged: the server only talks to remote
-# Docker hosts over the API, so it needs neither the host Docker socket nor extra
-# capabilities. COS runs it on the HOST network, so 9443 (HTTPS UI) and 8000 (Edge
-# agent tunnel) bind on the VM and reachability is governed by the firewall.
-#
-# By DEFAULT the node is EPHEMERAL like Rancher's: /data lives on the auto-delete
-# boot disk, so a teardown wipes users, endpoints and settings — a disposable-lab
-# posture. Pass ``data_disk_name`` to instead back /data with a SEPARATE persistent
-# disk that survives a teardown (see :func:`_ensure_portainer_data_disk_sync`).
-
-_PORTAINER_LABEL = "portainer"
-
-# Host path backing the container's /data volume (Portainer's whole state dir) when
-# no persistent data disk is used.
-_PORTAINER_DATA_HOSTPATH = "/var/lib/portainer"
-
-# Device name of the optional persistent data disk. konlet resolves a
-# gcePersistentDisk volume as /dev/disk/by-id/google-<pdName>, so the disk MUST be
-# attached with device_name == pdName or the container never starts.
-_PORTAINER_DATA_DEVICE = "portainer-data"
-
-
-def _portainer_container_spec_yaml(container_image: str,
-                                   admin_password_hash: str = "",
-                                   data_pd_name: str = "") -> str:
-    """Generate the gce-container-declaration konlet YAML for the Portainer server.
-
-    No ``privileged`` and no Docker-socket mount — the managed server administers
-    REMOTE Docker hosts through the Portainer API, so it needs neither. ``/data`` is
-    bind-mounted to a host path on the boot disk so a container restart (COS re-runs
-    it on every boot) keeps state; a VM delete still discards it. No port block is
-    needed: COS runs the container on the host network, so Portainer binds host
-    9443/8000 directly (firewall-governed).
-
-    ``admin_password_hash`` (bcrypt) is passed as ``--admin-password`` so Portainer
-    creates the admin user AT STARTUP. That is what makes the deploy deterministic:
-    Portainer only accepts ``POST /api/users/admin/init`` for a short window after the
-    container starts and then fences off its whole API with "Administrator
-    initialization timeout" — a window the dashboard was racing (and losing) while it
-    waited for the node to serve, leaving a node nobody could ever log into. Passing
-    the hash up front means there is no window to lose. konlet hands ``args`` straight
-    to the entrypoint (no shell), so the ``$`` in a bcrypt hash needs no escaping.
-
-    ``data_pd_name`` switches the /data volume from a boot-disk host path to a
-    ``gcePersistentDisk`` volume, which is what makes the node's state durable. konlet
-    owns the whole mount: it resolves ``/dev/disk/by-id/google-<pdName>``, runs
-    ``mkfs.ext4`` when the disk has no filesystem and ``fsck`` when it does, mounts it,
-    and only then starts the container. That ordering is why this is a declaration
-    change rather than a cloud-init mount unit — there is no window where Portainer
-    could come up against an unmounted directory and write its DB to the boot disk.
-
-    The key names here are konlet's, not Kubernetes': ``gcePersistentDisk`` takes
-    ``pdName``/``fsType``/``partition`` and has NO ``readOnly`` (that lives on the
-    volumeMount). A misspelled key is not a validation error — konlet sees an empty
-    volume and the container starts with nothing mounted."""
-    import yaml
-    spec = {
-        "spec": {
-            "containers": [{
-                "name": "portainer",
-                "image": container_image,
-                "volumeMounts": [{
-                    "name": "portainer-data",
-                    "mountPath": "/data",
-                    "readOnly": False,
-                }],
-                "stdin": False,
-                "tty": False,
-            }],
-            "volumes": [{
-                "name": "portainer-data",
-                "gcePersistentDisk": {"pdName": data_pd_name, "fsType": "ext4"},
-            } if data_pd_name else {
-                "name": "portainer-data",
-                "hostPath": {"path": _PORTAINER_DATA_HOSTPATH},
-            }],
-            "restartPolicy": "Always",
-        }
-    }
-    if admin_password_hash:
-        spec["spec"]["containers"][0]["args"] = ["--admin-password", admin_password_hash]
-    return yaml.safe_dump(spec, default_flow_style=False)
-
-
-def _ensure_portainer_firewall_sync(
-    project_id: str,
-    network: str,
-    tag: str,
-    source_cidrs: list[str],
-    name: str,
-) -> dict:
-    """Get-or-create/patch a source-restricted INGRESS firewall (tcp 9443/8000)
-    scoped to the Portainer VM's network ``tag``. Idempotent: patches source_ranges
-    on an existing rule so CIDR edits in Settings take effect on redeploy.
-
-    9443 is the HTTPS UI/API; 8000 is the Edge agent tunnel. The legacy plain-HTTP
-    9000 port is deliberately NOT opened.
-
-    Fail-closed: an EMPTY ``source_cidrs`` opens nothing — if a rule by this name
-    already exists it is DELETED (removing CIDRs closes the node). The caller
-    (portainer_node_service) decides whether an empty list means "closed" or
-    (with gcp_portainer_allow_open) ["0.0.0.0/0"]."""
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import NotFound
-
-    creds = _gcp_creds()
-    client = compute_v1.FirewallsClient(credentials=creds)
-
-    if not source_cidrs:
-        # Fail closed — ensure no rule is left open.
-        try:
-            op = client.delete(project=project_id, firewall=name)
-            op.result(timeout=60)
-            logger.warning("Portainer firewall '%s' deleted — no allowed source CIDRs "
-                           "(node is unreachable)", name)
-        except NotFound:
-            pass
-        return {"name": name, "opened": False}
-
-    fw = compute_v1.Firewall()
-    fw.name = name
-    fw.network = network if "/" in network else f"global/networks/{network or 'default'}"
-    fw.direction = "INGRESS"
-    fw.allowed = [compute_v1.Allowed(I_p_protocol="tcp", ports=["9443", "8000"])]
-    fw.source_ranges = list(source_cidrs)
-    fw.target_tags = [tag]
-
-    try:
-        client.get(project=project_id, firewall=name)
-        op = client.patch(project=project_id, firewall=name, firewall_resource=fw)
-        op.result(timeout=60)
-        created = False
-    except NotFound:
-        op = client.insert(project=project_id, firewall_resource=fw)
-        op.result(timeout=60)
-        created = True
-    logger.info("Portainer firewall '%s' %s (tcp 9443/8000, sources=%s, tag=%s)",
-                name, "created" if created else "updated", source_cidrs, tag)
-    return {"name": name, "opened": True, "created": created}
-
-
-def _delete_portainer_firewall_sync(project_id: str, name: str) -> None:
-    """Delete the Portainer ingress firewall rule (quiet no-op if absent)."""
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import NotFound
-    creds = _gcp_creds()
-    client = compute_v1.FirewallsClient(credentials=creds)
-    try:
-        op = client.delete(project=project_id, firewall=name)
-        op.result(timeout=60)
-    except NotFound:
-        pass
-
-
-def _portainer_url(external_ip: str) -> str:
-    """The HTTPS UI/API URL for a Portainer node (self-signed cert on :9443)."""
-    return f"https://{external_ip}:9443" if external_ip else ""
-
-
-def _find_portainer_data_disk_sync(project_id: str, disk_name: str) -> dict:
-    """Locate an existing Portainer data disk anywhere in the project.
-
-    A persistent disk is ZONAL and can only attach to an instance in its own zone, so
-    an existing disk PINS the node's zone. Returning the zone lets the launcher refuse
-    to fall back to a sibling zone, which would otherwise silently launch a node with
-    a brand-new empty disk and leave the real state orphaned in the old zone."""
-    _require_compute()
-    from google.cloud import compute_v1
-
-    creds = _gcp_creds()
-    client = compute_v1.DisksClient(credentials=creds)
-    request = compute_v1.AggregatedListDisksRequest(
-        project=project_id, filter=f'name = "{disk_name}"')
-    for zone_path, scoped in client.aggregated_list(request=request):
-        for disk in (scoped.disks or []):
-            if disk.name == disk_name:
-                return {"name": disk.name, "zone": zone_path.split("/")[-1],
-                        "self_link": disk.self_link, "size_gb": int(disk.size_gb or 0)}
-    return {}
-
-
-def _ensure_portainer_data_disk_sync(project_id: str, zone: str, disk_name: str,
-                                     size_gb: int = 10) -> dict:
-    """Create the Portainer data disk in ``zone`` if it isn't there already.
-
-    Idempotent: an existing disk is returned untouched (never resized, never
-    reformatted — konlet's fsck path expects to find the filesystem it made). The disk
-    is created blank; konlet formats it ext4 on first boot."""
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import Conflict, NotFound
-
-    creds = _gcp_creds()
-    client = compute_v1.DisksClient(credentials=creds)
-    try:
-        existing = client.get(project=project_id, zone=zone, disk=disk_name)
-        return {"name": existing.name, "zone": zone, "self_link": existing.self_link,
-                "size_gb": int(existing.size_gb or 0), "created": False}
-    except NotFound:
-        pass
-
-    disk = compute_v1.Disk()
-    disk.name = disk_name
-    disk.size_gb = size_gb
-    disk.type_ = f"zones/{zone}/diskTypes/pd-balanced"
-    disk.labels = {"managed-by": "vm-dashboard", "purpose": _PORTAINER_LABEL}
-    logger.info("Creating Portainer data disk '%s' in %s (%d GB)", disk_name, zone, size_gb)
-    try:
-        op = client.insert(project=project_id, zone=zone, disk_resource=disk)
-        op.result(timeout=180)
-    except Conflict:
-        # Raced another deploy — the disk now exists, which is all we needed.
-        logger.info("Portainer data disk '%s' already created concurrently", disk_name)
-    info = client.get(project=project_id, zone=zone, disk=disk_name)
-    return {"name": info.name, "zone": zone, "self_link": info.self_link,
-            "size_gb": int(info.size_gb or 0), "created": True}
-
-
-def _delete_portainer_data_disk_sync(project_id: str, zone: str, disk_name: str) -> None:
-    """Delete the Portainer data disk. A missing disk is success."""
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import NotFound
-
-    creds = _gcp_creds()
-    client = compute_v1.DisksClient(credentials=creds)
-    try:
-        op = client.delete(project=project_id, zone=zone, disk=disk_name)
-        op.result(timeout=180)
-        logger.info("Deleted Portainer data disk '%s' in %s", disk_name, zone)
-    except NotFound:
-        logger.info("Portainer data disk '%s' already absent in %s", disk_name, zone)
-
-
-def _run_gce_portainer_sync(
-    project_id: str,
-    zone: str,
-    name: str,
-    container_image: str,
-    network: str = "",
-    subnetwork: str = "",
-    machine_type: str = "e2-small",
-    boot_disk_gb: int = 20,
-    network_tag: str = "portainer",
-    cos_image_family: str = "cos-stable",
-    create_external_ip: bool = True,
-    region: str = "",
-    admin_password_hash: str = "",
-    data_disk_name: str = "",
-    data_disk_gb: int = 10,
-) -> dict:
-    """Launch (or reuse) a COS GCE instance running the Portainer CE server.
-    Idempotent on existence: a RUNNING same-named VM is returned as-is; a stopped
-    one is started (COS re-runs the container on boot). Returns the public IP +
-    derived https URL so the caller can pin portainer_url and bootstrap.
-
-    ``admin_password_hash`` (bcrypt) initializes the admin user at container start —
-    see :func:`_portainer_container_spec_yaml`. It only applies to a FRESH launch:
-    konlet reads the declaration from instance metadata at boot, so a reused VM keeps
-    whatever it was created with.
-
-    ``zone`` may be blank — the launcher then auto-picks a valid zone in ``region``
-    (falling back to ``region_of(zone)`` when only a zone is given). On a fresh
-    launch it tries sibling zones in the same region on ``ZONE_RESOURCE_POOL_EXHAUSTED``
-    so a single capacity-exhausted zone doesn't fail the deploy.
-
-    ``data_disk_name`` backs /data with a separate persistent disk that OUTLIVES the
-    VM, which is what makes the node durable. Two rules fall out of a PD being zonal:
-    an EXISTING disk pins the zone (the sibling-zone fallback is disabled, because
-    launching next door would abandon the real state), and a disk this call created
-    only to hit a capacity failure is deleted again before moving on, so an exhausted
-    zone doesn't litter empty disks."""
-    _require_compute()
-    from google.cloud import compute_v1
-    from google.api_core.exceptions import NotFound
-
-    creds = _gcp_creds()
-    client = compute_v1.InstancesClient(credentials=creds)
-    region = (region or (zone.rsplit("-", 1)[0] if zone else "")).strip()
-
-    # Reuse a LIVE node when an exact zone is known — a stopped VM has no Portainer
-    # listening, so start it and wait for RUNNING. (Skipped for a blank zone: a fresh
-    # launch has nothing to reuse, and the caller relocates an out-of-region node.)
-    if zone:
-        try:
-            existing = client.get(project=project_id, zone=zone, instance=name)
-            status = existing.status
-            if status != "RUNNING":
-                logger.info("GCE Portainer '%s' exists but status=%s — starting it", name, status)
-                try:
-                    start_op = client.start(project=project_id, zone=zone, instance=name)
-                    start_op.result(timeout=180)
-                    existing = client.get(project=project_id, zone=zone, instance=name)
-                    status = existing.status
-                except Exception as start_err:
-                    logger.warning("GCE Portainer '%s' start failed (status=%s): %s",
-                                   name, status, start_err)
-            external_ip = _external_ip_of(existing) if create_external_ip else ""
-            return {
-                "name": name, "zone": zone, "self_link": existing.self_link,
-                "status": status, "external_ip": external_ip,
-                "internal_ip": _internal_ip_of(existing),
-                "url": _portainer_url(external_ip), "reused": True,
-                # The VM survived, so its Portainer DB did too — the caller must treat
-                # the admin credential as pre-existing whether or not a PD is in play.
-                "data_disk_name": data_disk_name,
-                "data_disk_reused": bool(data_disk_name),
-            }
-        except NotFound:
-            pass
-
-    # An existing data disk pins the zone: attaching is only possible in its own zone,
-    # and launching elsewhere would strand the state. Do this BEFORE picking candidate
-    # zones so the pin also overrides a caller-supplied region.
-    existing_disk = (_find_portainer_data_disk_sync(project_id, data_disk_name)
-                     if data_disk_name else {})
-    if existing_disk:
-        pinned = existing_disk["zone"]
-        if zone and zone != pinned:
-            logger.warning(
-                "Portainer data disk '%s' lives in %s but zone %s was requested — "
-                "pinning to %s to keep the existing state (a zone move needs a "
-                "snapshot, not a relaunch)", data_disk_name, pinned, zone, pinned)
-        candidate_zones = [pinned]
-        region = pinned.rsplit("-", 1)[0] or region
-    else:
-        candidate_zones = _rancher_candidate_zones(project_id, region, zone, creds,
-                                                   log_label="portainer")
-    if not candidate_zones:
-        raise GCPError(
-            f"No available zone found in region '{region or '(unknown)'}' for the "
-            f"Portainer node — check the region has a configured subnet and UP zones.")
-
-    instance = compute_v1.Instance()
-    instance.name = name
-
-    # Boot disk from Container-Optimised OS. Ephemeral: auto_delete=True — a VM
-    # delete discards /var/lib/portainer (state), matching the disposable posture.
-    disk = compute_v1.AttachedDisk()
-    disk.boot = True
-    disk.auto_delete = True
-    disk.initialize_params = compute_v1.AttachedDiskInitializeParams()
-    disk.initialize_params.source_image = (
-        f"projects/cos-cloud/global/images/family/{cos_image_family}"
-    )
-    disk.initialize_params.disk_size_gb = boot_disk_gb
-    instance.disks = [disk]
-
-    nic = compute_v1.NetworkInterface()
-    # Bare names must be normalized to partial self-links (see the Rancher launcher).
-    # The subnet is region-scoped and every candidate zone shares one region, so
-    # this is computed once.
-    if subnetwork:
-        if "/" in subnetwork:
-            nic.subnetwork = subnetwork
-        else:
-            nic.subnetwork = f"projects/{project_id}/regions/{region}/subnetworks/{subnetwork}"
-    elif network:
-        nic.network = network if "/" in network else f"global/networks/{network}"
-    if create_external_ip:
-        nic.access_configs = [compute_v1.AccessConfig(
-            name="External NAT", type_="ONE_TO_ONE_NAT",
-        )]
-    instance.network_interfaces = [nic]
-
-    container_yaml = _portainer_container_spec_yaml(
-        container_image, admin_password_hash,
-        data_pd_name=_PORTAINER_DATA_DEVICE if data_disk_name else "")
-    instance.metadata = compute_v1.Metadata(items=[
-        compute_v1.Items(key="gce-container-declaration", value=container_yaml),
-        compute_v1.Items(key="google-logging-enabled", value="true"),
-    ])
-    instance.labels = {"managed-by": "vm-dashboard", "purpose": _PORTAINER_LABEL}
-    instance.tags = compute_v1.Tags(items=[network_tag])
-
-    # Insert into the first candidate zone with capacity; on
-    # ZONE_RESOURCE_POOL_EXHAUSTED fall through to the region's sibling zones.
-    launch_zone = ""
-    last_err = None
-    for cand in candidate_zones:
-        instance.machine_type = f"zones/{cand}/machineTypes/{machine_type}"
-        # The data disk must exist before the insert that attaches it, and it is zonal
-        # — so it is created per candidate zone, not once up front.
-        disk_created_here = False
-        if data_disk_name:
-            ensured = _ensure_portainer_data_disk_sync(
-                project_id, cand, data_disk_name, data_disk_gb)
-            disk_created_here = ensured.get("created", False)
-            data_disk = compute_v1.AttachedDisk()
-            data_disk.boot = False
-            data_disk.auto_delete = False   # the whole point: outlive the VM
-            data_disk.source = ensured["self_link"]
-            data_disk.device_name = _PORTAINER_DATA_DEVICE  # must match pdName
-            instance.disks = [disk, data_disk]
-        logger.info("Starting GCE COS Portainer '%s' in %s (image=%s, machine=%s)",
-                    name, cand, container_image, machine_type)
-        try:
-            op = client.insert(project=project_id, zone=cand, instance_resource=instance)
-            op.result(timeout=300)
-            launch_zone = cand
-            break
-        except Exception as e:
-            if _should_try_next_zone(e) and cand != candidate_zones[-1]:
-                logger.warning("Portainer zone %s could not take the instance (%s) — trying "
-                               "the next zone in %s", cand, e, region)
-                # Only a disk THIS iteration created is safe to remove; a pre-existing
-                # one holds real state and is why the zone list is pinned to one entry.
-                if disk_created_here:
-                    try:
-                        _delete_portainer_data_disk_sync(project_id, cand, data_disk_name)
-                    except Exception as disk_err:
-                        logger.warning("Could not clean up the empty Portainer data disk "
-                                       "in %s (continuing): %s", cand, disk_err)
-                last_err = e
-                continue
-            raise
-    if not launch_zone:
-        raise GCPError(f"Failed to launch Portainer node in region '{region}': {last_err}")
-
-    info = client.get(project=project_id, zone=launch_zone, instance=name)
-    external_ip = _external_ip_of(info) if create_external_ip else ""
-    return {
-        "name": name, "zone": launch_zone, "self_link": info.self_link,
-        "status": info.status, "external_ip": external_ip,
-        "internal_ip": _internal_ip_of(info),
-        "url": _portainer_url(external_ip), "reused": False,
-        "data_disk_name": data_disk_name,
-        # A FRESH VM on a PRE-EXISTING disk is the durable-redeploy case: the VM is new
-        # but Portainer's DB (admin user, tokens, environments) came back with the disk.
-        # The caller must not mint a new admin password for it — Portainer ignores
-        # --admin-password once an admin exists, so the new password would be a fiction.
-        "data_disk_reused": bool(existing_disk),
-    }
+# ── Moved to gcp_portainer.py ──
+# Re-exported so every `gcp_service.NAME` (private ones included) still resolves. The
+# code there reaches the shared helpers THROUGH this module at call time, so a test
+# that patches one here still reaches it.
+from .gcp_portainer import (  # noqa: E402,F401
+    _PORTAINER_DATA_DEVICE,
+    _PORTAINER_DATA_HOSTPATH,
+    _PORTAINER_LABEL,
+    _delete_portainer_data_disk_sync,
+    _delete_portainer_firewall_sync,
+    _ensure_portainer_data_disk_sync,
+    _ensure_portainer_firewall_sync,
+    _find_portainer_data_disk_sync,
+    _list_gce_portainer_sync,
+    _portainer_container_spec_yaml,
+    _portainer_url,
+    _run_gce_portainer_sync,
+    ensure_portainer_firewall,
+    find_portainer_data_disk,
+    list_gce_portainer,
+    run_gce_portainer,
+    stop_gce_portainer,
+)
 
 
 def _run_gce_startup_node_sync(project_id: str, region: str, zone: str, name: str, *,
@@ -3836,147 +2076,6 @@ async def run_gce_startup_node(project_id: str, region: str, zone: str, name: st
         raise
     except Exception as e:
         raise GCPError(f"Failed to launch node '{name}': {e}") from e
-
-
-async def run_gce_portainer(
-    project_id: str,
-    zone: str,
-    name: str,
-    container_image: str,
-    network: str = "",
-    subnetwork: str = "",
-    machine_type: str = "e2-small",
-    boot_disk_gb: int = 20,
-    network_tag: str = "portainer",
-    create_external_ip: bool = True,
-    region: str = "",
-    admin_password_hash: str = "",
-    data_disk_name: str = "",
-    data_disk_gb: int = 10,
-) -> dict:
-    """Async wrapper for _run_gce_portainer_sync."""
-    try:
-        return await _to_thread(
-            _run_gce_portainer_sync,
-            project_id, zone, name, container_image,
-            network, subnetwork, machine_type, boot_disk_gb, network_tag,
-            "cos-stable", create_external_ip, region, admin_password_hash,
-            data_disk_name, data_disk_gb,
-        )
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to start GCE Portainer node '{name}': {e}") from e
-
-
-async def ensure_portainer_firewall(project_id: str, network: str, tag: str,
-                                    source_cidrs: list[str], name: str) -> dict:
-    """Async wrapper for _ensure_portainer_firewall_sync."""
-    try:
-        return await _to_thread(
-            _ensure_portainer_firewall_sync, project_id, network, tag, source_cidrs, name)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to configure Portainer firewall '{name}': {e}") from e
-
-
-async def stop_gce_portainer(project_id: str, zone: str, name: str, *,
-                             delete_firewall: bool = False, firewall_name: str = "",
-                             data_disk_name: str = "",
-                             delete_data_disk: bool = False) -> None:
-    """Delete the Portainer node VM (quiet no-op if absent). Optionally delete its
-    ingress firewall rule too.
-
-    The data disk is PRESERVED unless ``delete_data_disk`` is set. That default is the
-    durable posture: a teardown is how you move or resize the node, and the disk is the
-    only copy of the users, environments and settings. Deleting it is a separate,
-    explicit act because it is the one irreversible part of a teardown."""
-    try:
-        await _to_thread(_terminate_instance_sync, project_id, zone, name)
-    except Exception as e:
-        msg = str(e)
-        if not ("404" in msg or "not found" in msg.lower()):
-            raise GCPError(f"Failed to stop GCE Portainer node '{name}': {e}") from e
-    if delete_firewall and firewall_name:
-        try:
-            await _to_thread(_delete_portainer_firewall_sync, project_id, firewall_name)
-        except Exception as e:
-            logger.warning("Portainer firewall '%s' delete failed (continuing): %s",
-                           firewall_name, e)
-    if delete_data_disk and data_disk_name:
-        # Must follow the VM delete — an attached disk cannot be removed. The disk may
-        # live in a different zone than the caller thinks, so resolve it rather than
-        # trusting ``zone``.
-        found = await _to_thread(_find_portainer_data_disk_sync, project_id, data_disk_name)
-        if found:
-            try:
-                await _to_thread(_delete_portainer_data_disk_sync,
-                                 project_id, found["zone"], data_disk_name)
-            except Exception as e:
-                raise GCPError(
-                    f"The Portainer node was deleted but its data disk "
-                    f"'{data_disk_name}' in {found['zone']} could not be removed: {e}"
-                ) from e
-
-
-async def find_portainer_data_disk(project_id: str, disk_name: str) -> dict:
-    """The Portainer data disk (``{}`` when there is none), for reporting whether the
-    node's state is durable and which zone it pins."""
-    try:
-        return await _to_thread(_find_portainer_data_disk_sync, project_id, disk_name)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to look up Portainer data disk '{disk_name}': {e}") from e
-
-
-def _list_gce_portainer_sync(project_id: str) -> list[dict]:
-    """List Portainer server COS instances across zones (labels.purpose=portainer)."""
-    _require_compute()
-    from google.cloud import compute_v1
-
-    creds = _gcp_creds()
-    client = compute_v1.InstancesClient(credentials=creds)
-    request = compute_v1.AggregatedListInstancesRequest(
-        project=project_id,
-        filter=f'labels.purpose = "{_PORTAINER_LABEL}"',
-    )
-    results = []
-    for zone_path, scoped in client.aggregated_list(request=request):
-        for inst in (scoped.instances or []):
-            labels = dict(inst.labels) if inst.labels else {}
-            if labels.get("purpose") != _PORTAINER_LABEL:
-                continue
-            internal_ip = ""
-            external_ip = ""
-            for nic in inst.network_interfaces:
-                internal_ip = nic.network_i_p or internal_ip
-                for ac in nic.access_configs:
-                    if ac.nat_i_p:
-                        external_ip = ac.nat_i_p
-            results.append({
-                "name":         inst.name,
-                "zone":         zone_path.split("/")[-1],
-                "status":       inst.status,
-                "machine_type": inst.machine_type.split("/")[-1] if inst.machine_type else "",
-                "image":        _container_image_from_metadata(inst),
-                "internal_ip":  internal_ip,
-                "external_ip":  external_ip,
-                "url":          _portainer_url(external_ip),
-                "created_at":   inst.creation_timestamp or "",
-            })
-    return results
-
-
-async def list_gce_portainer(project_id: str) -> list[dict]:
-    """List the managed Portainer server container instances (COS on GCE)."""
-    try:
-        return await _to_thread(_list_gce_portainer_sync, project_id)
-    except GCPError:
-        raise
-    except Exception as e:
-        raise GCPError(f"Failed to list GCE Portainer node instances: {e}") from e
 
 
 # ── Cloud Run Jobs: the runners (moved out, below) and the helpers they share ───
@@ -4108,537 +2207,38 @@ from .gcp_image_promote import (  # noqa: E402,F401
 )
 
 
-# ── Cloud SQL orphan sweep (decommission safety net) ──────────────────────────
-#
-# The google provider drops a Cloud SQL instance from Terraform state when the
-# create *operation-wait* errors — it calls d.SetId("") — even though GCP finishes
-# creating the instance asynchronously. A mid-create `terraform apply` failure
-# (e.g. a transient poll error) therefore leaves a RUNNABLE, billable instance that
-# the follow-up `terraform destroy` (running against the now-empty state) silently
-# no-ops over, orphaning a database the dashboard believes it decommissioned.
-# cloud_database_service calls this after destroy as a direct-API safety net: it
-# deletes the instance by its deterministic name, but ONLY when it carries our
-# `clouddb-id` label, so a name collision or a manually-created instance is never
-# touched. (The AWS/Azure providers taint the resource in state on the same error,
-# so their destroy already reclaims it — only GCP needs this.)
-
-_SQLADMIN_BASE = "https://sqladmin.googleapis.com/sql/v1beta4"
-
-
-def _sweep_orphan_sql_instance_sync(
-    project: str, name: str, clouddb_id: str,
-    *, ready_timeout_s: int = 300, delete_timeout_s: int = 300,
-) -> str:
-    """Delete Cloud SQL instance ``name`` in ``project`` iff it exists AND is labeled
-    ``clouddb-id=<clouddb_id>``. An instance still mid-create (``PENDING_CREATE``)
-    rejects deletion, so wait (bounded by ``ready_timeout_s``) for it to leave that
-    state first. Returns ``"not-found"`` (nothing to reclaim — the normal path after
-    a clean destroy), ``"skipped-unlabeled"`` (an instance by this name exists but
-    isn't ours), or ``"deleted"``. Raises :class:`GCPError` on a real delete failure
-    so the caller can surface the orphan rather than hide it. Synchronous; callers
-    wrap in ``_to_thread``."""
-    s = _authed_session()
-    inst_url = f"{_SQLADMIN_BASE}/projects/{project}/instances/{name}"
-
-    r = s.get(inst_url)
-    if r.status_code == 404:
-        return "not-found"
-    r.raise_for_status()
-    body = r.json()
-    labels = (body.get("settings") or {}).get("userLabels") or {}
-    if labels.get("clouddb-id") != clouddb_id:
-        logger.info("gcp sql sweep: %s exists but clouddb-id %r != %r — leaving it",
-                    name, labels.get("clouddb-id"), clouddb_id)
-        return "skipped-unlabeled"
-
-    # A create still in flight can't be deleted; wait (bounded) for it to settle.
-    deadline = time.monotonic() + ready_timeout_s
-    state = body.get("state")
-    while state in ("PENDING_CREATE", "SQL_INSTANCE_STATE_UNSPECIFIED", "MAINTENANCE") \
-            and time.monotonic() < deadline:
-        time.sleep(10)
-        r = s.get(inst_url)
-        if r.status_code == 404:
-            return "not-found"
-        r.raise_for_status()
-        state = r.json().get("state")
-
-    d = s.delete(inst_url)
-    if d.status_code == 404:
-        return "not-found"
-    if not d.ok:
-        raise GCPError(f"delete {name} failed: HTTP {d.status_code} {d.text[:300]}")
-
-    # Poll the delete operation to DONE for a definitive result. A slow delete that
-    # hasn't finished by delete_timeout_s is still counted as swept (it was accepted);
-    # only an explicit operation error is treated as a failure.
-    op_name = (d.json() or {}).get("name")
-    if op_name:
-        op_url = f"{_SQLADMIN_BASE}/projects/{project}/operations/{op_name}"
-        op_deadline = time.monotonic() + delete_timeout_s
-        while time.monotonic() < op_deadline:
-            po = s.get(op_url)
-            po.raise_for_status()
-            oj = po.json()
-            if oj.get("status") == "DONE":
-                errs = (oj.get("error") or {}).get("errors")
-                if errs:
-                    raise GCPError(f"delete {name} operation error: {errs}")
-                break
-            time.sleep(5)
-    logger.info("gcp sql sweep: deleted orphaned instance %s (project=%s)", name, project)
-    return "deleted"
-
-
-async def sweep_orphan_sql_instance(project: str, name: str, clouddb_id: str) -> str:
-    """Async wrapper for :func:`_sweep_orphan_sql_instance_sync`."""
-    return await _to_thread(
-        _sweep_orphan_sql_instance_sync, project, name, clouddb_id)
-
-
-def _wait_sql_instance_runnable_sync(
-    project: str, name: str, clouddb_id: str, *, ready_timeout_s: int = 900,
-) -> Optional[dict]:
-    """Return the Cloud SQL instance body once it is ``RUNNABLE`` and labeled
-    ``clouddb-id=<clouddb_id>``; ``None`` if no such instance exists, it isn't ours,
-    it lands in a terminal non-runnable state (e.g. ``FAILED``), or it doesn't settle
-    within ``ready_timeout_s``.
-
-    This is the read-side companion to :func:`_sweep_orphan_sql_instance_sync`: the
-    google provider drops a mid-create Cloud SQL instance from Terraform state when
-    the create operation-wait errors (``d.SetId("")``) even though GCP finishes the
-    create. The provisioner uses this to detect that the instance came up anyway so
-    it can ``terraform import`` it back rather than orphan it. The label guard means
-    we never adopt an instance we didn't create. Synchronous; callers wrap in
-    ``_to_thread``."""
-    s = _authed_session()
-    inst_url = f"{_SQLADMIN_BASE}/projects/{project}/instances/{name}"
-    deadline = time.monotonic() + ready_timeout_s
-    while True:
-        r = s.get(inst_url)
-        if r.status_code == 404:
-            return None
-        r.raise_for_status()
-        body = r.json()
-        labels = (body.get("settings") or {}).get("userLabels") or {}
-        if labels.get("clouddb-id") != clouddb_id:
-            logger.info("gcp sql reclaim: %s exists but clouddb-id %r != %r — not ours",
-                        name, labels.get("clouddb-id"), clouddb_id)
-            return None
-        state = body.get("state")
-        if state == "RUNNABLE":
-            return body
-        if state in ("PENDING_CREATE", "SQL_INSTANCE_STATE_UNSPECIFIED", "MAINTENANCE"):
-            if time.monotonic() >= deadline:
-                logger.warning("gcp sql reclaim: %s still %s after %ss — giving up",
-                               name, state, ready_timeout_s)
-                return None
-            time.sleep(10)
-            continue
-        # Terminal non-runnable (FAILED, SUSPENDED, PENDING_DELETE, …) — not reclaimable.
-        logger.warning("gcp sql reclaim: %s in non-runnable state %s — not reclaiming",
-                       name, state)
-        return None
-
-
-async def wait_sql_instance_runnable(project: str, name: str, clouddb_id: str) -> Optional[dict]:
-    """Async wrapper for :func:`_wait_sql_instance_runnable_sync`."""
-    return await _to_thread(
-        _wait_sql_instance_runnable_sync, project, name, clouddb_id)
-
-# ── Cloud SQL rotation prerequisites + control-plane SQL ──────────────────────
-#
-# The GCP Cloud SQL Password Safe plugins reach a PRIVATE-IP instance through Google's
-# control plane rather than a jump host, so onboarding one needs no network path at all
-# — which is why the dashboard does its own onboarding work the same way. Everything
-# below rides the _authed_session() + _SQLADMIN_BASE pair already used above; note that
-# ``sql/v1beta4`` serves the Admin API (instances.patch, users.*) AND the Data API
-# (instances.executeSql), so one base covers both.
-
-# The Data API is off by default PER INSTANCE. gcloud spells this ``--data-api-access``;
-# the REST spelling is kept here as a constant so a Google rename is a one-line fix
-# rather than a hunt, and _ensure_cloudsql_rotation_prereqs_sync reports the equivalent
-# gcloud command when the field is rejected.
-_SQL_DATA_API_FIELD = "dataApiAccess"
-_SQL_DATA_API_ON = "ALLOW_DATA_API"
-# The IAM-database-authentication flag is spelled DIFFERENTLY per engine: PostgreSQL
-# uses the dotted `cloudsql.iam_authentication`, MySQL the underscored
-# `cloudsql_iam_authentication`. Sending the wrong one is not a soft failure — Cloud SQL
-# answers `404 invalidFlagName` and rejects the whole patch (or create). SQL Server has
-# no IAM database auth at all, which is why callers pass iam_auth=False for it.
-_SQL_IAM_AUTH_FLAG = "cloudsql.iam_authentication"
-_SQL_IAM_AUTH_FLAG_MYSQL = "cloudsql_iam_authentication"
-
-
-def _sql_iam_auth_flag(database_version: str) -> str:
-    """Flag name that turns IAM database authentication on for ``database_version``
-    (the Cloud SQL ``databaseVersion`` string, e.g. ``MYSQL_8_4``, ``POSTGRES_16``)."""
-    return (_SQL_IAM_AUTH_FLAG_MYSQL
-            if str(database_version or "").upper().startswith("MYSQL")
-            else _SQL_IAM_AUTH_FLAG)
-
-
-def _sql_wait_operation(session, project: str, op_name: str, *, timeout_s: int,
-                        what: str) -> None:
-    """Poll a Cloud SQL long-running Operation to DONE and raise on its error
-    collection. An operation that has not finished by ``timeout_s`` raises too --
-    unlike the orphan sweep, every caller here needs the change to have actually
-    landed before the next step runs."""
-    if not op_name:
-        return
-    op_url = f"{_SQLADMIN_BASE}/projects/{project}/operations/{op_name}"
-    deadline = time.monotonic() + timeout_s
-    while True:
-        r = session.get(op_url)
-        r.raise_for_status()
-        body = r.json()
-        if body.get("status") == "DONE":
-            errs = (body.get("error") or {}).get("errors")
-            if errs:
-                raise GCPError(f"{what} operation error: {errs}")
-            return
-        if time.monotonic() >= deadline:
-            raise GCPError(f"{what} did not finish within {timeout_s}s "
-                           f"(operation {op_name} still {body.get('status')})")
-        time.sleep(5)
-
-
-def _ensure_cloudsql_rotation_prereqs_sync(
-    project: str, instance: str, *, iam_auth: bool = True, timeout_s: int = 600,
-) -> dict:
-    """Idempotently enable, on Cloud SQL instance ``instance``, the two things the
-    Password Safe ``data-api`` plugins need: the **Cloud SQL Data API** (off by default
-    per instance) and, for PostgreSQL/MySQL, the IAM-database-authentication flag —
-    whose name is engine-dependent, so it is read off the instance's ``databaseVersion``
-    rather than hard-coded (see :func:`_sql_iam_auth_flag`).
-
-    Reads first and patches only what is missing, so a re-provision or a repeated
-    registration is a no-op rather than a restart. Returns
-    ``{"data_api": bool, "iam_auth": bool, "patched": bool}`` describing the state
-    afterwards. Synchronous; callers wrap in ``_to_thread``.
-
-    **databaseFlags is a REPLACE list, not a merge** -- patching it with only our flag
-    would silently drop every other flag on the instance, so the existing list is read
-    and merged. (Same trap as ``routers.patch`` replacing a Cloud NAT's nats list.)"""
-    s = _authed_session()
-    inst_url = f"{_SQLADMIN_BASE}/projects/{project}/instances/{instance}"
-    r = s.get(inst_url)
-    if r.status_code == 404:
-        raise GCPError(f"Cloud SQL instance {instance!r} not found in project {project!r}")
-    r.raise_for_status()
-    inst_body = r.json() or {}
-    settings_body = inst_body.get("settings") or {}
-    iam_flag = _sql_iam_auth_flag(inst_body.get("databaseVersion"))
-
-    want_data_api = str(settings_body.get(_SQL_DATA_API_FIELD) or "") != _SQL_DATA_API_ON
-    flags = list(settings_body.get("databaseFlags") or [])
-    have_iam = any(str(f.get("name")) == iam_flag
-                   and str(f.get("value")).lower() == "on" for f in flags)
-    want_iam = bool(iam_auth) and not have_iam
-
-    if not want_data_api and not want_iam:
-        return {"data_api": True, "iam_auth": bool(iam_auth), "patched": False}
-
-    patch: dict = {"settings": {}}
-    if want_data_api:
-        patch["settings"][_SQL_DATA_API_FIELD] = _SQL_DATA_API_ON
-    if want_iam:
-        merged = [f for f in flags if str(f.get("name")) != iam_flag]
-        merged.append({"name": iam_flag, "value": "on"})
-        patch["settings"]["databaseFlags"] = merged
-
-    pr = s.patch(inst_url, json=patch)
-    if not pr.ok:
-        detail = (pr.text or "")[:400]
-        if want_data_api and _SQL_DATA_API_FIELD.lower() in detail.lower():
-            raise GCPError(
-                f"enabling the Cloud SQL Data API on {instance} was rejected "
-                f"(HTTP {pr.status_code}): {detail}. If the REST field has been renamed, "
-                f"run it by hand: gcloud sql instances patch {instance} "
-                f"--project={project} --data-api-access={_SQL_DATA_API_ON}")
-        raise GCPError(f"patch {instance} failed: HTTP {pr.status_code} {detail}")
-    _sql_wait_operation(s, project, (pr.json() or {}).get("name"),
-                        timeout_s=timeout_s, what=f"patch {instance}")
-    logger.info("gcp sql prereqs: %s data_api_patched=%s iam_auth_patched=%s (project=%s)",
-                instance, want_data_api, want_iam, project)
-    return {"data_api": True, "iam_auth": bool(iam_auth), "patched": True}
-
-
-async def ensure_cloudsql_rotation_prereqs(project: str, instance: str,
-                                           *, iam_auth: bool = True) -> dict:
-    """Async wrapper for :func:`_ensure_cloudsql_rotation_prereqs_sync`."""
-    return await _to_thread(_ensure_cloudsql_rotation_prereqs_sync, project, instance,
-                            iam_auth=iam_auth)
-
-
-def _create_cloudsql_user_sync(
-    project: str, instance: str, name: str, *, password: str = "",
-    iam_service_account: bool = False, host: str = "", timeout_s: int = 300,
-) -> None:
-    """Create a Cloud SQL user via ``users.insert`` -- **no database connection**, so
-    this works against a private-IP instance from anywhere with control-plane access.
-    This is what replaces the AWS SSM / Azure Run Command jump-host hop for GCP.
-
-    ``iam_service_account=True`` registers an IAM principal (no password); otherwise a
-    built-in user with ``password``. An existing user of the same name is never a
-    failure, so a retried job converges rather than dying: an IAM principal is left
-    alone (it carries no credential), and a password user is UPDATED to ``password``.
-    Updating matters — the caller mints a fresh password per run and hands it to
-    Password Safe as the seed, so leaving the old one in place would seed a credential
-    that authenticates to nothing. Synchronous; callers wrap in ``_to_thread``."""
-    s = _authed_session()
-    url = f"{_SQLADMIN_BASE}/projects/{project}/instances/{instance}/users"
-    body: dict = {"name": name}
-    if host:
-        body["host"] = host
-    if iam_service_account:
-        body["type"] = "CLOUD_IAM_SERVICE_ACCOUNT"
-    else:
-        body["password"] = password
-    r = s.post(url, json=body)
-    if r.status_code == 409 or (not r.ok and "already exists" in (r.text or "").lower()):
-        if iam_service_account or not password:
-            logger.info("gcp sql user %s already exists on %s -- leaving it", name, instance)
-            return
-        params = {"name": name}
-        if host:
-            params["host"] = host
-        u = s.put(url, params=params, json=body)
-        if not u.ok:
-            raise GCPError(f"user {name!r} already exists on {instance} and resetting its "
-                           f"password failed: HTTP {u.status_code} {(u.text or '')[:300]}")
-        _sql_wait_operation(s, project, (u.json() or {}).get("name"),
-                            timeout_s=timeout_s, what=f"update user {name!r} on {instance}")
-        logger.info("gcp sql user %s already exists on %s -- reset its password to this "
-                    "run's credential", name, instance)
-        return
-    if not r.ok:
-        raise GCPError(f"create user {name!r} on {instance} failed: "
-                       f"HTTP {r.status_code} {(r.text or '')[:300]}")
-    _sql_wait_operation(s, project, (r.json() or {}).get("name"),
-                        timeout_s=timeout_s, what=f"create user {name!r} on {instance}")
-
-
-async def create_cloudsql_user(project: str, instance: str, name: str, *,
-                               password: str = "", iam_service_account: bool = False,
-                               host: str = "") -> None:
-    """Async wrapper for :func:`_create_cloudsql_user_sync`."""
-    return await _to_thread(_create_cloudsql_user_sync, project, instance, name,
-                            password=password, iam_service_account=iam_service_account,
-                            host=host)
-
-
-def _delete_cloudsql_user_sync(project: str, instance: str, name: str, *,
-                               host: str = "", timeout_s: int = 300) -> bool:
-    """Delete a Cloud SQL user via ``users.delete``. Returns False when the user (or the
-    instance) is already gone, so decommission is idempotent. Synchronous."""
-    s = _authed_session()
-    url = f"{_SQLADMIN_BASE}/projects/{project}/instances/{instance}/users"
-    params = {"name": name}
-    if host:
-        params["host"] = host
-    r = s.delete(url, params=params)
-    if r.status_code == 404:
-        return False
-    if not r.ok:
-        raise GCPError(f"delete user {name!r} on {instance} failed: "
-                       f"HTTP {r.status_code} {(r.text or '')[:300]}")
-    _sql_wait_operation(s, project, (r.json() or {}).get("name"),
-                        timeout_s=timeout_s, what=f"delete user {name!r} on {instance}")
-    return True
-
-
-async def delete_cloudsql_user(project: str, instance: str, name: str,
-                               *, host: str = "") -> bool:
-    """Async wrapper for :func:`_delete_cloudsql_user_sync`."""
-    return await _to_thread(_delete_cloudsql_user_sync, project, instance, name, host=host)
-
-
-def _list_cloudsql_users_sync(project: str, instance: str) -> list:
-    """``users.list`` -- the registry as the Admin API sees it. Note this MISSES
-    principals created inside the database with ``CREATE ROLE``; it is used here only
-    to read back what an IAM ``users.insert`` actually stored."""
-    s = _authed_session()
-    url = f"{_SQLADMIN_BASE}/projects/{project}/instances/{instance}/users"
-    r = s.get(url)
-    if r.status_code == 404:
-        return []
-    r.raise_for_status()
-    return list((r.json() or {}).get("items") or [])
-
-
-async def list_cloudsql_users(project: str, instance: str) -> list:
-    """Async wrapper for :func:`_list_cloudsql_users_sync`."""
-    return await _to_thread(_list_cloudsql_users_sync, project, instance)
-
-
-def _execute_cloudsql_sql_sync(
-    project: str, instance: str, database: str, statement: str,
-    *, auto_iam_authn: bool = True, user: str = "", password_secret_version: str = "",
-) -> list:
-    """Run ``statement`` against ``database`` on ``instance`` through the Cloud SQL
-    **Data API** (``instances.executeSql``) and return the result rows.
-
-    No database connection is opened from here -- Google's control plane executes the
-    SQL -- so this reaches a private-IP instance with no jump host, no relay and no VPC
-    path. It authenticates as the *caller*: ``auto_iam_authn`` uses the dashboard's own
-    service account as an IAM database user, otherwise a built-in ``user`` whose
-    password comes from Secret Manager.
-
-    ``executeSql`` returns **HTTP 200 even when the SQL failed** -- the failure is
-    reported in a ``status`` object alongside an empty ``results`` envelope. Code that
-    checked only the HTTP status would report every failed statement as a success, which
-    on a rotation path leaves Password Safe holding a password the database never
-    accepted. This therefore requires POSITIVE confirmation: an absent-or-OK ``status``
-    *and* a well-formed ``results`` envelope. Never the mere absence of an error.
-
-    Synchronous; callers wrap in ``_to_thread``."""
-    s = _authed_session()
-    url = f"{_SQLADMIN_BASE}/projects/{project}/instances/{instance}/executeSql"
-    body: dict = {
-        "sqlStatement": statement,
-        "database": database,
-        "partialResultMode": "FAIL_PARTIAL_RESULT",
-    }
-    if auto_iam_authn:
-        body["autoIamAuthn"] = True
-    else:
-        body["user"] = user
-        if password_secret_version:
-            body["passwordSecretVersion"] = password_secret_version
-
-    r = s.post(url, json=body)
-    if not r.ok:
-        detail = (r.text or "")[:400]
-        low = detail.lower()
-        if "executesql" in low and ("disabled" in low or "not enabled" in low):
-            raise GCPError(
-                f"the Cloud SQL Data API is disabled on instance {instance}. Enable it: "
-                f"gcloud sql instances patch {instance} --project={project} "
-                f"--data-api-access={_SQL_DATA_API_ON}")
-        if r.status_code == 403:
-            raise GCPError(
-                f"executeSql on {instance} was denied (HTTP 403): {detail}. The caller "
-                f"needs cloudsql.instances.executesql and cloudsql.instances.login -- "
-                f"roles/cloudsql.instanceUser is the smallest predefined role with both.")
-        raise GCPError(f"executeSql on {instance} failed: HTTP {r.status_code} {detail}")
-
-    payload = r.json() or {}
-    # Positive confirmation, in this order: an explicit non-OK status is the failure the
-    # HTTP code did not report, and a missing results envelope means we cannot prove the
-    # statement ran at all.
-    status = payload.get("status")
-    if isinstance(status, dict) and status:
-        code = status.get("code")
-        if code not in (None, 0) or status.get("message") or status.get("errors"):
-            raise GCPError(
-                f"executeSql on {instance} returned HTTP 200 but the statement failed: "
-                f"{str(status)[:400]}")
-    if "results" not in payload:
-        raise GCPError(
-            f"executeSql on {instance} returned HTTP 200 with no results envelope, so the "
-            f"statement cannot be confirmed to have run: {str(payload)[:300]}")
-    return list(payload.get("results") or [])
-
-
-async def execute_cloudsql_sql(project: str, instance: str, database: str, statement: str,
-                               *, auto_iam_authn: bool = True, user: str = "",
-                               password_secret_version: str = "") -> list:
-    """Async wrapper for :func:`_execute_cloudsql_sql_sync`."""
-    return await _to_thread(_execute_cloudsql_sql_sync, project, instance, database,
-                            statement, auto_iam_authn=auto_iam_authn, user=user,
-                            password_secret_version=password_secret_version)
-
-
-# ── Regional Secret Manager, for executeSql's passwordSecretVersion ───────────
-#
-# The Data API accepts ONLY a regional secret. Handing it the global form --
-# "projects/*/secrets/*/versions/*", which is what secrets_backend_service's
-# write_gcp_sm creates and what the plugin article's own fasecret= example prints --
-# fails with:
-#
-#   The provided Secret ID [...] does not match the expected format
-#   [projects/*/locations/*/secrets/*/versions/*]
-#
-# So these cannot reuse the Secrets-page backend. Regional secrets also live behind a
-# per-region endpoint (secretmanager.<region>.rep.googleapis.com) rather than the
-# global host, and the installed google-cloud-secret-manager/gcloud may predate
-# regional support entirely, so this is deliberately plain REST on the authed session.
-
-def _regional_sm_base(region: str) -> str:
-    return f"https://secretmanager.{region}.rep.googleapis.com/v1"
-
-
-# ``resource_id`` rather than ``secret_id`` throughout: it is the secret's NAME, and the
-# cleanup path below has to log it so an operator knows which one to remove by hand. A
-# parameter named *secret* makes CodeQL's clear-text-logging query treat that name as
-# the credential itself (py/clear-text-logging-sensitive-data). Renaming says what the
-# value actually is instead of suppressing a query that is right to be suspicious. The
-# credential is ``value``, which is never logged and never put in an error message.
-
-def _write_regional_secret_sync(project: str, region: str, resource_id: str,
-                                value: str) -> str:
-    """Create (if absent) a REGIONAL secret and add ``value`` as a new version.
-    Returns the full version resource name for ``passwordSecretVersion``.
-
-    Synchronous; callers wrap in ``_to_thread``."""
-    import base64
-
-    s = _authed_session()
-    base = _regional_sm_base(region)
-    parent = f"{base}/projects/{project}/locations/{region}/secrets"
-
-    r = s.post(f"{parent}?secretId={resource_id}", json={})
-    # 409 is the secret already existing from an earlier onboarding of the same row --
-    # expected on a re-register, and we add a new version below regardless.
-    if not r.ok and r.status_code != 409:
-        raise GCPError(
-            f"could not create the regional secret {resource_id!r} in {region} "
-            f"(HTTP {r.status_code}): {(r.text or '')[:300]}")
-
-    payload = base64.b64encode(value.encode()).decode()
-    vr = s.post(f"{parent}/{resource_id}:addVersion", json={"payload": {"data": payload}})
-    if not vr.ok:
-        # Deliberately no response body here: this is the one request that CARRIED the
-        # credential, so echoing what came back is the wrong habit to build even though
-        # Google does not mirror the payload.
-        raise GCPError(
-            f"could not add a version to the regional secret {resource_id!r} in "
-            f"{region} (HTTP {vr.status_code})")
-    return f"projects/{project}/locations/{region}/secrets/{resource_id}/versions/latest"
-
-
-async def write_regional_secret(project: str, region: str, resource_id: str,
-                                value: str) -> str:
-    """Async wrapper for :func:`_write_regional_secret_sync`."""
-    return await _to_thread(_write_regional_secret_sync, project, region, resource_id,
-                            value)
-
-
-def _delete_regional_secret_sync(project: str, region: str, resource_id: str) -> bool:
-    """Best-effort delete of a regional secret. Returns whether it is gone.
-
-    Never raises: this only ever runs in a cleanup path, where the credential having
-    been *used* already matters more than the tidy-up, and a failure here must not
-    mask the outcome of the statement it was staged for."""
-    try:
-        s = _authed_session()
-        base = _regional_sm_base(region)
-        r = s.delete(f"{base}/projects/{project}/locations/{region}/secrets/{resource_id}")
-        if r.ok or r.status_code == 404:
-            return True
-        logger.warning("gcp: regional secret %s in %s not deleted (HTTP %s) — it holds an "
-                       "admin credential, remove it by hand", resource_id, region,
-                       r.status_code)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("gcp: regional secret %s in %s not deleted (%s) — it holds an "
-                       "admin credential, remove it by hand", resource_id, region, exc)
-    return False
-
-
-async def delete_regional_secret(project: str, region: str, resource_id: str) -> bool:
-    """Async wrapper for :func:`_delete_regional_secret_sync`."""
-    return await _to_thread(_delete_regional_secret_sync, project, region, resource_id)
+# ── Moved to gcp_cloudsql.py ──
+# Re-exported so every `gcp_service.NAME` (private ones included) still resolves. The
+# code there reaches the shared helpers THROUGH this module at call time, so a test
+# that patches one here still reaches it.
+from .gcp_cloudsql import (  # noqa: E402,F401
+    _SQLADMIN_BASE,
+    _SQL_DATA_API_FIELD,
+    _SQL_DATA_API_ON,
+    _SQL_IAM_AUTH_FLAG,
+    _SQL_IAM_AUTH_FLAG_MYSQL,
+    _create_cloudsql_user_sync,
+    _delete_cloudsql_user_sync,
+    _delete_regional_secret_sync,
+    _ensure_cloudsql_rotation_prereqs_sync,
+    _execute_cloudsql_sql_sync,
+    _list_cloudsql_users_sync,
+    _regional_sm_base,
+    _sql_iam_auth_flag,
+    _sql_wait_operation,
+    _sweep_orphan_sql_instance_sync,
+    _wait_sql_instance_runnable_sync,
+    _write_regional_secret_sync,
+    create_cloudsql_user,
+    delete_cloudsql_user,
+    delete_regional_secret,
+    ensure_cloudsql_rotation_prereqs,
+    execute_cloudsql_sql,
+    list_cloudsql_users,
+    sweep_orphan_sql_instance,
+    wait_sql_instance_runnable,
+    write_regional_secret,
+)
 
 
 # ── Service-account keys, for Password Safe's SA: identity mode ───────────────
@@ -4709,6 +2309,124 @@ def _mint_service_account_key_sync(service_account_email: str) -> tuple:
 async def mint_service_account_key(service_account_email: str) -> tuple:
     """Async wrapper for :func:`_mint_service_account_key_sync`."""
     return await _to_thread(_mint_service_account_key_sync, service_account_email)
+
+
+def _list_service_account_keys_sync(project_id: str) -> dict:
+    """User-managed service-account keys in ``project_id``; blocking. Read-only."""
+    from datetime import datetime, timezone
+    from . import cloud_identity_discovery as cid
+    session = _authed_session()
+
+    def get_json(url):
+        resp = session.get(url, timeout=30)
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        return resp.status_code, body
+
+    return cid.list_gcp_keys_sync(get_json, project_id, datetime.now(timezone.utc))
+
+
+def _list_secret_manager_secrets_sync(project_id: str) -> dict:
+    """Secret Manager's secrets in ``project_id``, metadata only; blocking. Read-only and
+    never a value: ``secrets.list`` and ``versions.list``, never ``versions:access``."""
+    from datetime import datetime, timezone
+    from . import cloud_secret_discovery as csd
+    session = _authed_session()
+
+    def get_json(url):
+        resp = session.get(url, timeout=30)
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        return resp.status_code, body
+
+    return csd.list_gcp_secrets_sync(get_json, project_id, datetime.now(timezone.utc))
+
+
+async def list_secret_manager_secrets() -> dict:
+    """Secret Manager's secrets in the configured project, as ``listing`` output."""
+    return await _to_thread(_list_secret_manager_secrets_sync, _gcp_project())
+
+
+def _list_pipeline_trusts_sync(project_id: str) -> dict:
+    """Workload identity pool providers and the service accounts their principals can
+    impersonate, in ``project_id``; blocking. Read-only (getIamPolicy is a POST that reads)."""
+    from . import pipeline_trust
+    session = _authed_session()
+
+    def call(method, url):
+        resp = (session.post(url, json={}, timeout=30) if method == "POST"
+                else session.get(url, timeout=30))
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        return resp.status_code, body
+
+    return pipeline_trust.list_gcp_sync(call, project_id)
+
+
+def _iam_call_sync(fn, *args):
+    session = _authed_session()
+
+    def call(method, url, body=None):
+        resp = session.request(method, url, json=body, timeout=30)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return resp.status_code, data
+
+    return fn(call, _gcp_project(), *args)
+
+
+async def iam_call(fn, *args):
+    """Run ``fn(call, project, *args)`` in the GCP pool with a JSON ``call`` over the
+    dashboard's session. Used by ``pipeline_role_service`` for the pool providers and
+    service account grants it adds and removes."""
+    return await _to_thread(_iam_call_sync, fn, *args)
+
+
+def _privileged_access_sync(project_id: str) -> dict:
+    from . import gcp_privileged_access as gpa
+    session = _authed_session()
+
+    def call(method, url, body=None):
+        resp = session.request(method, url, json=body, timeout=30)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return resp.status_code, data
+
+    try:
+        return gpa.read_sync(call, project_id)
+    except gpa.Failed as exc:
+        raise GCPError(f"GCP returned HTTP {exc.status} reading the project's IAM policy") from exc
+
+
+async def read_privileged_access() -> dict:
+    """Who holds admin on the configured project, who can act as its admin service
+    accounts, and PAM entitlements, as ``gcp_privileged_access.result`` output. Read-only."""
+    import google.auth.exceptions
+    import requests
+    try:
+        return await _to_thread(_privileged_access_sync, _gcp_project())
+    except (google.auth.exceptions.GoogleAuthError, requests.RequestException) as exc:
+        raise GCPError(f"GCP error: {exc}") from exc
+
+
+async def list_pipeline_trusts() -> dict:
+    """Pipeline trusts in the configured project, as ``pipeline_trust.listing`` output."""
+    return await _to_thread(_list_pipeline_trusts_sync, _gcp_project())
+
+
+async def list_service_account_keys() -> dict:
+    """Service-account keys of the configured project, as ``listing`` output."""
+    return await _to_thread(_list_service_account_keys_sync, _gcp_project())
 
 
 def _delete_service_account_key_sync(resource_name: str) -> bool:

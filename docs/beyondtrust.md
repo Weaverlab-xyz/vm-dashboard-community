@@ -37,6 +37,10 @@ credentials minted on demand, and a `wlc://` secrets backend.
 credential source the other pages use, so its guide lives with the other workload
 mechanisms: [Workload Credentials](beyondtrust/workload-credentials.md).
 
+The same Pathfinder mechanism also lets a **GitHub Actions workflow** fetch a stored
+secret with its OIDC token instead of holding it as a repository secret:
+[GitHub Actions without stored secrets](beyondtrust/github-actions-secrets.md).
+
 All four, plus Workload Credentials, can authenticate with the dashboard's own
 **workload identity** instead of a stored token or client secret — one Pathfinder
 registration scoped to each product. See
@@ -44,7 +48,7 @@ registration scoped to each product. See
 
 ---
 
-## Four products, four feature flags
+## Feature flags per product
 
 | Product | Flag | Settings panel | Page |
 |---|---|---|---|
@@ -64,6 +68,16 @@ Upgrading an existing install carries your old setting forward — the first boo
 upgrade copies whatever `beyondtrust_enabled` said into all three new flags, so nothing
 turns on or off by surprise. The legacy key is left in place, not deleted, so rolling
 back to a previous image is a no-op.
+
+Two more products reach a **customer's own site** instead of this install's, and have no
+product flag of their own:
+
+- **EPM for Windows** is a tenant (a customer's instance) used on a POV, and a preview
+  (`epmw_enabled`, estate-only) for this install's own instance. See
+  [EPM for Windows](beyondtrust/epmw.md) and [EPM for Windows preview](preview/epmw.md).
+- **Identity Security Insights** is a preview (`insights_enabled`, estate-only) for this
+  install's own site, and a fourth product on a POV through a tenant. See
+  [Identity Security Insights](preview/insights.md).
 
 These are all **Settings keys**, not environment variables. The dashboard's config store
 reads from the database only; exporting an equivalently-named env var has no effect.
@@ -89,7 +103,14 @@ reads from the database only; exporting an equivalently-named env var has no eff
 | Mint PRA Vault accounts for tunnel credentials | [Privileged Remote Access](beyondtrust/privileged-remote-access.md) |
 | Deploy or inventory more Gateway hosts | [Gateway hosts](beyondtrust/gateways.md) |
 | Build EPM-L agent packages or mint installation tokens | [EPM-L](beyondtrust/epml.md) |
+| Register a customer's EPM for Windows instance as a tenant | [EPM for Windows](beyondtrust/epmw.md) |
 | Request just-in-time cloud access | [Entitle](beyondtrust/entitle.md) |
+| Create the AWS, Azure, GCP, Entra, Okta or PingOne integration on the Entitle side | [Setting up the Entitle side](beyondtrust/entitle/guided-setup.md) |
+| Make an Entra directory role last only as long as an Entitle grant | [Entra administrative roles](beyondtrust/entitle/entra-admin-roles.md) |
+| Give local admin or RDP on a Windows server for an hour | [Local administrator on a Windows server](beyondtrust/entitle/windows-local-admin.md) |
+| Deploy a self-hosted app and put it under just-in-time access in one step | [Grafana governed by Entitle](beyondtrust/entitle/grafana.md) |
+| Let a GitHub Actions workflow fetch a secret without storing it | [GitHub Actions without stored secrets](beyondtrust/github-actions-secrets.md) |
+| Read what Identity Security Insights reports about identities | [Identity Security Insights](preview/insights.md) |
 | Grant dashboard permissions just-in-time, instead of standing admins | [Entitle dashboard permissions](beyondtrust/entitle/dashboard-permissions.md) |
 | Let people request a directory's groups by a clear name, under an approval tier | [Entitle virtual applications](beyondtrust/entitle/virtual-apps.md) |
 | Give each job function one request per cloud | [Entitle persona bundles](beyondtrust/entitle/persona-bundles.md) |

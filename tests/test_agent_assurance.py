@@ -12,7 +12,6 @@
 
 Run: python tests/test_agent_assurance.py   (or under pytest)
 """
-import importlib.util
 import json
 import os
 import sys
@@ -48,6 +47,7 @@ from web_dashboard.api import agent as agent_api  # noqa: E402
 from web_dashboard.services import (agent_assurance_service, agent_service,  # noqa: E402
                                     config_service, notification_service)
 from web_dashboard.utils.clock import utcnow  # noqa: E402
+from _agent_src import load_agent  # noqa: E402
 
 Base.metadata.create_all(bind=engine)
 
@@ -55,10 +55,7 @@ AUDIENCE = "https://agents.test"
 ATTEST_AUD = AUDIENCE + "/api/agent/attest"
 TD = "dash.test"
 
-_spec = importlib.util.spec_from_file_location(
-    "agent_runner_assurance", os.path.join(_ROOT, "runners", "agent", "agent.py"))
-agent_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(agent_mod)
+agent_mod = load_agent("agent_runner_assurance")
 agent_mod.POLICY = SimpleNamespace(digest="b" * 64, job_types=set(), ansible_max_concurrent=1)
 
 NOTIFIED = []

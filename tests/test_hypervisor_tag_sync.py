@@ -15,7 +15,6 @@ Run directly:
     python tests/test_hypervisor_tag_sync.py
 """
 import asyncio
-import importlib.util
 import os
 import sys
 import tempfile
@@ -45,19 +44,12 @@ except ModuleNotFoundError as exc:  # pragma: no cover — bare interpreter
 from web_dashboard.database import Base, HypervisorVMCache, SessionLocal, engine
 from web_dashboard.services import hypervisor_sync_service
 from web_dashboard.utils.clock import utcnow
+from _agent_src import load_agent  # noqa: E402
 
 Base.metadata.create_all(bind=engine)
 
 
-def _load_agent():
-    path = os.path.join(_ROOT, "runners", "agent", "agent.py")
-    spec = importlib.util.spec_from_file_location("agent_under_test_tags", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-AGENT = _load_agent()
+AGENT = load_agent("agent_under_test_tags")
 
 
 # ── 1. the agent reports tags ────────────────────────────────────────────────

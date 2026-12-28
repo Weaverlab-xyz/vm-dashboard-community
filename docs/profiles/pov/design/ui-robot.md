@@ -12,6 +12,73 @@ every statement about a live system is listed under [Not verified](#not-verified
 references are to the tree this page was written against, so re-check a line number before
 relying on it.
 
+> **One shared robot account (2026-12-09).** The robot signs in as a single local Pathfinder
+> account that is an administrator of the POV tenants, set once by a dashboard administrator in
+> **Settings > POV UI robot account** (admin only; config keys `pov_ui_robot_user`,
+> `pov_ui_robot_password`, `pov_ui_robot_totp_secret`). Each box takes a typed value or a secret
+> reference (`aws_sm://` `azure_kv://` `gcp_sm://` `bt_safe://`), resolved when a job starts, and the
+> Secrets page can move them into a vault. `PUT /api/pov/ui-robot/credentials` still writes the same
+> keys. An account stored under the POV page's earlier key (`pov/ui_robot/<field>`) is still read.
+> The same panel holds **Dashboard URL for the robot** (`pov_ui_robot_dashboard_url`): the address the
+> `installer` task calls to upload the installer and stage its key. It must be the UI/API host, not the
+> agent host, which serves only `/api/agent/*` and answers anything else with a bare 404. The installer
+> is refused, with that field named, while it is blank.
+>
+> **How the robot authenticates to the dashboard.** Not with an SVID. The control node's SVID is the
+> agent's own identity, and the dashboard refuses to bind an OAuth client to an agent's SPIFFE ID (it
+> would let the agent sign in as a service account), so no client could ever match it. Instead each
+> `installer` job gets its own client under a service account for that one POV
+> (`pov-ui-robot-<POV id prefix>`), minted when the sealed bundle is built: `DASHBOARD_CLIENT_ID` /
+> `DASHBOARD_CLIENT_SECRET`, secret valid two hours, scrubbed from Live Output. The account holds
+> `storage:read,write` and `pov_own:read,write` (re-pinned on every job), and its POV picker names only
+> that POV, so the same gate that limits a POV Presenter to their own POVs limits the robot to this
+> one: any other POV answers it 404. `storage` is not POV-scoped anywhere in the dashboard, so an
+> upload to the active backend is the one thing it can do beyond its POV. Clients whose secret has lapsed
+> are revoked on the next job. The robot checks the client secret before the SVID file, because the
+> agent always sets `DASHBOARD_SPIFFE_JWT_FILE`.
+> It replaces the per-POV logins below, and a presenter never enters one. A tenant is chosen by
+> hostname: `https://<tenant-host>/login` is that tenant's own page, so the robot needs no
+> tenant switcher. The `integration` task creates PRA's Password Safe connection (Vault >
+> Connections) and, first, the Password Safe credentials it needs, so nothing is asked of
+> anyone and no Password Safe credential travels in the job bundle (only `PS_GROUP`, the tenant
+> name). It makes two connections: **Password Safe** (Shadow Access, Application User) and
+> **Password Safe (Direct)** (Direct User Access, API key). In Password Safe it makes an API
+> Access Policy registration `playwright-app` with an Application User of that name in the
+> group named after the tenant, and an API Key Policy registration `playwright-key`. It then
+> gives that group read access to the **All Managed Accounts** Smart Group and the **Requestor**
+> role on it under the Default Auto-Approve Access Policy (without that the connections are
+> enabled and PRA lists no accounts), and runs a **Vault discovery** that imports every Local
+> Account it finds (not the Managed Systems: importing one opens the asset settings, and the
+> wire-up already made every jump item). The role is checked first and the step is skipped when it is
+> already there, so Create integration is safe to press again after the wire-up to import the
+> accounts vaulted since. A missing role fails the job; a discovery that cannot finish does not,
+> because the connections already exist. Neither screen set was recorded with codegen (the
+> locators were read off screenshots), so a first run may stop with a screenshot naming the
+> step. A secret
+> is only readable while it is being set, so a new user's is read off the create form and an
+> existing user's (a re-run) is recycled and read the same way. PRA calls from more than one
+> address and stops at the first Password Safe refuses, so after each failed attempt the robot
+> reads the refused address from User Audits (only rows newer than the attempt, at most four),
+> admits it on both registrations, deletes the disabled connection and tries again; a rule edit
+> can take over a minute to apply, so a refusal of an already admitted address waits 90 seconds.
+> A SAML or vendor account cannot be used; the checklist on the `pra_ps` step remains as the
+> manual fallback.
+>
+> **Recorded** against a live site: the PRA tenant login and connection forms, and the Password
+> Safe API registration, user and group pages. **Not recorded:** the Password Safe installer
+> page, the TOTP step, and the text of a fresh tenant's first run (this has run only on
+> proofofvalue-1). Anything below about per-POV logins is superseded.
+
+> **A separate robot for tenants (2026-12-14).** Registering a tenant has no POV and so no control
+> node, so it does not use the job type below. The dashboard launches a different, single-purpose
+> image (`chrweav/tenant-robot`, `runners/ui-robot/Dockerfile.tenant`, entry `robot/tenant.py`) as
+> a one-shot Azure Container Instances group and deletes it when it exits, to make a PRA API account
+> and a Password Safe group, API registration and Application User, then register both tenants.
+> It signs in as the same shared account, returns its two credentials once to
+> `/api/agent/tenant-robot/result` with a single-use token, and holds no dashboard login. See
+> `services/tenant_robot_service.py` and [the tenant registry](../standing-one-up.md#having-the-robot-create-the-credentials).
+> Its group, feature and PRA API-account selectors were recorded read-only on 2026-12-14; the flow has not been run end to end.
+
 ## What was built, and how it differs from the plan
 
 Built: the `agent_ui_robot` job type (`agent_ui_robot_meta.py`, an envelope branch, the version
@@ -31,7 +98,7 @@ Where it differs from the sections below, which were written first:
   environment variable names), not from `Env`.
 - **The preflight does not refuse for a missing zone.** Staging the installer is useful without
   it, and `rb_ready` still refuses the install until the zone is set.
-- **Two extra login fields**, `ps_api_key` and `ps_runas_user`, for the integration form. They
+- **Two extra login fields**, `ps_client_id` and `ps_client_secret` (PRA's Application User mode), for the connection form. They
   are separate from the tenant's own secret on purpose.
 - **The ladder row is the installer only.** `rb_installer` ("Resource Broker installer
   fetched") sits before `resource_broker` and is `done` on a staged installer plus a stored key,
@@ -66,7 +133,7 @@ runs and how it reaches the dashboard.
 and it calls the dashboard as a service account that authenticates with a SPIFFE JWT-SVID.**
 The control node already runs the agent, the Gateway and the Resource Broker, and the agent
 already starts sibling containers over the Docker socket (`_run_ansible_sibling`,
-`agent.py:4601`). The agent starts and supervises the robot and hands it its logins; the
+`dashboard_agent/__init__.py:4665`). The agent starts and supervises the robot and hands it its logins; the
 robot talks to the dashboard's *existing* storage and POV routes for the rest.
 
 ```
@@ -88,11 +155,22 @@ The cost is stated below, under what the robot holds.
 SPIFFE JWT-SVID it stores no secret at all: see
 [Authenticating with a SPIFFE assertion](#5-authenticating-with-a-spiffe-assertion).
 
+## Checking which Resource Brokers are checking in
+
+Password Safe's public API has no broker or zone endpoint, but the console's Resource Zones
+page lists every broker with its zone, address, version and a health sentence. The `brokers`
+task signs in the same way as the installer task, opens the page's Brokers tab and prints one
+line per broker to the job's output. It is read-only: nothing is uploaded, staged or changed,
+and the bundle carries no dashboard credential. The **Check brokers** button on the Resource
+Broker step queues it. The list is the whole tenant's, not only this POV's, because that is what
+the page shows; match your broker by its DNS name. The page's health sentence is the console's
+own and is printed as shown.
+
 ## The pieces
 
 ### 1. A new job type, `agent_ui_robot`
 
-Payload: `task` (`installer` or `integration`) and `environment_id`, nothing else. Every
+Payload: `task` (`installer`, `integration` or `brokers`) and `environment_id`, nothing else. Every
 agent job type has its own closed allowlist module (`agent_gateway_meta.py` is the pattern),
 because the envelope is signed and carries no free-form string.
 
@@ -103,13 +181,13 @@ several of them:
 |---|---|
 | `agent_service.py:68` `AGENT_JOB_TYPES` | the dashboard-side grant; must stay disjoint from `jobs_worker.HANDLED_TYPES` |
 | `api/agent.py:420` `_envelope_payload` | one branch per type, **no default** — an unlisted type raises |
-| `agent.py:5946` `HANDLERS`, `Policy.load` (`agent.py:1437`) | the handler, and a `ui_robot:` policy block naming the image |
-| `agent.py` `AGENT_VERSION` and a `MIN_*_VERSION` gate | enqueue-time refusal for an agent too old to have the handler |
+| `dashboard_agent/__init__.py:6119` `HANDLERS`, `Policy.load` (`dashboard_agent/__init__.py:1459`) | the handler, and a `ui_robot:` policy block naming the image |
+| `dashboard_agent/__init__.py` `AGENT_VERSION` and a `MIN_*_VERSION` gate | enqueue-time refusal for an agent too old to have the handler |
 | `pov_broker.py:149` `BROKER_JOB_TYPES`, `render_policy` (`:505`) | the control node's own grant and `policy.yaml` |
 | `pov_broker.py` bootstrap `pulls` (`:921`) and `images` (`:1282`) | the image has to be on the host, see below |
 
 **The agent never pulls an image.** A missing image is a policy refusal, "not present on
-this host" (`agent.py:4243`). The bootstrap pulls images itself, so the robot image goes in
+this host" (`dashboard_agent/__init__.py:4278`). The bootstrap pulls images itself, so the robot image goes in
 that list or the job fails the first time it runs.
 
 **A control node enrolled before the grant has no policy for it** (`pov_broker.py:145-148`).
@@ -127,7 +205,7 @@ tenant URLs, credentials, and for `integration` a wired-up environment.
 ### 3. A browser needs its own container settings
 
 The sibling HostConfig is a constant sized for Ansible (`_ANSIBLE_HOSTCONFIG`,
-`agent.py:4343`): 1 GB of memory, a 128 MB `/tmp`, a read-only root filesystem, no shared
+`dashboard_agent/__init__.py:4376`): 1 GB of memory, a 128 MB `/tmp`, a read-only root filesystem, no shared
 memory setting. Chromium will not run in that. The robot gets **its own constant** — a
 `ShmSize`, more memory and `/tmp`, a writable work volume — and, like the others, no field of
 it may come from the job. The existing test that asserts this
@@ -153,7 +231,7 @@ key and the dashboard seals a bundle bound to `agent_id + job_id`
 The agent writes the bundle into the container with the archive PUT it already uses
 (`_archive_put`), as a file in the work volume. **Not in `Env`**: an environment variable is
 visible to `docker inspect` for the container's life, and a file is not. Each value goes
-through `hold_secret` (`agent.py:1752`), which scrubs exact-string matches from every
+through `hold_secret` (`dashboard_agent/__init__.py:1775`), which scrubs exact-string matches from every
 outbound body.
 
 **Redaction is exact-match only, and ignores values under four characters.** A secret that

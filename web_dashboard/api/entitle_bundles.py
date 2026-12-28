@@ -1,6 +1,7 @@
 """Persona × cloud access bundles in Entitle — Settings → Integrations → Entitle.
 
   GET    /api/entitle/persona-bundles                    — catalog, cloud pins, applied sets
+  GET    /api/entitle/persona-bundles/readiness          — are the pinned integrations in the tenant?
   GET    /api/entitle/persona-bundles/cloud-candidates   — integrations to pin per target
   PUT    /api/entitle/persona-bundles/clouds             — pin a target's integration/resource
   POST   /api/entitle/persona-bundles/preview            — resolve the selected bundles
@@ -77,6 +78,14 @@ def _ad_candidates(db: Session) -> list:
     return [{"id": d["integration_id"], "name": d["name"],
              "application": PROVIDER_LABELS.get(d["provider"], d["provider"]),
              "suggested": True} for d in bundles.ad_directories(db)]
+
+
+@router.get("/readiness")
+async def readiness(db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    """Read-only: is each pinned cloud and directory integration present in the tenant and
+    the kind of application expected. Creates and changes nothing."""
+    from ..services import entitle_setup_readiness
+    return await entitle_setup_readiness.readiness(db)
 
 
 @router.get("/cloud-candidates")

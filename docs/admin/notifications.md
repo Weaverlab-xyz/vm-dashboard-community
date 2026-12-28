@@ -59,12 +59,86 @@ re-sends when the row is reclaimed 10 minutes later. A duplicate alert beats sil
 | `cost.budget_exceeded` | Month-to-date spend is over `cost_monthly_budget` or a per-cloud budget. Once per day per budget. | warning |
 | `secret.stale` | Stored secrets have gone past `secret_max_age_days`. Once per day. | warning |
 | `config.drift` | Ansible targets are changed or unverified. Once per day, or again if the counts change. | warning |
+| `job.awaiting_approval` | A change that [needs a second person's approval](../operations/scheduling/change-windows.md) was created. Once per change. Carries the job id, type, requester and the approval call. | warning |
+| `audit.event` | An audit entry matched `notify_audit_forward_prefixes`. **Only** sent to an endpoint that lists `audit.event` itself: see [Sending audit entries to a SIEM](#sending-audit-entries-to-a-siem). | info |
 | `agent.attention` | A remote agent's [ongoing checks](../platform/spiffe/remote-agents/spire-attestation.md#ongoing-checks) raised an item: a second copy running on the key its last attestation replaced, a changed `policy.yaml`, a version that is not a recorded release, or a key it stopped rotating. Once per agent and check until someone presses **Acknowledge** on the Agents page. | warning |
 
 Selection is the **Events to send** CSV. `notify_min_severity` is a second filter on top.
 
 Not wired on purpose: `job.completed` and `job.cancelled`. `set_completed` fires for
 every `expiry_sweep` every 30 minutes, and a 30-VM bulk deploy would be 30 messages.
+
+---
+
+## Sending audit entries to a SIEM
+
+The [audit log](audit-log.md) is hash-chained and can be exported by hand. To stream it
+instead, create an endpoint for the SIEM (the `custom` format is signed JSON, which Splunk
+HEC, Sentinel and most collectors take through a small forwarder or a native webhook input),
+then:
+
+1. Set **Forward audit entries** (`notify_audit_forward_prefixes`) to the families you want:
+   `pov_, agent., change_`, or `*` for everything. Prefixes match the start of the action.
+2. Put **`audit.event`** in that endpoint's own event list. This is deliberate: an endpoint
+   that inherits the global list never receives audit entries, so a chat channel cannot start
+   getting the audit stream because someone set a prefix.
+
+Each delivery's `fields` carries `seq`, `timestamp`, `actor`, `action`, `target`,
+`ip_address`, `details`, `prev_hash` and `entry_hash`. A receiver that keeps them can
+recompute the chain and spot a gap or an edit. One entry is one delivery per endpoint.
+
+What this is not: the audit table remains the record. Forwarding is best-effort and retried
+like any other delivery, so a SIEM that was down for longer than the retry schedule has a
+gap the `seq` numbers will show; backfill it from `GET /api/audit/export`. The
+notification layer's own audit entries are never forwarded, to keep an overflow from
+feeding itself. There is no syslog output; the receiver is an HTTPS webhook.
+
+## Routing change approvals to a ticket queue
+
+When a change needs a second person (`change_approval_required`, or a schedule that sets it),
+the dashboard emits **`job.awaiting_approval`** as soon as the job is created. Point an
+endpoint at the ticket system's inbound webhook (ServiceNow scripted REST or Flow, Jira
+automation, or a forwarder) and the request lands in the queue approvers already watch, with
+the job id, type, requester, scheduled time and a link to the job.
+
+### Approving from the ticket
+
+Approval can also come back from the ticket system, so closing the ticket releases the change.
+When the ticket's own approval completes, have it call:
+
+```
+POST /api/change-windows/approvals/{job_id}/ticket
+X-Dashboard-Timestamp: <unix seconds>
+X-Dashboard-Signature: sha256=<hex>
+
+{"ticket": "CHG0012345", "approver": "jane.doe", "status": "approved"}
+```
+
+The signature is the one the dashboard puts on what it sends: HMAC-SHA256, keyed with that
+endpoint's secret, over `"<timestamp>." + <raw body>`. There is no dashboard login and no new
+setting; what may call it is narrow on purpose:
+
+- **The endpoint's own secret.** The endpoint must be `custom` format (the only signed one),
+  have a secret, and list `job.awaiting_approval` by name.
+- **Only for a change that was sent to that endpoint.** Anything else answers `404`, whether it
+  exists or not, so a signed caller learns nothing about changes that are not its own.
+- **Not the requester.** An `approver` matching the requester's username or email is refused
+  (`403`) unless an administrator has allowed self-approval. The approver's name comes from the
+  ticket system and is exactly as trustworthy as its signature, so protect that secret like one
+  that can release changes, because it can.
+- **Five-minute window** on the timestamp; a replay inside it just finds the change already
+  approved and changes nothing.
+- **`"status": "rejected"` (or anything but `approved`) releases nothing.** It is audited and the
+  change keeps waiting.
+- **Failures are throttled.** Ten refused calls for one change, or fifty from one address, inside
+  fifteen minutes answer `429` with `Retry-After` until they age out (the same budget the sign-in
+  page uses). A refused call is any `4xx`; a correct call never counts, and the limit lifts by itself.
+
+The approver of record becomes `jane.doe via CHG0012345`, the ticket number is kept on the job,
+and `change_approved` in the [audit log](audit-log.md) carries `via: ticket`.
+
+Approving in the dashboard works as before, through
+`POST /api/change-windows/approvals/{job_id}` or the Jobs page.
 
 ---
 
@@ -77,7 +151,7 @@ Add them on the **Notifications** page (`/notifications`), which anyone holding 
 `notifications` permission can open: `read` lists the endpoints, `write` adds, tests, edits
 and deletes them. Administrators see the same list in **Settings → Notifications**, beside
 the delivery settings and the delivery log, which stay administrator-only. URLs and signing secrets are
-Fernet-encrypted at rest with the same key as every other stored secret, and are never
+encrypted at rest with the same key as every other stored secret, and are never
 returned by the API — the UI shows a scheme+host hint.
 
 ### `slack`
@@ -110,6 +184,66 @@ Three things that will otherwise cost you an afternoon:
 
 Messages post as the **Flow bot**; the name and icon can't be customised. That's a
 Microsoft limitation, not a setting we've omitted.
+
+### Entra ID authentication (Flow set to "Any user in my tenant")
+
+Some tenants grey out **Anyone** on a Workflows trigger and allow only **Any user in my
+tenant**. That trigger answers `401` to a bare POST: it wants an Entra token in an
+`Authorization: Bearer` header. Tick **Authenticate with Microsoft Entra ID** on the
+endpoint and the dashboard signs in with an app registration (client-credentials grant)
+and sends the token with every delivery. It works with any format; it is an auth setting,
+not a fourth format.
+
+You need:
+
+1. An **app registration** in the tenant that owns the Flow, with a **client secret**.
+   Its tenant ID and application (client) ID are on its Overview page. No API permission
+   is added to the registration; the scope below is what the token is minted for.
+2. On the endpoint: **Tenant ID**, **Client ID**, **Client secret**, and the **Scope**.
+   Leave Scope blank for the Power Automate default, `https://service.flow.microsoft.com//.default`
+   (the doubled slash is part of Microsoft's resource identifier, not a typo).
+
+The client secret is encrypted at rest like every other secret here, is never
+returned by the API, and may be a vault reference (`azure_kv://…` and friends) resolved at
+send time. Tokens are cached per process and refreshed two minutes before expiry; changing
+the secret takes effect on the next send.
+
+Things that will cost you an afternoon:
+
+- **`AADSTS7000222` / `invalid_client`** in the delivery log means the client secret has
+  expired or is wrong. Entra secrets expire (6–24 months), and alerts stop when they do.
+  Put the expiry in a calendar.
+- **`401` after a successful sign-in** means the token's audience is not what the Flow
+  validates. The default scope is Power Automate's; if your tenant or receiver wants a
+  different resource, set **Scope** to it. This is the one setting that cannot be verified
+  without a real call: press **Test** first.
+- **`403`** means the token was accepted but the identity is not allowed to run the Flow.
+  Check the Flow's trigger setting and its sharing, and any data-loss-prevention policy
+  that restricts the HTTP trigger.
+- **Sign-in needs outbound HTTPS to `login.microsoftonline.com`**, in addition to the
+  Flow's own `*.logic.azure.com`. Behind a corporate proxy it uses the same CA bundle as
+  the delivery itself.
+
+### OAuth2 client credentials (any token URL)
+
+For a receiver protected by an identity provider other than Entra — Okta, Auth0, Keycloak,
+an internal gateway — choose **Authentication → OAuth2 client credentials** and give the
+endpoint a **Token URL**, a **Client ID** and a **Client secret**. The dashboard POSTs
+`grant_type=client_credentials` with the credentials in the form body
+(`client_secret_post`, which those servers accept), and sends the returned `access_token` as
+`Authorization: Bearer`. **Scope** and **Audience** are optional and sent only if filled in;
+Auth0, for one, needs an audience.
+
+- The token URL must be `https://`, and gets the same safety check as the webhook URL:
+  loopback, link-local and cloud-metadata addresses are always refused, private ranges only
+  if **Allow internal webhook targets** is on. It is checked when you save and again at
+  every fetch.
+- **Redirects are not followed**, because a redirect would carry the client secret to a new
+  host. If the server moves, use its final address.
+- A server that wants HTTP Basic client authentication instead of body parameters is not
+  supported yet.
+- Errors come back from the server's own `error` / `error_description`, and appear in the
+  delivery log as `Token server sign-in failed: …`.
 
 ### `custom` — and how to send email
 
@@ -168,6 +302,7 @@ reference; it is resolved at send time.
 | Setting | Key | Default | Meaning |
 |---|---|---|---|
 | Dry run | `notify_dry_run` | on | Record, don't send. |
+| Forward audit entries | `notify_audit_forward_prefixes` | *blank* | Audit-action prefixes sent as `audit.event`; `*` = all. Blank forwards nothing. |
 | Dashboard URL | `notify_base_url` | *blank* | **Set this.** The worker has no request context, so blank means every message ships with no link — which looks like a bug and is this setting. |
 | Events to send | `notify_event_types` | all six | CSV. An endpoint can narrow this, never widen it. |
 | Minimum severity | `notify_min_severity` | `warning` | |
@@ -190,6 +325,8 @@ You're behind a TLS-inspecting proxy. `httpx` verifies against `certifi` and ign
 from those variables, so the fix is to make sure your CA actually reaches the container:
 use the corp-CA overlay, or `--corp-ca` at onboard time. There is deliberately no
 "disable TLS verification" switch.
+
+**Every delivery to a Flow answers `401`.** The trigger is set to "Any user in my tenant". Turn on Entra ID authentication for the endpoint (above).
 
 **A Teams post arrives blank.** The Flow isn't reading the Adaptive Card from the
 attachment. See the envelope note above.

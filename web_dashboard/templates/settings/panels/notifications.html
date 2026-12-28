@@ -58,6 +58,19 @@
           </div>
 
           <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Forward audit entries (SIEM)</label>
+            <input type="text" x-model="panelCfg.notify_audit_forward_prefixes"
+                   placeholder="pov_, agent., change_  (blank = none, * = all)"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+            <p class="text-[11px] text-gray-400 mt-1">
+              Audit actions starting with these prefixes are sent as
+              <span class="font-mono">audit.event</span>, to endpoints that list that event type
+              themselves. Each carries its <span class="font-mono">seq</span> and hash so the
+              receiver can recheck the chain.
+            </p>
+          </div>
+
+          <div>
             <label class="block text-sm font-medium text-gray-700 mb-1">Events to send</label>
             <input type="text" x-model="panelCfg.notify_event_types"
                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">

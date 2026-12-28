@@ -402,7 +402,9 @@ async def _probe(client: httpx.AsyncClient, path: str, *, paged: bool = False,
 _CONFIG_COLLECTIONS = (
     ("Workgroups", "workgroups", False, ("ID", "WorkgroupID")),
     ("AccessPolicies", "access_policies", False, ("AccessPolicyID", "ID")),
-    ("PasswordPolicies", "password_policies", False, ("PasswordRuleID", "ID")),
+    # The v3 API serves password policies as PasswordRules. PasswordPolicies is kept as a
+    # fallback (see _CONFIG_FALLBACKS) so the first 404 does not read as "no API".
+    ("PasswordRules", "password_policies", False, ("PasswordRuleID", "ID")),
     ("FunctionalAccounts", "functional_accounts", False, ("FunctionalAccountID", "ID")),
     ("Directories", "directories", False, ("DirectoryID", "ID")),
     ("ManagedSystems", "managed_systems", True,
@@ -412,6 +414,9 @@ _CONFIG_COLLECTIONS = (
 )
 
 CONFIG_KEYS = tuple(key for _p, key, _g, _i in _CONFIG_COLLECTIONS)
+
+# result key -> alternate path tried only when the primary answers 404/405.
+_CONFIG_FALLBACKS = {"password_policies": "PasswordPolicies"}
 
 
 async def read_config_inventory(tenant=None) -> dict:
@@ -437,6 +442,9 @@ async def read_config_inventory(tenant=None) -> dict:
         try:
             for path, key, paged, id_keys in _CONFIG_COLLECTIONS:
                 out[key] = await _probe(client, path, paged=paged, id_keys=id_keys)
+                alt = _CONFIG_FALLBACKS.get(key)
+                if alt and out[key]["state"] == PROBE_UNAVAILABLE:
+                    out[key] = await _probe(client, alt, paged=paged, id_keys=id_keys)
         finally:
             await _sign_out(client)
     out["reachable"] = True
@@ -733,6 +741,14 @@ class AttributeProbeError(PSApiError):
     def __init__(self, message: str, calls: list):
         super().__init__(message)
         self.calls = calls
+
+
+def _json_or_empty(resp):
+    """A create's JSON body, or {} when it sent none (a 201 may carry no body)."""
+    try:
+        return resp.json()
+    except ValueError:
+        return {}
 
 
 def _id_of(body, *keys):
@@ -1899,6 +1915,78 @@ async def create_functional_account_on_platform(
             await _sign_out(client)
 
 
+async def ensure_user_group(name: str, description: str = "", tenant=None) -> dict:
+    """Find a BeyondInsight user group by name, creating it if absent.
+
+    Returns ``{"id", "name", "created"}``. Find-before-create, so a second run reports
+    ``created: False`` and never mints a duplicate. Group permissions are a separate call
+    (:func:`grant_required_features` covers the API identity's own group); a group made
+    here is a shell the customer's admin then fills with members.
+    """
+    wanted = str(name or "").strip()
+    if not wanted:
+        raise PSApiError("a user group needs a name")
+    async with _list_client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            for g in await _get_paged(client, "UserGroups", id_keys=("GroupID", "ID")):
+                if isinstance(g, dict) and _norm(g.get("Name") or g.get("GroupName")) \
+                        == _norm(wanted):
+                    return {"id": g.get("GroupID") or g.get("ID"), "name": wanted,
+                            "created": False}
+            resp = await client.post("UserGroups", json={
+                "GroupType": "BeyondInsight", "GroupName": wanted,
+                "Description": description[:500], "IsActive": True})
+            if resp.status_code not in (200, 201):
+                raise PSApiError(
+                    f"POST UserGroups failed ({resp.status_code}): {resp.text[:300]}")
+            body = _json_or_empty(resp)
+            return {"id": _id_of(body, "GroupID", "ID", "Id"), "name": wanted,
+                    "created": True}
+        finally:
+            await _sign_out(client)
+
+
+async def ensure_directory(*, workgroup: str, domain: str, functional_account_id: int,
+                           port: int = 389, use_ssl: bool = False, tenant=None) -> dict:
+    """Find a directory managed system for ``domain``, creating it if absent.
+
+    ``POST Workgroups/{id}/Directories``. **Body unverified live** (documented, not yet
+    exercised from here), so a rejection is raised with the tenant's own words and the
+    runbook's step 8 stays the fallback. Returns ``{"id", "domain", "created"}``.
+    """
+    dom = str(domain or "").strip()
+    if not dom:
+        raise PSApiError("a directory managed system needs a domain name")
+    async with _list_client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            try:
+                existing = await _get_all(client, "Directories")
+            except PSApiError:
+                existing = []
+            for d in existing:
+                if isinstance(d, dict) and _norm(d.get("DomainName") or d.get("Name")) \
+                        == _norm(dom):
+                    return {"id": d.get("DirectoryID") or d.get("ID"), "domain": dom,
+                            "created": False}
+            wid = await _workgroup_id(client, workgroup)
+            resp = await client.post(f"Workgroups/{wid}/Directories", json={
+                "DomainName": dom, "ForestName": dom,
+                "FunctionalAccountID": int(functional_account_id),
+                "Port": int(port), "UseSSL": bool(use_ssl),
+                "Description": "Created by the VM dashboard (runbook step 8)."})
+            if resp.status_code not in (200, 201):
+                raise PSApiError(
+                    f"POST Workgroups/{wid}/Directories failed "
+                    f"({resp.status_code}): {resp.text[:300]}")
+            body = _json_or_empty(resp)
+            return {"id": _id_of(body, "DirectoryID", "ID", "Id"), "domain": dom,
+                    "created": True}
+        finally:
+            await _sign_out(client)
+
+
 async def delete_functional_account(account_id: int, tenant=None) -> None:
     """Delete a functional account. 404 means it is already gone — fine.
     A 400/409 usually means a managed system still references it (the POV teardown
@@ -1917,6 +2005,177 @@ async def delete_functional_account(account_id: int, tenant=None) -> None:
             if resp.status_code not in (200, 204):
                 raise PSApiError(
                     f"DELETE FunctionalAccounts/{account_id} failed "
+                    f"({resp.status_code}): {resp.text[:400]}")
+        finally:
+            await _sign_out(client)
+
+
+async def create_managed_account(system_id: int, account_name: str, password: str,
+                                 tenant=None) -> int:
+    """Add one more managed account to an EXISTING managed system. Returns its id.
+
+    The POV wire-up creates a system with its admin account through Terraform (one account
+    per system, there). The vendor account lives beside it on the same system, and the
+    provider has no way to add a second without a second system, so this goes over REST:
+    ``POST ManagedSystems/{id}/ManagedAccounts`` (public API v3). Auto-management is on, so
+    the system's functional account rotates it on schedule like the admin account.
+
+    ``tenant`` is required in practice: left blank it targets the install's own Password
+    Safe, which on a POV instance is the wrong tenant (see ``get_functional_account``).
+    Unverified live: the body is the minimum the endpoint documents. A 4xx carries the
+    tenant's own wording, which is surfaced as-is.
+    """
+    name = (account_name or "").strip()
+    if not name or not password:
+        raise PSApiError("a managed account needs a name and a password")
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.post(
+                f"ManagedSystems/{int(system_id)}/ManagedAccounts",
+                json={"AccountName": name, "Password": password,
+                      "AutoManagementFlag": True,
+                      "Description": "Vendor access account (vm-dashboard)"})
+            if resp.status_code not in (200, 201):
+                raise PSApiError(
+                    f"POST ManagedSystems/{system_id}/ManagedAccounts failed "
+                    f"({resp.status_code}): {resp.text[:400]}")
+            body = resp.json()
+            row = body if isinstance(body, dict) else {}
+            new_id = _row_key(row, ("ManagedAccountID", "ManagedAccountId", "AccountId",
+                                    "AccountID"))
+            if new_id is None:
+                # Committed nowhere yet, so say so rather than hand back a falsy id the
+                # caller would store: a blank id is how a retry creates a second account.
+                raise PSApiError(
+                    f"Password Safe created the managed account {name!r} on system "
+                    f"{system_id} and returned no id for it, so it cannot be removed from "
+                    f"here. Remove it in Password Safe before trying again.")
+            return int(new_id)
+        finally:
+            await _sign_out(client)
+
+
+async def get_directory(domain: str, tenant=None) -> dict:
+    """The directory managed system for ``domain``, or ``{}`` when the tenant has none.
+
+    ``GET Directories``. Returns ``{"id", "managed_system_id", "domain"}``. The managed system
+    id is what domain accounts are created on, and it is NOT the directory's own id; the field
+    name (``ManagedSystemID``) is unverified live, so a row without one is returned with
+    ``managed_system_id`` 0 and the caller refuses with a sentence about it.
+    """
+    dom = str(domain or "").strip()
+    if not dom:
+        raise PSApiError("a directory lookup needs a domain name")
+    async with _list_client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            for d in await _get_all(client, "Directories"):
+                if isinstance(d, dict) and _norm(d.get("DomainName") or d.get("Name")) \
+                        == _norm(dom):
+                    try:
+                        sys_id = int(_row_key(d, ("ManagedSystemID", "ManagedSystemId")) or 0)
+                    except ValueError:
+                        sys_id = 0
+                    return {"id": _row_key(d, ("DirectoryID", "ID")), "domain": dom,
+                            "managed_system_id": sys_id}
+            return {}
+        finally:
+            await _sign_out(client)
+
+
+async def create_directory_account(system_id: int, account_name: str, tenant=None) -> int:
+    """Add a domain account to a directory managed system. Returns its managed account id.
+
+    ``POST ManagedSystems/{id}/ManagedAccounts`` with no password: a domain account's password
+    is the directory's, and Password Safe resets it through the directory's functional account.
+    **Body unverified live.** Auto-management is off, so adding an account a customer already
+    uses never changes its password on its own.
+    """
+    name = (account_name or "").strip()
+    if not name:
+        raise PSApiError("a directory account needs a name")
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.post(
+                f"ManagedSystems/{int(system_id)}/ManagedAccounts",
+                json={"AccountName": name, "AutoManagementFlag": False,
+                      "Description": "Domain account vaulted by the VM dashboard"})
+            if resp.status_code not in (200, 201):
+                raise PSApiError(
+                    f"POST ManagedSystems/{system_id}/ManagedAccounts failed "
+                    f"({resp.status_code}): {resp.text[:400]}")
+            body = resp.json()
+            new_id = _row_key(body if isinstance(body, dict) else {},
+                              ("ManagedAccountID", "ManagedAccountId", "AccountId",
+                               "AccountID"))
+            if new_id is None:
+                raise PSApiError(
+                    f"Password Safe created the domain account {name!r} and returned no id "
+                    f"for it, so it cannot be removed from here. Remove it in Password Safe "
+                    f"before trying again.")
+            return int(new_id)
+        finally:
+            await _sign_out(client)
+
+
+async def link_account_to_system(account_id: int, system_id: int, tenant=None) -> str:
+    """Link a managed account to a managed system, so it can be used on that server.
+
+    ``POST ManagedAccounts/{id}/ManagedSystems/{systemID}``. **Unverified live.** An account
+    already linked answers 409 or 400 "already", which is success: returns ``"already"``.
+    """
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.post(
+                f"ManagedAccounts/{int(account_id)}/ManagedSystems/{int(system_id)}")
+            if resp.status_code in (200, 201, 204):
+                return "linked"
+            if resp.status_code in (400, 409) and "already" in resp.text.lower():
+                return "already"
+            raise PSApiError(
+                f"POST ManagedAccounts/{account_id}/ManagedSystems/{system_id} failed "
+                f"({resp.status_code}): {resp.text[:400]}")
+        finally:
+            await _sign_out(client)
+
+
+async def delete_managed_account(account_id: int, tenant=None) -> None:
+    """Delete one managed account. 404 means it is already gone — fine."""
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.delete(f"ManagedAccounts/{int(account_id)}")
+            if resp.status_code == 404:
+                logger.info("Password Safe managed account %s already gone", account_id)
+                return
+            if resp.status_code not in (200, 204):
+                raise PSApiError(
+                    f"DELETE ManagedAccounts/{account_id} failed "
+                    f"({resp.status_code}): {resp.text[:400]}")
+        finally:
+            await _sign_out(client)
+
+
+async def delete_directory(directory_id: int, tenant=None) -> None:
+    """Delete a directory managed system. 404 means it is already gone — fine.
+
+    ``DELETE Directories/{id}``. **Unverified live.** A 400/409 usually means a managed
+    account or a functional account still references it, so the caller deletes the
+    accounts first and reports a refusal rather than raising it past a teardown.
+    """
+    async with _client(tenant) as client:
+        await _sign_in(client, tenant)
+        try:
+            resp = await client.delete(f"Directories/{int(directory_id)}")
+            if resp.status_code == 404:
+                logger.info("Password Safe directory %s already gone", directory_id)
+                return
+            if resp.status_code not in (200, 204):
+                raise PSApiError(
+                    f"DELETE Directories/{directory_id} failed "
                     f"({resp.status_code}): {resp.text[:400]}")
         finally:
             await _sign_out(client)

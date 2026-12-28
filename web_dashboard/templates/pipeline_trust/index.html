@@ -1,0 +1,353 @@
+{% extends "base.html" %}
+{% block title %}CI/CD trust{% endblock %}
+
+{# CI/CD workload identity (preview). Read-only: backed by /api/pipeline-trust/<cloud>, which is
+   administrator-only and gated on pipeline_trust_enabled. Lists the cloud principals a GitHub
+   Actions or GitLab pipeline can sign in as with no stored key, and how broad each trust's
+   subject condition is. There is no action on this page and none in the API: nothing here
+   edits a trust policy. Design: docs/design/identity-and-platform-gaps.md §3.4.
+   Every call goes through window.API: this dashboard sets no auth cookie, so a bare request
+   is anonymous. #}
+
+{% block content %}
+<div class="max-w-6xl mx-auto py-8 px-4" x-data="pipelineTrustPage()">
+
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3 sm:mb-1">
+    <h1 class="text-2xl font-bold text-gray-800">CI/CD trust</h1>
+    <button @click="loadAll()" :disabled="busy"
+            class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+      <span x-text="busy ? 'Loading…' : 'Reload'"></span>
+    </button>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    The cloud identities GitHub Actions and GitLab pipelines can sign in as with no stored
+    key, widest first. A trust's subject decides which pipelines get in. Read-only: this page never
+    changes a trust policy.
+  </p>
+
+  <template x-for="c in clouds" :key="c.key">
+    <section class="bg-white border border-gray-200 rounded-lg mb-6">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+        <h2 class="text-sm font-semibold text-gray-800" x-text="c.label"></h2>
+        <span class="text-xs text-gray-500" x-show="c.loaded && c.state === 'ok'"
+              x-text="c.count + (c.count === 1 ? ' trust' : ' trusts')"></span>
+      </div>
+
+      <p x-show="c.loading" x-cloak class="px-4 py-4 text-sm text-gray-500">Loading…</p>
+
+      <div x-show="c.loaded && c.state === 'no_permission'" x-cloak
+           class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+        <span class="font-medium">Not permitted.</span>
+        <span x-text="c.detail"></span>
+        <span class="block mt-1 text-xs">This is not "no trusts found": the cloud refused the listing.</span>
+      </div>
+
+      <div x-show="c.loaded && c.state === 'error'" x-cloak
+           class="m-4 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+        <span class="font-medium">Listing failed.</span>
+        <span x-text="c.detail"></span>
+      </div>
+
+      <div x-show="c.loaded && c.state === 'ok' && c.truncated" x-cloak
+           class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+        The listing was capped, so this is not every trust in the account.
+      </div>
+
+      <p x-show="c.loaded && c.state === 'ok' && c.count === 0" x-cloak
+         class="px-4 py-4 text-sm text-gray-500">No GitHub Actions or GitLab trusts found.</p>
+
+      <div x-show="c.loaded && c.state === 'ok' && c.count > 0" x-cloak class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+            <tr>
+              <th class="text-left px-4 py-2">Identity</th>
+              <th class="text-left px-4 py-2">Platform</th>
+              <th class="text-left px-4 py-2">Who can sign in</th>
+              <th class="text-left px-4 py-2">Subject</th>
+              <th class="text-left px-4 py-2">Managed</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="r in c.rows" :key="r.principal + r.provider">
+              <tr class="border-t border-gray-100 align-top">
+                <td class="px-4 py-2 font-mono text-xs text-gray-800 break-all">
+                  <span x-text="r.principal"></span>
+                  <span class="block text-[11px] text-gray-400 font-sans" x-text="kindLabel(r.principal_kind)"></span>
+                </td>
+                <td class="px-4 py-2 text-gray-700">
+                  <span x-text="platformLabel(r.platform)"></span>
+                  <span class="block text-[11px] text-gray-400 break-all" x-text="r.issuer"></span>
+                </td>
+                <td class="px-4 py-2">
+                  <span class="text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
+                        :class="{
+                          'bg-red-100 text-red-800': r.breadth === 'any' || r.breadth === 'owner',
+                          'bg-amber-100 text-amber-800': r.breadth === 'repo',
+                          'bg-gray-100 text-gray-600': r.breadth === 'custom',
+                          'bg-green-100 text-green-800': r.breadth === 'narrow'
+                        }" x-text="breadthLabel(r.breadth)"></span>
+                </td>
+                <td class="px-4 py-2 font-mono text-xs text-gray-600 break-all">
+                  <template x-for="s in r.subjects" :key="s"><span class="block" x-text="s"></span></template>
+                  <span x-show="!r.subjects.length" class="text-gray-400">No condition</span>
+                  <span x-show="r.other_claims.length" class="block text-[11px] text-gray-400"
+                        x-text="'Also checks: ' + r.other_claims.join(', ')"></span>
+                </td>
+                <td class="px-4 py-2 text-gray-700" x-text="r.managed ? 'This dashboard' : 'No'"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+
+      <p x-show="c.loaded && c.state === 'ok' && c.note" x-cloak class="px-4 pt-2 text-xs text-gray-400" x-text="c.note"></p>
+
+      <p x-show="c.loaded && c.state === 'ok' && c.skipped.length" x-cloak
+         class="px-4 pb-3 pt-2 text-xs text-gray-400"
+         x-text="'Other OIDC providers, not judged: ' + c.skipped.join(', ')"></p>
+    </section>
+  </template>
+
+  <section class="bg-white border border-gray-200 rounded-lg mb-6">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+      <h2 class="text-sm font-semibold text-gray-800">Narrow trusts built here</h2>
+      <button x-show="built.writes" x-cloak @click="form.open = !form.open"
+              class="text-xs font-medium text-blue-600 hover:underline"
+              x-text="form.open ? 'Cancel' : 'Create a trust'"></button>
+    </div>
+    <p class="px-4 pt-3 text-xs text-gray-500">
+      A trust that admits exactly one repository and one branch (or GitHub environment), and is
+      deleted when its auto-delete timer runs out: an AWS role holding one managed policy, a
+      federated credential on an existing Azure managed identity, or a provider in an existing
+      GCP pool plus a grant on an existing service account.
+      <span x-show="!built.writes">Creating them is off; an administrator turns it on in
+        Settings &rarr; CI/CD workload identity.</span>
+    </p>
+
+    <form x-show="built.writes && form.open" x-cloak @submit.prevent="createRole()"
+          class="m-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+      <label class="block sm:col-span-2">
+        <span class="block text-xs font-medium text-gray-600 mb-1">Cloud</span>
+        <select x-model="form.cloud" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+          <option value="aws">AWS: a new IAM role</option>
+          <option value="azure">Azure: a federated credential on a managed identity</option>
+          <option value="gcp">GCP: a pool provider and a service account grant</option>
+        </select>
+      </label>
+      <label class="block">
+        <span class="block text-xs font-medium text-gray-600 mb-1">Platform</span>
+        <select x-model="form.platform" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+          <option value="github">GitHub Actions</option>
+          <option value="gitlab">GitLab (gitlab.com)</option>
+        </select>
+      </label>
+      <label class="block">
+        <span class="block text-xs font-medium text-gray-600 mb-1"
+              x-text="form.platform === 'github' ? 'Repository (owner/name)' : 'Project (group/name)'"></span>
+        <input type="text" x-model="form.repository" required
+               class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+      </label>
+      <label class="block">
+        <span class="block text-xs font-medium text-gray-600 mb-1">Trust</span>
+        <select x-model="form.ref_kind" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm">
+          <option value="branch">One branch</option>
+          <option value="environment" :disabled="form.platform !== 'github'">One environment (GitHub)</option>
+        </select>
+      </label>
+      <label class="block">
+        <span class="block text-xs font-medium text-gray-600 mb-1"
+              x-text="form.ref_kind === 'branch' ? 'Branch' : 'Environment'"></span>
+        <input type="text" x-model="form.ref_name" required
+               class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+      </label>
+      <template x-if="form.cloud === 'aws'">
+        <label class="block sm:col-span-2">
+          <span class="block text-xs font-medium text-gray-600 mb-1">Managed policy ARN</span>
+          <input type="text" x-model="form.policy_arn" required placeholder="arn:aws:iam::aws:policy/ReadOnlyAccess"
+                 class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+        </label>
+      </template>
+      <template x-if="form.cloud === 'azure'">
+        <div class="contents">
+          <label class="block">
+            <span class="block text-xs font-medium text-gray-600 mb-1">Resource group</span>
+            <input type="text" x-model="form.resource_group" required
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </label>
+          <label class="block">
+            <span class="block text-xs font-medium text-gray-600 mb-1">User-assigned managed identity</span>
+            <input type="text" x-model="form.identity" required
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </label>
+        </div>
+      </template>
+      <template x-if="form.cloud === 'gcp'">
+        <div class="contents">
+          <label class="block">
+            <span class="block text-xs font-medium text-gray-600 mb-1">Workload identity pool id</span>
+            <input type="text" x-model="form.pool" required
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </label>
+          <label class="block">
+            <span class="block text-xs font-medium text-gray-600 mb-1">Service account email</span>
+            <input type="text" x-model="form.service_account" required
+                   placeholder="deploy@my-project.iam.gserviceaccount.com"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </label>
+        </div>
+      </template>
+      <div class="sm:col-span-2 flex items-center gap-3">
+        <button type="submit" :disabled="form.busy"
+                class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+          <span x-text="form.busy ? 'Creating…' : 'Create'"></span>
+        </button>
+        <span class="text-xs text-red-700" x-text="form.error"></span>
+      </div>
+    </form>
+
+    <p x-show="built.error" x-cloak class="m-4 text-sm text-red-700" x-text="built.error"></p>
+    <p x-show="built.loaded && !built.error && !built.roles.length" x-cloak
+       class="px-4 py-4 text-sm text-gray-500">None yet.</p>
+    <div x-show="built.roles.length" x-cloak class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+          <tr>
+            <th class="text-left px-4 py-2">Cloud</th>
+            <th class="text-left px-4 py-2">Built</th>
+            <th class="text-left px-4 py-2">Trusts</th>
+            <th class="text-left px-4 py-2">Acts as</th>
+            <th class="text-left px-4 py-2">Status</th>
+            <th class="text-left px-4 py-2">Deletes</th>
+            <th class="px-4 py-2"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-for="r in built.roles" :key="r.id">
+            <tr class="border-t border-gray-100 align-top">
+              <td class="px-4 py-2 text-gray-700" x-text="cloudLabel(r.cloud)"></td>
+              <td class="px-4 py-2 font-mono text-xs text-gray-800 break-all" x-text="r.role_arn || r.role_name"></td>
+              <td class="px-4 py-2 font-mono text-xs text-gray-600 break-all" x-text="r.subject"></td>
+              <td class="px-4 py-2 font-mono text-xs text-gray-600 break-all" x-text="r.policy_arn || r.target"></td>
+              <td class="px-4 py-2 text-gray-700">
+                <span x-text="r.status"></span>
+                <span x-show="r.error_message" class="block text-[11px] text-red-700" x-text="r.error_message"></span>
+              </td>
+              <td class="px-4 py-2 text-gray-700" x-text="r.expires_at ? String(r.expires_at).slice(0, 16).replace('T', ' ') : '—'"></td>
+              <td class="px-4 py-2 text-right">
+                <button x-show="r.status === 'active' || r.status === 'failed'" @click="deleteRole(r)"
+                        class="text-xs font-medium text-red-600 hover:underline">Delete</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<script>
+function pipelineTrustPage() {
+  const blank = (key, label, note) => ({
+    key, label, note, rows: [], count: 0, state: '', detail: '', truncated: false, skipped: [],
+    loading: false, loaded: false,
+  });
+  return {
+    busy: false,
+    clouds: [
+      blank('aws', 'AWS: IAM roles', ''),
+      blank('azure-apps', 'Azure: app registrations',
+            'Entra ID matches a subject exactly, so an ordinary federated credential admits one subject; only a flexible one can be wider.'),
+      blank('azure-identities', 'Azure: user-assigned managed identities',
+            'One subscription: the configured azure_subscription_id.'),
+      blank('gcp', 'GCP: workload identity pools',
+            'A provider row is who can get a federated token at all; a service account row is who can act as that account, the narrower of the provider and the binding. One project: the configured gcp_project_id.'),
+    ],
+
+    built: { roles: [], writes: false, loaded: false, error: '' },
+    form: { open: false, busy: false, error: '', cloud: 'aws', platform: 'github',
+            repository: '', ref_kind: 'branch', ref_name: '', policy_arn: '',
+            resource_group: '', identity: '', pool: '', service_account: '' },
+
+    init() { this.loadAll(); },
+
+    async loadAll() {
+      this.busy = true;
+      await Promise.all([...this.clouds.map(c => this.load(c)), this.loadRoles()]);
+      this.busy = false;
+    },
+
+    async loadRoles() {
+      try {
+        const r = (await API.get('/api/pipeline-trust/roles')) || {};
+        this.built.roles = r.roles || [];
+        this.built.writes = !!r.writes_enabled;
+        this.built.error = '';
+      } catch (e) {
+        this.built.error = e.message || 'Could not list the trusts built here.';
+      }
+      this.built.loaded = true;
+    },
+
+    async createRole() {
+      const f = this.form;
+      f.busy = true; f.error = '';
+      try {
+        await API.post('/api/pipeline-trust/roles', {
+          cloud: f.cloud, platform: f.platform, repository: f.repository.trim(),
+          ref_kind: f.platform === 'github' ? f.ref_kind : 'branch',
+          ref_name: f.ref_name.trim(), policy_arn: f.policy_arn.trim(),
+          resource_group: f.resource_group.trim(), identity: f.identity.trim(),
+          pool: f.pool.trim(), service_account: f.service_account.trim(),
+        });
+        f.open = false; f.repository = ''; f.ref_name = '';
+        await this.loadRoles();
+      } catch (e) {
+        f.error = e.message || 'Nothing was created.';
+      }
+      f.busy = false;
+    },
+
+    async deleteRole(r) {
+      if (!confirm('Delete ' + (r.role_name) + '? The pipeline that uses it can no longer sign in.')) return;
+      try {
+        await API.delete('/api/pipeline-trust/roles/' + encodeURIComponent(r.id));
+      } catch (e) {
+        this.built.error = e.message || 'The delete was not started.';
+      }
+      await this.loadRoles();
+    },
+
+    async load(c) {
+      c.loading = true;
+      try {
+        const r = (await API.get('/api/pipeline-trust/' + c.key)) || {};
+        c.rows = r.trusts || [];
+        c.count = r.count || 0;
+        c.state = r.state || 'error';
+        c.detail = r.detail || '';
+        c.truncated = !!r.truncated;
+        c.skipped = r.skipped_providers || [];
+      } catch (e) {
+        // A transport failure is its own answer, never an empty list.
+        c.rows = []; c.count = 0; c.state = 'error'; c.detail = e.message || 'The request failed.';
+        c.truncated = false; c.skipped = [];
+      }
+      c.loading = false;
+      c.loaded = true;
+    },
+
+    kindLabel(k) {
+      return { iam_role: 'IAM role', app_registration: 'App registration',
+               managed_identity: 'Managed identity', pool_provider: 'Pool provider',
+               service_account: 'Service account' }[k] || k;
+    },
+    cloudLabel(c) { return { aws: 'AWS', azure: 'Azure', gcp: 'GCP' }[c] || c; },
+    platformLabel(p) { return { github: 'GitHub Actions', gitlab: 'GitLab' }[p] || p; },
+    breadthLabel(b) {
+      return { any: 'Any repository', owner: 'Whole organisation', repo: 'Any branch',
+               custom: 'Judge by hand', narrow: 'One branch or environment' }[b] || b;
+    },
+  };
+}
+</script>
+{% endblock %}

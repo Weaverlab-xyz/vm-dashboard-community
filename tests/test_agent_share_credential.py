@@ -20,9 +20,9 @@ import os
 import sys
 import tempfile
 import types
+from _agent_src import load_agent  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_AGENT = os.path.join(_ROOT, "runners", "agent", "agent.py")
 _SEALING = os.path.join(_ROOT, "web_dashboard", "services", "agent_sealing.py")
 
 
@@ -34,7 +34,7 @@ def _load(name, path):
 
 
 try:
-    agent = _load("agent_runner_share", _AGENT)
+    agent = load_agent("agent_runner_share")
     sealing = _load("agent_sealing_share", _SEALING)
 except ModuleNotFoundError as exc:  # pragma: no cover — deps missing
     try:

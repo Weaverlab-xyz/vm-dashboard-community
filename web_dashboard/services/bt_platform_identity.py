@@ -56,6 +56,7 @@ PRODUCTS = {
     "ps": "oauth",
     "epml": "pat",
     "entitle": "token",
+    "insights": "pat",
 }
 
 DEFAULT_GATEWAY = "https://api.beyondtrust.io"
@@ -73,6 +74,7 @@ _LABELS = {
     "ps": "Password Safe",
     "epml": "EPM-L",
     "entitle": "Entitle",
+    "insights": "Identity Security Insights",
 }
 
 
@@ -118,7 +120,7 @@ def site_id() -> str:
     The fallbacks are there because an install that set up either product
     before this panel existed already told us its site.
     """
-    for key in ("bt_platform_site_id", "wlc_site_id", "epml_site_id"):
+    for key in ("bt_platform_site_id", "wlc_site_id", "epml_site_id", "insights_site_id"):
         val = _sanitize_site_id(_cfg(key))
         if val:
             return val

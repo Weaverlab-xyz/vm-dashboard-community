@@ -44,6 +44,20 @@ mirrors HPKE's ``kem_context = enc || pkRm``; deriving from ``shared`` by itself
 classic omission and it loses the cryptographic binding between a ciphertext and the
 recipient it was built for.
 
+Version 2: the same promise against a quantum computer
+------------------------------------------------------
+X25519 alone fails retroactively: a proxy's recording of a v1 exchange opens the day a
+large quantum computer exists. v2 is RFC 9180 HPKE as ``cryptography`` implements it, with
+the hybrid KEM ML-KEM-768 + X25519, so both have to be broken. Its single-shot API takes no
+AAD, so the same context goes into ``info`` instead (:func:`seal_context`), where a wrong
+value derives a different key and fails the tag just as firmly.
+
+The recipient's key says which version to use: 32 bytes is v1, 1216 is v2. That is not the
+``alg`` mistake described below, because the agent's signature covers the key. The agent
+sends a v2 key only when the SIGNED job envelope lists version 2 (``SEAL_VERSIONS``), so an
+older peer on either side still works and nothing in between can strip v2. A private key
+opens only its own version. docs/design/post-quantum.md has the wider plan.
+
 Pure and stdlib-only apart from ``cryptography``, like its sibling, so it is testable
 with no FastAPI, no database and no network.
 """
@@ -53,7 +67,8 @@ import base64
 import json
 import os
 
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes, hpke, serialization
+from cryptography.hazmat.primitives.asymmetric import mlkem
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey, X25519PublicKey,
 )
@@ -81,6 +96,17 @@ SEAL_INFO = b"vm-dashboard/agent-secret-seal/v1"
 # twice under one derived key gets catastrophic nonce reuse with no signal. Random 96-bit
 # nonces degrade gracefully instead, and sixteen base64 characters is a fair price.
 NONCE_BYTES = 12
+
+# v2. Listed in every signed job envelope, so an agent knows this dashboard can seal it.
+SEAL_VERSION_PQ = 2
+SEAL_VERSIONS = (SEAL_VERSION, SEAL_VERSION_PQ)
+SEAL_ALG_PQ = "HPKE-MLKEM768-X25519-HKDF-SHA256-AES256GCM"
+SEAL_INFO_PQ = b"vm-dashboard/agent-secret-seal/v2"
+
+_MLKEM_PUBLIC_BYTES = 1184
+_MLKEM_SEED_BYTES = 64
+_PQ_PUBLIC_BYTES = _MLKEM_PUBLIC_BYTES + 32    # ML-KEM-768 key, then the X25519 key
+_PQ_PRIVATE_BYTES = _MLKEM_SEED_BYTES + 32     # ML-KEM seed, then the X25519 key
 
 _KEY_BYTES = 32          # X25519 raw public and private keys are both 32 bytes
 _DERIVED_KEY_BYTES = 32  # AES-256
@@ -150,10 +176,24 @@ def seal_aad(*, agent_id: str, audience: str, epk: str, job_id: str, ref: str) -
     })
 
 
+def seal_context(*, agent_id: str, audience: str, job_id: str, ref: str) -> bytes:
+    """What a v2 seal is bound to: :func:`seal_aad`'s fields, passed as HPKE's ``info``.
+
+    No ``epk``: HPKE already binds its encapsulated key. The same rule applies as for the
+    AAD — neither side transmits this, both rebuild it."""
+    return SEAL_INFO_PQ + b"\n" + serialize({
+        "agent_id": str(agent_id),
+        "aud": str(audience),
+        "job_id": str(job_id),
+        "ref": str(ref),
+        "v": SEAL_VERSION_PQ,
+    })
+
+
 def seal_host_key(host: str) -> str:
     """One address, one binding, however it was typed.
 
-    Byte-identical to ``runners/agent/agent.py::seal_host_key``, and re-stated here rather
+    Byte-identical to ``runners/agent/dashboard_agent/__init__.py::seal_host_key``, and re-stated here rather
     than shared for the same reason :func:`serialize` is — the agent is a standalone file
     that cannot import from this package. A parity test pins the two.
 
@@ -190,7 +230,7 @@ def bundle_ref(*, run_kind: str, transport: str, host: str, port) -> str:
 def k8s_ref(*, host: str, port) -> str:
     """The AAD ``ref`` for an ``agent_k8s`` bundle — a cluster-admin kubeconfig — bound to
     the cluster's API endpoint, as :func:`bundle_ref` binds a run bundle to its target.
-    Mirrored in runners/agent/agent.py::k8s_ref; a parity test pins the two."""
+    Mirrored in runners/agent/dashboard_agent/__init__.py::k8s_ref; a parity test pins the two."""
     try:
         port = int(port)
     except (TypeError, ValueError):
@@ -218,20 +258,46 @@ def generate_reply_keypair() -> tuple[str, str]:
             base64.b64encode(raw_public).decode("ascii"))
 
 
-def _raw_key(value: str, label: str) -> bytes:
-    """Decode a base64 raw 32-byte key, or raise ``SealError`` naming the field."""
+def generate_reply_keypair_pq() -> tuple[str, str]:
+    """A fresh v2 keypair: base64 of the ML-KEM half followed by the X25519 half."""
+    kem, dh = mlkem.MLKEM768PrivateKey.generate(), X25519PrivateKey.generate()
+    return (base64.b64encode(kem.private_bytes_raw() + dh.private_bytes_raw()).decode("ascii"),
+            base64.b64encode(kem.public_key().public_bytes_raw()
+                             + dh.public_key().public_bytes_raw()).decode("ascii"))
+
+
+def _suite() -> hpke.Suite:
+    return hpke.Suite(hpke.KEM.MLKEM768_X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
+
+
+def _pq_public(raw: bytes) -> hpke.MLKEM768X25519PublicKey:
     try:
-        raw = base64.b64decode(str(value or "").encode("ascii"), validate=True)
+        return hpke.MLKEM768X25519PublicKey(
+            mlkem.MLKEM768PublicKey.from_public_bytes(raw[:_MLKEM_PUBLIC_BYTES]),
+            X25519PublicKey.from_public_bytes(raw[_MLKEM_PUBLIC_BYTES:]))
+    except Exception as exc:  # noqa: BLE001
+        raise SealError("reply key is not a usable ML-KEM-768 + X25519 public key") from exc
+
+
+def _b64_raw(value: str, label: str) -> bytes:
+    try:
+        return base64.b64decode(str(value or "").encode("ascii"), validate=True)
     except Exception as exc:  # noqa: BLE001 — one answer for every malformed encoding
         raise SealError(f"{label} is not valid base64") from exc
+
+
+def _raw_key(value: str, label: str) -> bytes:
+    """Decode a base64 raw 32-byte key, or raise ``SealError`` naming the field."""
+    raw = _b64_raw(value, label)
     if len(raw) != _KEY_BYTES:
         raise SealError(
             f"{label} is {len(raw)} bytes, not {_KEY_BYTES} — not an X25519 key")
     return raw
 
 
-def check_reply_key(reply_key_b64: str) -> None:
-    """Raise ``SealError`` unless this is a usable X25519 public key.
+def check_reply_key(reply_key_b64: str, *, require_pq: bool = False) -> None:
+    """Raise ``SealError`` unless this is a usable public key for v1 or v2 — or for v2
+    alone with ``require_pq`` (the operator's ``dashboard_secrets_require_pq``).
 
     Exists so a caller can refuse a malformed request *before* doing the expensive,
     side-effectful work of obtaining the credential. That ordering matters more than it
@@ -239,7 +305,16 @@ def check_reply_key(reply_key_b64: str) -> None:
     is then checked in and — by default — rotated on release, so answering a request that
     could never be sealed anyway would let a caller burn checkouts and rotations at will.
     """
+    raw = _b64_raw(reply_key_b64, "reply key")
+    if len(raw) == _PQ_PUBLIC_BYTES:
+        _pq_public(raw)
+        return
     raw = _raw_key(reply_key_b64, "reply key")
+    if require_pq:
+        raise SealError(
+            "this dashboard releases credentials only under post-quantum sealing, and the "
+            "caller offered an X25519-only key — update the agent to 2.19 or later (for a "
+            "cloud runner, its image needs cryptography 48 or later)")
     try:
         X25519PublicKey.from_public_bytes(raw)
     except Exception as exc:  # noqa: BLE001
@@ -272,6 +347,13 @@ def seal(reply_key_b64: str, secret: str, *, agent_id: str, audience: str,
     added later without a version bump forcing every deployed agent to upgrade in
     lockstep.
     """
+    raw = _b64_raw(reply_key_b64, "reply key")
+    if len(raw) == _PQ_PUBLIC_BYTES:
+        sealed = _suite().encrypt(
+            serialize({"secret": str(secret)}), _pq_public(raw),
+            seal_context(agent_id=agent_id, audience=audience, job_id=job_id, ref=ref))
+        return {"v": SEAL_VERSION_PQ, "alg": SEAL_ALG_PQ,
+                "ct": base64.b64encode(sealed).decode("ascii")}
     recipient_raw = _raw_key(reply_key_b64, "reply key")
     try:
         recipient = X25519PublicKey.from_public_bytes(recipient_raw)
@@ -319,6 +401,9 @@ def open_sealed(private_b64: str, envelope: dict, *, agent_id: str, audience: st
     """
     if not isinstance(envelope, dict):
         raise SealError("sealed envelope is not an object")
+    if len(_b64_raw(private_b64, "reply private key")) == _PQ_PRIVATE_BYTES:
+        return _open_pq(private_b64, envelope, agent_id=agent_id, audience=audience,
+                        job_id=job_id, ref=ref)
     if envelope.get("v") != SEAL_VERSION:
         raise SealError(
             f"sealed envelope is version {envelope.get('v')!r}, "
@@ -357,7 +442,34 @@ def open_sealed(private_b64: str, envelope: dict, *, agent_id: str, audience: st
         raise SealError(
             "the sealed credential did not authenticate — it was sealed to a different "
             "key, or for a different agent, job or connection") from exc
+    return _payload_secret(plaintext)
 
+
+def _open_pq(private_b64: str, envelope: dict, *, agent_id: str, audience: str,
+             job_id: str, ref: str) -> str:
+    """The v2 half of :func:`open_sealed`. Reached by the PRIVATE key's type, never by what
+    the envelope says it is, so a v1 answer to a v2 key is refused rather than accepted."""
+    if envelope.get("v") != SEAL_VERSION_PQ or envelope.get("alg") != SEAL_ALG_PQ:
+        raise SealError(
+            f"sealed envelope is version {envelope.get('v')!r} ({envelope.get('alg')!r}), "
+            f"but this key only opens version {SEAL_VERSION_PQ} ({SEAL_ALG_PQ})")
+    raw = _b64_raw(private_b64, "reply private key")
+    ciphertext = _b64_field(envelope, "ct")
+    try:
+        private = hpke.MLKEM768X25519PrivateKey(
+            mlkem.MLKEM768PrivateKey.from_seed_bytes(raw[:_MLKEM_SEED_BYTES]),
+            X25519PrivateKey.from_private_bytes(raw[_MLKEM_SEED_BYTES:]))
+        plaintext = _suite().decrypt(
+            ciphertext, private,
+            seal_context(agent_id=agent_id, audience=audience, job_id=job_id, ref=ref))
+    except Exception as exc:  # noqa: BLE001
+        raise SealError(
+            "the sealed credential did not authenticate — it was sealed to a different "
+            "key, or for a different agent, job or connection") from exc
+    return _payload_secret(plaintext)
+
+
+def _payload_secret(plaintext: bytes) -> str:
     try:
         payload = json.loads(plaintext.decode("utf-8"))
     except Exception as exc:  # noqa: BLE001

@@ -11,6 +11,9 @@ capability; this folder describes which of the two instances that capability bel
 | **demo** | running my own estate — deploying cloud VMs, building images, standing up clusters and databases, whether to operate them or to show them to people | [Demo profile](demo/README.md) |
 | **pov** | running proof-of-value sandboxes for customer evaluations, each wired into the customer's own BeyondTrust tenant | [POV profile](pov/README.md) |
 
+To see which privileged-access capabilities each profile tells, and where the gaps are,
+read the [PAM capability matrix](capability-matrix.md).
+
 If you are not sure, you are on `demo`: it is the default, and what every existing install
 already is.
 
@@ -74,7 +77,7 @@ Two properties worth knowing:
 | Cloud VMs, images, Packer, promote | yes | — |
 | On-prem hypervisors (Proxmox, vSphere, Hyper-V, Nutanix, XCP-ng) | yes | — |
 | Cloud databases, Kubernetes, containers, cloud functions | yes | — |
-| Virtual desktops, EPM-L, cost reporting | yes | — |
+| Virtual desktops, EPM-L, cost reporting, the Insights preview (this install's own site) | yes | — |
 | The AWS / Azure / GCP / OCI consoles and Images | yes | — |
 | Role focus (personas): the lens, the wizard step, the RBAC field | yes | — |
 | POV environments | — | yes |

@@ -1,0 +1,42 @@
+# Join one of a POV's Windows servers to the POV's own domain.
+# Target: a member server, over WinRM HTTP (5985), from the POV's control-node agent.
+# Queued by services/pov_domain.py, never by hand.
+#
+# Required (bound by the job, never typed):
+#   pov_dom_domain:    the domain's DNS name
+#   pov_dom_dns:       the domain controller's address, which becomes this server's DNS server
+#   pov_dom_user:      the POV's domain admin, as user@domain
+#   pov_dom_password:  its password (secret)
+#
+# Points the server at the controller FIRST, because the join looks the domain up by name, then
+# joins and reboots. Idempotent: a server already in the domain changes nothing. It never
+# removes a server from a domain and only ever uses the POV's own domain admin.
+- name: Point this server at the POV's domain controller and join the domain
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: winrm
+  tasks:
+    - name: Fail early on a missing or odd input
+      ansible.builtin.assert:
+        that:
+          - pov_dom_domain is defined and pov_dom_domain is match('^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$')
+          - pov_dom_dns is defined and pov_dom_dns is match('^[0-9]{1,3}(\.[0-9]{1,3}){3}$')
+          - pov_dom_user is defined and pov_dom_user | length > 0
+          - pov_dom_password is defined and pov_dom_password | length > 0
+        fail_msg: The job must bind the domain, the controller's address and the domain admin's login.
+
+    - name: Use the domain controller for DNS
+      ansible.windows.win_dns_client:
+        adapter_names: "*"
+        dns_servers:
+          - "{{ pov_dom_dns }}"
+
+    - name: Join the domain and reboot
+      microsoft.ad.membership:
+        dns_domain_name: "{{ pov_dom_domain }}"
+        domain_admin_user: "{{ pov_dom_user }}"
+        domain_admin_password: "{{ pov_dom_password }}"
+        state: domain
+        reboot: true
+      no_log: true              # carries the domain admin's password

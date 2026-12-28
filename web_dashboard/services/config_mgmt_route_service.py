@@ -208,7 +208,7 @@ class ConfigRouteError(Exception):
 
 
 # Ranges every agent denies outright, whatever its policy.yaml says — mirroring
-# `_DEFAULT_DENY` in runners/agent/agent.py, which is re-added unconditionally at policy
+# `_DEFAULT_DENY` in runners/agent/dashboard_agent/__init__.py, which is re-added unconditionally at policy
 # load so that even `ansible.targets: 0.0.0.0/0` cannot reach them. A route for one of
 # these can only ever produce jobs that fail on the agent's own gate, so it is refused
 # here rather than accepted and left to disappoint later.

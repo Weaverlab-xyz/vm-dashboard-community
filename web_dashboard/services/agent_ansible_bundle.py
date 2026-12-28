@@ -251,7 +251,10 @@ def _remote_fetch_playbook(asset: str) -> str:
 # asset string can never reach the filesystem beyond it.
 _BUILTIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin_playbooks")
 BUILTIN_PLAYBOOKS = ("ad-join-computer", "ad-ensure-groups", "ad-dc-health",
-                     "pov-windows-functional-account")
+                     "pov-windows-functional-account",
+                     "pov-vendor-account-windows", "pov-vendor-account-linux",
+                     "pov-ad-accounts", "pov-ad-local-admin",
+                     "pov-dc-promote", "pov-domain-join", "pov-epml-activate")
 
 
 def builtin_playbook(asset: str) -> str:
@@ -264,6 +267,61 @@ def builtin_playbook(asset: str) -> str:
         raise BundleError(f"{asset!r} is not a built-in playbook.")
     with open(os.path.join(_BUILTIN_DIR, name + ".yml"), encoding="utf-8") as fh:
         return fh.read()
+
+
+def _epml_target_for(db, meta: dict):
+    """The EPM-L ``Target`` an installation token must be minted from, or ``None``.
+
+    ``None`` means "the install's own site", and is right only for a run that is not a POV's.
+    A token bound to a POV run comes from THAT POV's customer tenant, or the run is refused.
+    Never from this install's own settings: the resolver falls back to them when it is given
+    no target, and for a POV that would register the customer's host against our site and
+    report success.
+    """
+    if meta.get("epml_package_var") and not meta.get("pov_environment_id"):
+        # Package URLs are a POV tenant's. There is no "the install's own" for them.
+        raise BundleError("An EPM-L package can only be bound to a POV run.")
+    wants = meta.get("epml_token_var") or meta.get("epml_package_var")
+    if not (wants and meta.get("pov_environment_id")):
+        return None
+    from . import pov_epml_agent
+    try:
+        return pov_epml_agent.target_for_env(db, str(meta["pov_environment_id"]))
+    except pov_epml_agent.PovEpmlError as exc:
+        raise BundleError(str(exc)) from None
+
+
+def _epmw_enrollment(db, meta: dict):
+    """``(var, msiexec arguments, installation key)`` for an EPM-W install, or ``None``.
+
+    The arguments carry the long-lived installation key. A POV run takes them from THAT POV's
+    tenant or is refused. A run that names no POV is the demo-profile preview's
+    (``POST /api/epmw/install``) and takes them from this install's own ``epmw_*`` settings,
+    only while the ``epmw_enabled`` preview is on: a POV can never reach those.
+    """
+    var = str(meta.get("epmw_enrollment_var") or "")
+    if not var:
+        return None
+    if _RESERVED_VAR.match(var):
+        raise BundleError(f"{var!r} is reserved for Ansible connection configuration.")
+    if not meta.get("pov_environment_id"):
+        from ..config import settings
+        from . import epmw_demo, epmw_service, feature_flags
+        if not feature_flags.enabled("epmw_enabled", settings.epmw_enabled):
+            raise BundleError("An EPM-W install outside a POV needs the EPM for Windows "
+                              "preview turned on in Settings.")
+        try:
+            arguments, install_key = epmw_demo.enrollment()
+        except epmw_service.EpmwError as exc:
+            raise BundleError(str(exc)) from None
+        return var, arguments, install_key
+    from . import pov_epmw_agent
+    try:
+        arguments, install_key = pov_epmw_agent.enrollment_for_env(
+            db, str(meta["pov_environment_id"]))
+    except pov_epmw_agent.PovEpmwError as exc:
+        raise BundleError(str(exc)) from None
+    return var, arguments, install_key
 
 
 async def build(db, *, job, agent) -> tuple:
@@ -318,6 +376,9 @@ async def build(db, *, job, agent) -> tuple:
     # remote worker's would. The name hint is the VM's own name, which matters because a
     # Password Safe managed system is as often onboarded by NAME as by address.
     cloud = meta.get("cloud") if meta.get("cloud_deploy_job_id") else ""
+
+    epml_target = _epml_target_for(db, meta)
+
     try:
         creds = await ansible_credentials.resolve(
             db,
@@ -325,6 +386,7 @@ async def build(db, *, job, agent) -> tuple:
             secret_become_source=meta.get("secret_become_source"),
             secret_ssh_key_source=meta.get("secret_ssh_key_source"),
             epml_token_var=meta.get("epml_token_var"),
+            epml_target=epml_target,
             managed_account=meta.get("managed_account"),
             managed_become=meta.get("managed_become"),
             target=target, cloud=cloud or "",
@@ -333,6 +395,29 @@ async def build(db, *, job, agent) -> tuple:
         raise BundleError(str(exc)) from exc
 
     scrub = [v for v in creds.scrub if v]
+
+    # The POV tenant's installable packages, for a run that installs the agent. The URLs are
+    # pre-signed bearer links, so they join the scrub set exactly as the token does.
+    package_vars = {}
+    if meta.get("epml_package_var"):
+        from . import pov_epml_agent
+        try:
+            candidates = await pov_epml_agent.package_candidates(epml_target)
+        except pov_epml_agent.PovEpmlError as exc:
+            raise BundleError(str(exc)) from None
+        package_vars[meta["epml_package_var"]] = candidates
+        scrub.extend(c["link"] for c in candidates)
+
+    # An EPM for Windows install: the MSI arguments, built from THIS POV's tenant. They carry
+    # the long-lived installation key, so the key and the whole string are scrubbed, and a
+    # run with no POV (or a tenant missing a field) is refused rather than defaulted.
+    enrollment = _epmw_enrollment(db, meta)
+    if enrollment:
+        var, arguments, install_key = enrollment
+        package_vars[var] = arguments
+        # The install task carries the key in its arguments: censor it, not only scrub it.
+        package_vars[ansible_local_service.WINPKG_NO_LOG_VAR] = True
+        scrub.extend([arguments, install_key])
 
     # A routed cloud VM with no key named on the run: the keypair it was BUILT with, else
     # the cloud's Ansible key — the same rule, in the same function, as the remote worker
@@ -360,6 +445,8 @@ async def build(db, *, job, agent) -> tuple:
     # resolver merged into extra_vars for the inline runners. Those go in typed fields below,
     # so `ansible_*` stays absent from everything this module sends.
     extra_vars = dict(meta.get("extra_vars") or {})
+    extra_vars.update({n: v for n, v in package_vars.items()
+                       if not _RESERVED_VAR.match(str(n))})
     for name, value in (creds.extra_vars or {}).items():
         if not _RESERVED_VAR.match(str(name)):
             extra_vars[name] = value

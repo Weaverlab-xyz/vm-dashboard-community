@@ -17,7 +17,7 @@ dev to prod, a laptop to a hosted deployment, or a rebuild after a host dies.
 
 The obvious approach does not work, and it does not tell you so.
 
-Every value in the `app_config` table is Fernet-encrypted with a key derived
+Every value in the `app_config` table is encrypted with a key derived
 from `JWT_SECRET_KEY`. Two instances have different JWT keys — the onboard
 script generates one per deployment — so a `pg_dump` of that table restores as
 ciphertext the target cannot read.

@@ -102,9 +102,14 @@ async def resolve_managed_ref(db, ref: dict, target: str, cloud: str,
     return found
 
 
+# A POV run's token is minted moments before the play uses it, so it gets the shortest life
+# the API allows: a leak into a place the scrub set missed is then a smaller thing.
+POV_TOKEN_MINUTES = 30
+
+
 async def resolve(db, *, secret_vars=None, secret_become_source: str = "",
                   secret_ssh_key_source: str = "", epml_token_var: str = "",
-                  managed_account=None, managed_become=None,
+                  epml_target=None, managed_account=None, managed_become=None,
                   target: str = "", cloud: str = "",
                   name_hint: str = "") -> ResolvedCredentials:
     """Turn a run's credential refs into values, once, just-in-time.
@@ -144,7 +149,12 @@ async def resolve(db, *, secret_vars=None, secret_become_source: str = "",
     if epml_token_var:
         from . import epml_service
         try:
-            token = await epml_service.get_installation_token()
+            # `epml_target` is a POV tenant's. It is passed explicitly, never inferred, so
+            # a POV run can only ever mint from its own customer's site -- and a caller
+            # that has none leaves it None and gets the install's own, as before.
+            token = await epml_service.get_installation_token(
+                POV_TOKEN_MINUTES if epml_target is not None else 480,
+                target=epml_target)
         except epml_service.EpmlError as exc:
             raise CredentialError(f"EPM-L token request failed: {exc}") from exc
         out.extra_vars[epml_token_var] = token

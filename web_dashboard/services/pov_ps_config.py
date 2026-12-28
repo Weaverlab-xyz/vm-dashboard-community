@@ -31,7 +31,9 @@ Two things follow, and they are the whole module:
     watching a rule onboard the discovered systems, and use case 18 is that again after
     two guests and a batch of AD users arrive. Neither needs a rule created.
 
-**Nothing here writes to the customer's tenant.** The read is a read and the process
+(The few things the API CAN create live in ``pov_ps_bootstrap``, behind a button.)
+
+**Nothing in this module writes to the customer's tenant.** The read is a read and the process
 re-runs a rule the customer already made, which is what makes both safe to put behind a
 button on a POV somebody else configured.
 """
@@ -42,7 +44,7 @@ import logging
 from sqlalchemy.orm import Session
 
 from ..database import PovEnvironment
-from . import bt_tenant_service, ps_api_service
+from . import bt_tenant_service, pov_ps_setup_steps, ps_api_service
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +129,7 @@ def _state_for(probe: dict, expect: int) -> str:
     return "ok" if found >= expect else "short"
 
 
-async def read(db: Session, env: PovEnvironment) -> dict:
+async def read(db: Session, env: PovEnvironment, setup: dict | None = None) -> dict:
     """The readiness payload the POV page's panel reads. One signed-in pass.
 
     Never raises for a collection — see ``ps_api_service.read_config_inventory``. It DOES
@@ -141,7 +143,8 @@ async def read(db: Session, env: PovEnvironment) -> dict:
         return {"tenant": tenant.name, "reachable": False,
                 "detail": inventory.get("detail") or "the tenant could not be reached",
                 "items": [], "unverifiable": [
-                    {"step": s, "detail": d} for s, d in UNVERIFIABLE]}
+                    {"step": s, "detail": d} for s, d in UNVERIFIABLE],
+                "ladder": pov_ps_setup_steps.describe([], pov_ps_setup_steps.ticks(env), setup)}
 
     items = []
     for key, step, expect, remedy in _ITEMS:
@@ -163,6 +166,8 @@ async def read(db: Session, env: PovEnvironment) -> dict:
         "detail": "",
         "items": items,
         "unverifiable": [{"step": s, "detail": d} for s, d in UNVERIFIABLE],
+        # The numbered, persistent view of the same read -- see pov_ps_setup_steps.
+        "ladder": pov_ps_setup_steps.describe(items, pov_ps_setup_steps.ticks(env), setup),
     }
 
 

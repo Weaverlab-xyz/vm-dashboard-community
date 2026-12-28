@@ -1,6 +1,6 @@
 """The contract between the dashboard and the agent container.
 
-``runners/agent/agent.py`` ships and versions independently of the dashboard — it is a
+``runners/agent/dashboard_agent/__init__.py`` ships and versions independently of the dashboard — it is a
 separate image with its own build context, exactly like ``runners/promote/entrypoint.py``
 — so it vendors its own copy of the request canonicalization instead of importing
 ``web_dashboard.services.agent_signing``.
@@ -26,18 +26,20 @@ Runs under pytest, or standalone:
     python tests/test_agent_runner_contract.py
 """
 import ast
+import base64
 import contextlib
 import importlib.util
 import os
 import re
 import stat
 import sys
+import types
 
 import yaml
+from _agent_src import PACKAGE, load_agent, agent_source, agent_tree  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _EXAMPLES = os.path.join(_ROOT, "examples", "remote-agent")
-_AGENT = os.path.join(_ROOT, "runners", "agent", "agent.py")
 _SIGNING = os.path.join(_ROOT, "web_dashboard", "services", "agent_signing.py")
 _SEALING = os.path.join(_ROOT, "web_dashboard", "services", "agent_sealing.py")
 _SERVICE = os.path.join(_ROOT, "web_dashboard", "services", "agent_service.py")
@@ -58,7 +60,7 @@ def _load(name, path):
 
 
 try:
-    agent = _load("agent_runner", _AGENT)
+    agent = load_agent("agent_runner")
     signing = _load("agent_signing", _SIGNING)
     sealing = _load("agent_sealing", _SEALING)
 except Exception as exc:  # pragma: no cover — deps missing
@@ -119,6 +121,72 @@ def test_seal_aad_is_byte_identical():
         assert agent.seal_aad(**kwargs) == sealing.seal_aad(**kwargs), kwargs
 
 
+def test_v2_seals_match_and_downgrades_are_refused():
+    assert (agent.SEAL_VERSION_PQ, agent.SEAL_ALG_PQ, agent.SEAL_INFO_PQ) == (
+        sealing.SEAL_VERSION_PQ, sealing.SEAL_ALG_PQ, sealing.SEAL_INFO_PQ)
+    ctx = dict(agent_id="ag", audience="https://d", job_id="j", ref="r")
+    assert agent.seal_context(**ctx) == sealing.seal_context(**ctx)
+    private, public = agent.generate_reply_keypair_pq()
+    sealing.check_reply_key(public, require_pq=True)
+    envelope = sealing.seal(public, "vCenter!Adm1n", **ctx)
+    assert agent.open_sealed(private, envelope, **ctx) == "vCenter!Adm1n"
+    v1 = sealing.seal(agent.generate_reply_keypair()[1], "x", **ctx)
+    for bad_env, bad_ctx in ((envelope, {**ctx, "ref": "other"}), (v1, ctx)):
+        try:
+            agent.open_sealed(private, bad_env, **bad_ctx)
+        except agent.SealError:
+            continue
+        raise AssertionError("the agent opened a v2 seal it should have refused")
+
+
+def test_the_agent_offers_v2_only_when_the_signed_envelope_says_so():
+    """The hint is read after the signature check and per job; an older dashboard, which
+    sends no hint, would refuse a v2 key."""
+    dash_private, dash_public = signing.generate_keypair()
+    private, _ = signing.generate_keypair()
+    client = agent.Dashboard("https://d")
+    client.identity = agent.Identity("ag", private, dash_public, "https://d")
+
+    def lease(job_id, *, tamper=False, **extra):
+        job = {"job_id": job_id, "job_type": "agent_discover", "agent_id": "ag",
+               "audience": "https://d", "payload": {}, **extra}
+        signature = signing.sign_envelope(dash_private, job)
+        if tamper:
+            job.pop("seal_versions")
+
+        class Resp:
+            status_code = 200
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"job": job, "signature": signature}
+        client._request = lambda *a, **k: Resp()
+        return client.lease()
+
+    def key_bytes(job_id):
+        return len(base64.b64decode(client._reply_keypair(job_id)[1]))
+
+    saved = agent.POLICY
+    agent.POLICY = types.SimpleNamespace(job_types=set(), ansible_max_concurrent=1,
+                                         digest="a" * 64)
+    try:
+        lease("new", seal_versions=[1, 2])
+        lease("old")
+        assert key_bytes("new") == 1216 and key_bytes("old") == 32
+        try:
+            lease("stripped", tamper=True, seal_versions=[1, 2])
+        except agent.PolicyRefusal as exc:
+            assert "signature" in str(exc)
+        else:
+            raise AssertionError("ran a job whose seal_versions had been stripped")
+    finally:
+        agent.POLICY = saved
+    client.complete("new", status="completed")
+    assert key_bytes("new") == 32, "a finished job is forgotten"
+
+
 def test_the_dashboard_can_seal_what_the_agent_opens():
     """End to end through both implementations, then each AAD input flipped one at a time.
     This is the assertion that would catch a divergence the constant checks miss."""
@@ -141,18 +209,19 @@ def test_the_dashboard_can_seal_what_the_agent_opens():
 def test_the_agent_never_writes_a_reply_key_to_disk():
     """The whole reason the recipient key is ephemeral: a stolen identity.json must not
     yield a decryption key usable against traffic captured earlier."""
-    src = _read(_AGENT)
-    fn = _function_source_or_empty(src, "job_secret")
+    fn = _function_source_or_empty("job_secret")
     assert fn, "Dashboard.job_secret not found"
     for forbidden in ("open(", "STATE_DIR", "_IDENTITY_FILE", ".save("):
         assert forbidden not in fn, f"job_secret touches {forbidden!r}"
 
 
-def _function_source_or_empty(src, name):
-    tree = ast.parse(src)
-    for node in ast.walk(tree):
+def _function_source_or_empty(name):
+    # Unparsed from the tree of every agent file, not cut out of one file's text: a
+    # function that moved to a sibling module must still be found, or this gate
+    # passes on nothing.
+    for node in ast.walk(agent_tree()):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-            return ast.get_source_segment(src, node) or ""
+            return ast.unparse(node)
     return ""
 
 
@@ -200,7 +269,7 @@ def _declared_routes() -> set:
 
 def _agent_called_paths() -> set:
     """Every literal and f-string path the agent passes to _request()."""
-    tree = ast.parse(_read(_AGENT))
+    tree = agent_tree()
     paths = set()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call)
@@ -250,7 +319,7 @@ def test_the_handler_table_matches_the_servers_allowed_types():
 
 def test_the_agent_reports_its_policy_hash_at_enrolment():
     """The operator's only signal that the file changed under them."""
-    src = _read(_AGENT)
+    src = agent_source()
     assert '"policy_hash"' in src and "POLICY.digest" in src
 
 
@@ -591,14 +660,18 @@ _ALLOWED_THIRD_PARTY = {"requests", "yaml", "cryptography", "smbclient"}
 def test_the_agent_depends_on_almost_nothing():
     """A small dependency set is what keeps this image auditable, and it is also the
     proof that the agent cannot run a playbook: no ansible, no kubectl, no docker."""
-    tree = ast.parse(_read(_AGENT))
+    tree = agent_tree()
     imported = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imported |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             imported.add(node.module.split(".")[0])
-    third_party = imported - set(sys.stdlib_module_names)
+    # The package's own modules reach it as `import dashboard_agent as _az` (a moved module
+    # binds the package itself; see tests/test_service_split.py). That is the agent importing
+    # itself, not a dependency, and it is the ONE first-party name: anything else that is not
+    # stdlib is still a new dependency, however local it looks.
+    third_party = imported - set(sys.stdlib_module_names) - {PACKAGE}
     assert third_party <= _ALLOWED_THIRD_PARTY, (
         f"new third-party dependency in the agent: "
         f"{sorted(third_party - _ALLOWED_THIRD_PARTY)}")

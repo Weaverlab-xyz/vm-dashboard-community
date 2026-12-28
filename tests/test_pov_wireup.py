@@ -577,8 +577,12 @@ def test_a_windows_vm_gets_an_rdp_jump():
     finally:
         _restore(original)
     assert fake.calls[0][0] == "rdp"
+    # Password Safe is the only vault: no Vault account is requested from PRA, even if the
+    # provisioner were to return one, and none is recorded on the row.
+    sent = fake.calls[0][1]
+    assert not sent.get("vault_account_name") and not sent.get("admin_password")
     db.refresh(vm)
-    assert vm.pra_jump_id == "202" and vm.vault_account_id == "303"
+    assert vm.pra_jump_id == "202" and not vm.vault_account_id
     db.close()
 
 

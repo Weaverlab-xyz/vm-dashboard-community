@@ -1,0 +1,57 @@
+{# The Privileged access summary strip: one cell per section that is on, filled by the
+   section once it has read.
+
+   Each cell: the section's high-severity finding count (or Not read), how many findings
+   were not checked, and, with Entitle on, how many of the section's standing admins
+   Insights rates risky (by email, through Entitle). "Standing" is each section's own
+   rule: Entra's permanent, not-activated privileged assignments with no Entitle grant;
+   AWS's admin users with no Entitle grant; GCP's standing members. Nothing here reads
+   anything: the sections pass what they already hold. #}
+
+{% macro summary() -%}
+<div x-data x-show="$store.paSummary.list().length" x-cloak
+     class="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+  <template x-for="e in $store.paSummary.list()" :key="e.key">
+    <a :href="'#' + e.anchor" class="block bg-white border border-gray-200 rounded-lg px-4 py-3 hover:bg-gray-50">
+      <span class="block text-sm font-semibold text-gray-800" x-text="e.label"></span>
+      <span x-show="e.state !== 'ok'" class="block text-xs text-amber-800"
+            x-text="'Not read' + (e.detail ? ': ' + e.detail : '')"></span>
+      <span x-show="e.state === 'ok'" class="block text-xs"
+            :class="e.high ? 'text-red-700 font-medium' : 'text-gray-500'"
+            x-text="e.high ? e.high + ' high-severity finding' + (e.high === 1 ? '' : 's') : 'No high-severity findings'"></span>
+      <span x-show="e.state === 'ok' && e.unchecked" class="block text-xs text-gray-500"
+            x-text="e.unchecked + ' not checked'"></span>
+      {% if entitle_privileged_enabled %}
+      <span x-show="e.state === 'ok' && $store.paSummary.riskKnown(e)" class="block text-xs"
+            :class="$store.paSummary.risky(e) ? 'text-red-700 font-medium' : 'text-gray-500'"
+            x-text="$store.paSummary.risky(e) + ' of ' + (e.standing || []).length + ' standing admins rated risky'"></span>
+      {% endif %}
+    </a>
+  </template>
+</div>
+<script>
+document.addEventListener('alpine:init', () => {
+  Alpine.store('paSummary', {
+    entries: {},
+    // Cells in page order, whatever order the sections finish in.
+    order: ['entra', 'aws', 'gcp', 'entitle'],
+    set(key, entry) { this.entries = { ...this.entries, [key]: { key, ...entry } }; },
+    list() {
+      const rank = k => { const i = this.order.indexOf(k.split(':')[0]); return i < 0 ? 99 : i; };
+      return Object.values(this.entries).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+    },
+    // A section's standing list is null when it was not read: then no count is shown.
+    riskKnown(e) {
+      const r = Alpine.store('entitleRisk');
+      return Array.isArray(e.standing) && !!r && r.state === 'ok';
+    },
+    risky(e) {
+      const r = Alpine.store('entitleRisk');
+      if (!r || !Array.isArray(e.standing)) return 0;
+      return e.standing.filter(addrs => r.of(...addrs)).length;
+    },
+    high(findings) { return (findings || []).filter(f => f.severity === 'high').length; },
+  });
+});
+</script>
+{%- endmacro %}

@@ -16,18 +16,15 @@ Runs under pytest, or standalone:  python tests/test_agent_sibling_runner.py
 """
 import ast
 import errno
-import importlib.util
 import json
 import os
 import sys
+from _agent_src import load_agent, agent_tree  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
 
 try:
-    _spec = importlib.util.spec_from_file_location("agent_runner_sib", _PATH)
-    agent = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(agent)
+    agent = load_agent("agent_runner_sib")
 except Exception as exc:  # noqa: BLE001
     print(f"SKIP: {exc}")
     sys.exit(0)
@@ -158,8 +155,7 @@ def test_the_host_cpu_count_is_read_from_the_engine_not_the_interpreter():
     would make it under-report a host the sibling could have used more of. NCPU is the
     daemon's own view of the machine, which is also the number the daemon validates
     against."""
-    with open(_PATH, encoding="utf-8") as fh:
-        src = ast.parse(fh.read())
+    src = agent_tree()
     fn = next(n for n in ast.walk(src)
               if isinstance(n, ast.FunctionDef) and n.name == "_host_ncpu")
     # The DOCSTRING is dropped before dumping: it names `os.cpu_count()` in order to say
@@ -428,8 +424,7 @@ def test_esxi_satisfies_a_vsphere_job_but_not_the_reverse():
 def test_the_agent_still_imports_no_execution_machinery():
     """The socket is a capability, not a licence to grow one. The supervisor must stay
     inert: no subprocess, no docker SDK, no shell."""
-    with open(_PATH, encoding="utf-8") as fh:
-        tree = ast.parse(fh.read())
+    tree = agent_tree()
     imported = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

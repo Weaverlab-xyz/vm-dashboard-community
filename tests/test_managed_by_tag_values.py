@@ -12,11 +12,14 @@ dashboard scope — that was the bug behind the SSM interface VPC endpoints (~$7
 being missing from `/costs`. So there is exactly ONE place in the service layer that may
 legitimately write ``dashboard-sandbox``, and this test pins it.
 
-Pure text inspection — no imports, so it runs without any cloud SDK or app dependency.
+Pure text inspection — no app imports (only the tests' _service_src reader), so it runs
+without any cloud SDK or app dependency.
 Runs under pytest, or standalone:  python tests/test_managed_by_tag_values.py
 """
 import os
 import re
+
+from _service_src import service_source
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _SERVICES = os.path.join(_ROOT, "web_dashboard", "services")
@@ -28,7 +31,7 @@ _SERVICES = os.path.join(_ROOT, "web_dashboard", "services")
 # whole sandbox teardown with DependencyViolation. Security groups are free and never
 # appear in Cost Explorer, so leaving it costs no cost attribution.
 _ALLOWED = {
-    "aws_service.py": 1,   # _ensure_ssm_vpce_security_group_sync
+    "aws_ssm.py": 1,   # _ensure_ssm_vpce_security_group_sync (split out of aws_service.py)
 }
 
 # Matches a boto3-style tag dict writing the sandbox value, e.g.
@@ -87,11 +90,9 @@ def test_ssm_vpc_endpoint_itself_is_dashboard_scoped():
     """The endpoint BILLS (~$7/mo each) and the dashboard owns its lifecycle, so it must
     carry vm-dashboard. rollback.sh sweeps endpoints by vpc-id, not by tag, so this does
     not affect teardown."""
-    path = os.path.join(_SERVICES, "aws_service.py")
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+    src = service_source("aws_service")   # aws_service.py and the modules split out of it
     fn = src.split("def _create_ssm_endpoint_sync", 1)
-    assert len(fn) == 2, "_create_ssm_endpoint_sync not found in aws_service.py"
+    assert len(fn) == 2, "_create_ssm_endpoint_sync not found in aws_service or its split modules"
     body = fn[1].split("\ndef ", 1)[0]
     assert '"vm-dashboard"' in body, (
         "_create_ssm_endpoint_sync must tag the endpoint managed-by=vm-dashboard so its "

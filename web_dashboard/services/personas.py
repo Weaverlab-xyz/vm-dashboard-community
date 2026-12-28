@@ -114,15 +114,26 @@ _FLAG_LABELS = {
     "cloud_database_enabled": "Cloud databases",
     "directories_enabled": "Directories",
     "cloud_functions_enabled": "Cloud functions",
+    "credential_gateway_enabled": "Credential Gateway",
     "cert_lab_enabled": "Certificate Lab",
     "spire_lab_enabled": "SPIRE Lab",
     "mcp_server_enabled": "MCP Server",
     "agentcell_enabled": "Agent Demo Cell",
+    "insights_enabled": "Identity Security Insights",
+    "epmw_enabled": "EPM for Windows",
+    "pipeline_trust_enabled": "CI/CD workload identity",
+    "identity_center_enabled": "IAM Identity Center",
+    "entra_governance_enabled": "Entra privileged access",
+    "aws_privileged_access_enabled": "AWS privileged access",
+    "gcp_privileged_access_enabled": "GCP privileged access",
+    "entitle_privileged_enabled": "Entitle requestable access",
+    "insights_privileged_enabled": "Insights on Privileged access",
     "netcell_enabled": "Network Demo Cell",
     "k8s_management_enabled": "Kubernetes",
     "portainer_enabled": "Portainer",
     "cost_explorer_enabled": "Cost reporting",
     "cloud_unmanaged_discovery_enabled": "Discover unmanaged cloud VMs",
+    "cloud_identity_discovery_enabled": "Discover cloud access keys",
     "vm_spend_cap_enabled": "VM spend caps",
     "vm_suspend_schedule_enabled": "VM suspend schedules",
     "remote_agents_enabled": "Remote agents",
@@ -424,6 +435,18 @@ _DEVOPS = Persona(
             requires_flags=("workload_credentials_enabled", "spire_lab_enabled"),
         ),
         UseCase(
+            id="devops-credential-gateway",
+            title="A pipeline that calls Terraform Cloud and GitHub without holding their tokens",
+            summary="Put a Credential Gateway in front of the pipeline: it fetches the "
+                    "provider token itself and injects it into the call, so the build "
+                    "never sees a secret — and a caller outside its allowed repo or "
+                    "namespace is refused.",
+            target="/credential-gateway",
+            minutes=15,
+            docs="cloud-services/credential-gateway",
+            requires_flags=("credential_gateway_enabled",),
+        ),
+        UseCase(
             id="devops-function-secret",
             title="A serverless function that fetches its secret at cold start",
             summary="Deploy a cloud function with no environment secret, and show it pull "
@@ -547,6 +570,53 @@ _ITOPS = Persona(
             requires_flags=("epml_enabled",),
         ),
         UseCase(
+            id="itops-epm-activate-fleet",
+            title="Activate the endpoint agent across a fleet with a fresh token",
+            summary="Roll Endpoint Privilege Management onto a set of hosts in one run: a "
+                    "short-lived installation token is minted when the run starts, handed "
+                    "to the playbook and scrubbed from the output — nothing expired is "
+                    "baked into an image and nothing usable is left in the job record.",
+            target="/config-mgmt",
+            minutes=10,
+            docs="beyondtrust/epml",
+            requires_flags=("epml_enabled", "ansible_enabled"),
+        ),
+        UseCase(
+            id="itops-epm-package-sync",
+            title="Serve the endpoint agent from your own storage",
+            summary="Pull the current agent packages from BeyondTrust into your own asset "
+                    "store with one call, so hosts that cannot reach the internet still "
+                    "install the version you approved.",
+            target="/settings",
+            minutes=6,
+            docs="beyondtrust/epml",
+            requires_flags=("epml_enabled",),
+        ),
+        UseCase(
+            id="itops-epmw-endpoint-estate",
+            title="See the Windows endpoint estate and what the agent just did",
+            summary="The Windows computers and policies of the configured Endpoint "
+                    "Privilege Management instance, and its recent events with the "
+                    "application, user and Workstyle behind each, so the "
+                    "conversation about taking local admin away starts from real endpoints.",
+            target="/epmw",
+            minutes=6,
+            docs="preview/epmw",
+            requires_flags=("epmw_enabled",),
+        ),
+        UseCase(
+            id="itops-epmw-install-agent",
+            title="Put the endpoint agent on a Windows machine, enrolled",
+            summary="Pick a synced Windows VM and the agent installer from your own "
+                    "storage and queue the install. The installation key is applied at "
+                    "dispatch and never shown, stored on the job or printed in the "
+                    "output; the machine appears under Computers once it enrolls.",
+            target="/epmw#install",
+            minutes=8,
+            docs="preview/epmw",
+            requires_flags=("epmw_enabled", "ansible_enabled"),
+        ),
+        UseCase(
             id="itops-vdi-support",
             title="Support a user on a virtual desktop, recorded",
             summary="Stand up a virtual desktop and join the user's session to help them "
@@ -565,6 +635,18 @@ _ITOPS = Persona(
             minutes=8,
             docs="beyondtrust/password-safe",
             requires_flags=("password_safe_enabled", "vmware_enabled"),
+        ),
+        UseCase(
+            id="itops-windows-local-admin",
+            title="Local administrator on a Windows server, for an hour",
+            summary="Request local admin or RDP on a domain-joined server through "
+                    "Entitle's Active Directory integration, which applies it with Group "
+                    "Policy and takes it back when the grant ends — no standing admin "
+                    "group on the server.",
+            target="/directories",
+            minutes=12,
+            docs="beyondtrust/entitle/windows-local-admin",
+            requires_flags=("directories_enabled", "entitle_enabled"),
         ),
         UseCase(
             id="itops-agent-power",
@@ -745,6 +827,19 @@ _DBA = Persona(
             requires_flags=("cloud_database_enabled", "pra_enabled"),
         ),
         UseCase(
+            id="dba-import-discovered-databases",
+            title="Start from the databases Password Safe already found",
+            summary="Password Safe's own discovery scan already knows each database's "
+                    "platform, port and requestable accounts. Import the ones you pick "
+                    "and they appear here with nothing typed in. It only reads: "
+                    "nothing in Password Safe changes, and the scan itself is run in "
+                    "the Password Safe console beforehand.",
+            target="/databases",
+            minutes=8,
+            docs="cloud-services/databases/import",
+            requires_flags=("cloud_database_enabled", "password_safe_enabled"),
+        ),
+        UseCase(
             id="dba-service-account-token",
             title="Rotate the token a service uses to reach the database",
             summary="The non-human identity nobody rotates because nobody is sure what "
@@ -754,6 +849,19 @@ _DBA = Persona(
             minutes=12,
             docs="design/k8s-sa-token-rotation",
             requires_flags=("k8s_management_enabled", "password_safe_enabled"),
+        ),
+        UseCase(
+            id="dba-sqlserver-sysadmin-jit",
+            title="Temporary sysadmin on a SQL Server",
+            summary="Managed SQL Server cannot grant sysadmin, so Entitle's SQL Server "
+                    "connector is off for it. One click runs a SQL Server the dashboard "
+                    "owns and registers it, so a login with sysadmin exists only for the "
+                    "grant.",
+            target="/containers#portainer",
+            minutes=12,
+            docs="beyondtrust/entitle/sqlserver",
+            requires_flags=("portainer_enabled", "entitle_enabled",
+                            "entitle_registration_enabled"),
         ),
     ),
 )
@@ -810,6 +918,28 @@ _SECURITY = Persona(
             requires_flags=("notifications_enabled",),
         ),
         UseCase(
+            id="security-siem-audit-forward",
+            title="Send the audit trail to the SIEM",
+            summary="Forward selected audit entries to a signed webhook as they are written, "
+                    "each carrying its sequence number and hash so the SIEM can recheck "
+                    "the chain from its own copy.",
+            target="/settings",
+            minutes=8,
+            docs="admin/notifications",
+            requires_flags=("notifications_enabled",),
+        ),
+        UseCase(
+            id="security-change-approval-ticket",
+            title="Raise a ticket when a change needs approval",
+            summary="A change that cannot run until a second person approves it posts to the "
+                    "customer's ticket queue, with the job and the approval link in the "
+                    "payload — the request lands where approvers already look.",
+            target="/settings",
+            minutes=8,
+            docs="admin/notifications",
+            requires_flags=("notifications_enabled",),
+        ),
+        UseCase(
             id="security-no-orphans",
             title="Nothing privileged outlives its purpose",
             summary="Every resource carries an expiry, and the ones that pass it are "
@@ -818,6 +948,112 @@ _SECURITY = Persona(
             minutes=6,
             docs="operations/auto-delete-timer",
             requires_flags=("resource_expiry_enabled",),
+        ),
+        UseCase(
+            id="security-identity-threats",
+            title="Identity threats, in one queue",
+            summary="The detections BeyondTrust Insights has raised against the site's "
+                    "identities, worst-privileged first, with each one's status — the ITDR "
+                    "view an analyst triages from instead of three consoles.",
+            target="/insights#detections",
+            minutes=8,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
+        ),
+        UseCase(
+            id="security-explain-the-finding",
+            title="Ask why a finding matters, in plain language",
+            summary="Pick a posture recommendation and have Insights explain it — what is "
+                    "wrong, who it affects and what to change — streamed as it is written. "
+                    "Needs AI explanations enabled on the Insights site.",
+            target="/insights#recommendations",
+            minutes=6,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
+        ),
+        UseCase(
+            id="security-live-terminate",
+            title="Watch a session live, then end it",
+            summary="Open a session onto something this dashboard built, watch it from the "
+                    "PRA console as it happens and terminate it from there. Narrated in "
+                    "the PRA console: the dashboard builds the jump item and does not "
+                    "drive live sessions.",
+            target="/inventory",
+            minutes=8,
+            docs="beyondtrust/privileged-remote-access",
+            requires_flags=("pra_enabled",),
+        ),
+        UseCase(
+            id="security-find-the-command",
+            title="Find the one thing that was run, in the recording",
+            summary="Start from a change on a machine and work back to the session and "
+                    "the moment in its recording. Narrated in the PRA console, on a "
+                    "session run earlier in the demo.",
+            target="/inventory",
+            minutes=10,
+            docs="beyondtrust/privileged-remote-access",
+            requires_flags=("pra_enabled",),
+        ),
+        UseCase(
+            id="security-epmw-allow-an-application",
+            title="Let one blocked application run, with a record",
+            summary="Take an application the endpoint agent just stopped, add it to the "
+                    "one policy the API account is scoped to, and assign the new revision "
+                    "to a named computer group. Both groups are chosen and confirmed "
+                    "first, only allow-listed groups are offered, and the change is "
+                    "audited whether or not it succeeds.",
+            target="/epmw#apply",
+            minutes=8,
+            docs="preview/epmw",
+            requires_flags=("epmw_enabled",),
+        ),
+        UseCase(
+            id="security-entra-standing-privilege",
+            title="Find the standing admin rights in Entra",
+            summary="List who holds an Entra directory role permanently rather than "
+                    "through PIM, which Conditional Access policies only report, and "
+                    "which enforced policies leave out a break-glass account, read-only "
+                    "from a registered directory.",
+            target="/privileged-access",
+            minutes=6,
+            docs="preview/entra-governance",
+            requires_flags=("entra_governance_enabled", "directories_enabled"),
+        ),
+        UseCase(
+            id="security-aws-standing-admin",
+            title="Find who can become an AWS administrator",
+            summary="List the IAM roles that grant admin, who each trust policy lets "
+                    "assume them and whether MFA is required, and the IAM users who hold "
+                    "admin all the time, read-only from the dashboard's AWS account.",
+            target="/privileged-access",
+            minutes=6,
+            docs="preview/aws-privileged-access",
+            requires_flags=("aws_privileged_access_enabled",),
+            requires_clouds=("aws",),
+        ),
+        UseCase(
+            id="security-gcp-standing-admin",
+            title="Find who can become a GCP project administrator",
+            summary="List who holds Owner, Editor or an IAM admin role on the dashboard's "
+                    "GCP project all the time, which admin service accounts can be acted "
+                    "as and by whom, and what Privileged Access Manager makes eligible, "
+                    "read-only.",
+            target="/privileged-access",
+            minutes=6,
+            docs="preview/gcp-privileged-access",
+            requires_flags=("gcp_privileged_access_enabled",),
+            requires_clouds=("gcp",),
+        ),
+        UseCase(
+            id="security-entitle-requestable",
+            title="See what cloud admin can be requested through Entitle",
+            summary="List the AWS, Azure and GCP roles people can request through Entitle, "
+                    "the workflow approving each, and what Entitle's policies grant without "
+                    "a request, read-only.",
+            target="/privileged-access",
+            minutes=5,
+            docs="preview/entitle-requestable",
+            requires_flags=("entitle_privileged_enabled",),
         ),
     ),
 )
@@ -886,6 +1122,43 @@ _SRE = Persona(
             minutes=12,
             docs="cloud-services/rancher",
             requires_flags=("k8s_management_enabled", "pra_enabled"),
+        ),
+        UseCase(
+            id="sre-rancher-jit",
+            title="Rancher access that is gone when the grant is",
+            summary="Request access to the Rancher console through Entitle and get an "
+                    "account for the length of the grant, removed on revoke — the "
+                    "management plane for every cluster, with nobody holding it "
+                    "permanently.",
+            target="/containers#rancher",
+            minutes=12,
+            docs="cloud-services/rancher/entitle",
+            requires_flags=("k8s_management_enabled", "entitle_enabled",
+                            "entitle_registration_enabled"),
+        ),
+        UseCase(
+            id="sre-portainer-jit",
+            title="A Portainer account that exists only for the grant",
+            summary="Portainer has no Entitle connector, so a deployed adapter mints a "
+                    "team membership when access is approved and removes it on revoke — "
+                    "the way to put a tool with no integration under just-in-time access.",
+            target="/containers#portainer",
+            minutes=12,
+            docs="cloud-services/portainer/entitle",
+            requires_flags=("portainer_enabled", "entitle_enabled",
+                            "cloud_functions_enabled"),
+        ),
+        UseCase(
+            id="sre-grafana-jit",
+            title="Grafana deployed for Entitle to govern",
+            summary="One click deploys Grafana on a Portainer host and registers it in "
+                    "Entitle with a generated admin login, so access to dashboards is "
+                    "requested and approved there and removed with the grant.",
+            target="/containers#portainer",
+            minutes=10,
+            docs="beyondtrust/entitle/grafana",
+            requires_flags=("portainer_enabled", "entitle_enabled",
+                            "entitle_registration_enabled"),
         ),
     ),
 )
@@ -1240,6 +1513,39 @@ _IAMOPS = Persona(
             docs="beyondtrust/entitle/dashboard-permissions",
             requires_flags=("entitle_user_jit_enabled",),
         ),
+        UseCase(
+            id="iamops-entra-admin-role-jit",
+            title="An Entra administrative role for an hour",
+            summary="Request Security Reader, or another Entra directory role, in Entitle "
+                    "and have it assigned when approved and removed when the grant ends — "
+                    "a role on the directory itself, with no standing assignment.",
+            target="/directories",
+            minutes=10,
+            docs="beyondtrust/entitle/entra-admin-roles",
+            requires_flags=("directories_enabled", "entitle_enabled"),
+        ),
+        UseCase(
+            id="iamops-privilege-gap",
+            title="Who holds more privilege than they were ever granted",
+            summary="Identities ranked by true privilege beside what each is granted "
+                    "directly — the gap is access reached through other identities and "
+                    "groups, which no one assigned and no access review lists.",
+            target="/insights#identities",
+            minutes=8,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
+        ),
+        UseCase(
+            id="iamops-path-to-privilege",
+            title="The path to privilege nobody drew",
+            summary="Show the chains that lead an ordinary identity to a privileged one — "
+                    "lateral movement, escalation, a hop across providers — each with its "
+                    "steps, so the fix is to remove one link rather than guess.",
+            target="/insights#paths",
+            minutes=10,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
+        ),
     ),
 )
 
@@ -1308,6 +1614,17 @@ _IDARCH = Persona(
             target="/audit",
             minutes=6,
             docs="admin/audit-log",
+        ),
+        UseCase(
+            id="idarch-posture",
+            title="Posture recommendations for the identity plane",
+            summary="Insights' recommendations grouped by theme — excessive access, hygiene, "
+                    "misconfiguration — so the architecture review starts from what is "
+                    "actually wrong on this site rather than from a framework.",
+            target="/insights#recommendations",
+            minutes=8,
+            docs="preview/insights",
+            requires_flags=("insights_enabled",),
         ),
     ),
 )

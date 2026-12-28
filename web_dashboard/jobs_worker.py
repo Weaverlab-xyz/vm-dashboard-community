@@ -64,8 +64,8 @@ HANDLED_TYPES = (
     "clouddb_provision", "clouddb_decommission", "clouddb_entitle_register",
     "clouddb_power",
     "pov_env_provision", "pov_env_destroy", "pov_env_power", "pov_env_broker",
-    "pov_env_wireup", "pov_env_jump_group_move", "pov_template_build",
-    "pov_env_reconcile", "pov_env_add_vms", "pov_env_ready_check", "pov_env_seed",
+    "pov_env_wireup", "pov_env_ad_accounts", "pov_env_domain", "pov_env_jump_group_move",
+    "pov_template_build", "pov_env_reconcile", "pov_env_add_vms", "pov_env_ready_check", "pov_env_seed",
     "clouddb_ps_register",
     "cloudfn_deploy", "cloudfn_update", "cloudfn_decommission",
     "cloudfn_entitle_register",
@@ -77,7 +77,7 @@ HANDLED_TYPES = (
     "spirelab_provision", "spirelab_decommission", "spirelab_k8s_link",
     "spirelab_ps_register", "spirelab_jwt_bundle", "spirelab_upgrade", "spirelab_federate",
     "spirelab_attr_probe",
-    "workload_k8s_token", "workload_cloud_credential",
+    "workload_k8s_token", "workload_cloud_credential", "pipeline_role",
     "ansible_cloud_run", "ansible_local", "epml_sync",
     "windows_arc_join", "windows_hybrid_check",
     "vdesktop_pool_provision", "vdesktop_pool_teardown",
@@ -108,6 +108,9 @@ HANDLED_TYPES = (
     # anything could claim it, and materialises recurring schedules. The app's loop only
     # ENQUEUES one — see services/schedule_sweeper.
     "schedule_sweep",
+    # Onboards one customer tenant by launching a one-shot browser container in ACI and
+    # deleting it when it exits (services/tenant_robot_service).
+    "tenant_robot",
 )
 
 # ── Concurrency tiers ─────────────────────────────────────────────────────────
@@ -215,6 +218,12 @@ MEDIUM_TYPES = (
     # ot_cell_deploy's shape, and the tier that admits a local terraform process without
     # granting it light-tier concurrency.
     "pov_env_wireup",
+    # Queues Ansible runs on the control node and calls Password Safe's REST API; no local
+    # process, same tier as the wire-up it follows.
+    "pov_env_ad_accounts",
+    # Queues the promote and join plays and calls Password Safe's REST API: the same shape
+    # as the accounts run it ends by handing to, only longer (a promotion reboots a guest).
+    "pov_env_domain",
     # Same shape, one step longer: a destroy and a create per VM against the same
     # appliance, for a POV moving its jump items into an Asset Group of its own.
     "pov_env_jump_group_move",
@@ -289,6 +298,9 @@ LIGHT_TYPES = (
     # speculatively — if the issuance count ever climbs faster than the button is pressed,
     # job_service's retry path is the first place to look.
     "workload_cloud_credential",
+    # A handful of IAM calls (create or tag-check, attach or detach, delete) and a row
+    # update. No local process, no terraform, no children.
+    "pipeline_role",
     # One metadata write, then up to fourteen minutes of polling our own agent row for an
     # enrolment that happens in the APP process. Nothing local, nothing streamed -- and
     # tiering it heavier would let one POV's enrolment wait block another POV's provision.
@@ -304,6 +316,9 @@ LIGHT_TYPES = (
     # A handful of Password Safe request/check-in round trips in one session. No local
     # process, no streamed output, and pressed minutes before a call.
     "pov_env_seed",
+    # Creates an ACI group, then sleeps and polls it until the container exits (a few
+    # minutes, 15 at most). No local process and nothing streamed: the waiting is all of it.
+    "tenant_robot",
 )
 
 # At most ONE in flight per type, whatever the tier allows. These write DEPLOYMENT-global
@@ -346,6 +361,9 @@ SINGLETON_TYPES = frozenset((
     # how a real alert starts getting ignored.
     "schedule_sweep",
     "epml_sync",
+    # Every run signs in as the ONE shared Pathfinder account, and two sessions of one account
+    # race each other (the tenant robot's queue claim says the same at the API).
+    "tenant_robot",
 ))
 
 _TIER_TYPES = (("heavy", HEAVY_TYPES), ("medium", MEDIUM_TYPES), ("light", LIGHT_TYPES))
@@ -577,12 +595,12 @@ async def _dispatch(job_id: str, job_type: str, meta: dict) -> None:
             from .services import portainer_adapter_service
             await portainer_adapter_service.run_job(db, job_id=job_id, meta=meta)
         elif job_type in ("pov_env_provision", "pov_env_destroy", "pov_env_power",
-                          "pov_env_broker", "pov_env_wireup",
-                          "pov_env_jump_group_move", "pov_template_build",
+                          "pov_env_broker", "pov_env_wireup", "pov_env_ad_accounts",
+                          "pov_env_domain", "pov_env_jump_group_move", "pov_template_build",
                           "pov_env_reconcile", "pov_env_add_vms",
                           "pov_env_ready_check", "pov_env_seed"):
-            from .services import (pov_broker, pov_env_service, pov_ready,
-                                   pov_reconcile, pov_seed, pov_template_builder,
+            from .services import (pov_ad_accounts, pov_broker, pov_domain, pov_env_service,
+                                   pov_ready, pov_reconcile, pov_seed, pov_template_builder,
                                    pov_wireup)
             handler = {
                 "pov_env_provision": pov_env_service.run_env_provision,
@@ -591,6 +609,8 @@ async def _dispatch(job_id: str, job_type: str, meta: dict) -> None:
                 "pov_env_add_vms": pov_env_service.run_env_add_vms,
                 "pov_env_broker": pov_broker.run_env_broker,
                 "pov_env_wireup": pov_wireup.run_env_wireup,
+                "pov_env_ad_accounts": pov_ad_accounts.run_job,
+                "pov_env_domain": pov_domain.run_job,
                 "pov_env_jump_group_move": pov_wireup.run_env_jump_group_move,
                 "pov_template_build": pov_template_builder.run_template_build,
                 "pov_env_reconcile": pov_reconcile.run_reconcile,
@@ -704,6 +724,12 @@ async def _dispatch(job_id: str, job_type: str, meta: dict) -> None:
             await workload_cloud_service.run(
                 db, row_id=meta["row_id"], job_id=job_id,
                 action=meta.get("action", "issue"))
+        elif job_type == "pipeline_role":
+            # Creates or deletes one narrow IAM role for a CI/CD pipeline. The reaper's
+            # teardown arrives here too, as action=destroy.
+            from .services import pipeline_role_service
+            await pipeline_role_service.run(
+                db, row_id=meta["row_id"], job_id=job_id, action=meta.get("action", "create"))
         elif job_type == "workload_k8s_token":
             # One job type with an action, as `k8s_ps_token` does: register applies the
             # workload RBAC and the rotator's, onboards the managed system and rotates
@@ -876,6 +902,11 @@ async def _dispatch(job_id: str, job_type: str, meta: dict) -> None:
             # flag, and a different set of rows.
             from .services import spend_sweeper
             await spend_sweeper.run(db, job_id=job_id, meta=meta)
+        elif job_type == "tenant_robot":
+            # A one-shot ACI browser container that onboards a customer tenant. The service
+            # owns the job lifecycle and deletes the container in its own finally.
+            from .services import tenant_robot_service
+            await tenant_robot_service.run(db, job_id=job_id, meta=meta)
         elif job_type == "schedule_sweep":
             # One change-window pass: mark every scheduled job whose window closed
             # before anything claimed it, and materialise due recurring schedules.

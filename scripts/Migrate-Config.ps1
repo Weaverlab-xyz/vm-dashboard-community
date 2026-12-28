@@ -5,7 +5,7 @@
     in Settings → Notifications.
 
 .DESCRIPTION
-    A pg_dump of app_config does NOT work: values are Fernet-encrypted with a key
+    A pg_dump of app_config does NOT work: values are encrypted with a key
     derived from JWT_SECRET_KEY, so a restore into a second instance yields
     ciphertext it cannot read — and _decrypt swallows the failure, so the app
     serves the ciphertext with no error and no log line. This moves plaintext and

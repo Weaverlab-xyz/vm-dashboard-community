@@ -45,7 +45,15 @@ SECRET_REGISTRY: list = [
     ("pscli_client_secret",       "BeyondTrust ps-cli Client Secret"),
     ("bt_client_secret",          "BeyondTrust Privileged Remote Access Client Secret"),
     ("epml_pat",                  "BeyondTrust EPM-L Personal Access Token"),
+    ("insights_pat",              "BeyondTrust Insights Personal Access Token"),
+    ("epmw_client_secret",        "BeyondTrust EPM for Windows API account client secret"),
+    ("epmw_install_key",          "BeyondTrust EPM for Windows agent installation key"),
+    ("pov_ui_robot_user",         "POV UI robot account (sign-in name)"),
+    ("pov_ui_robot_password",     "POV UI robot account password"),
+    ("pov_ui_robot_totp_secret",  "POV UI robot account TOTP secret"),
     ("wlc_pat",                   "BeyondTrust Workload Credentials PAT"),
+    ("vault_token",               "HashiCorp Vault token"),
+    ("vault_approle_secret_id",   "HashiCorp Vault AppRole secret ID"),
     ("cert_ps_bi_api_key",        "BeyondInsight API Key (Certificate Lab)"),
     ("cert_ps_bi_client_secret",  "BeyondInsight OAuth Client Secret (Certificate Lab)"),
     ("entitle_api_token",         "Entitle API Token"),
@@ -84,6 +92,7 @@ SECRET_KEYS: frozenset = frozenset(k for k, _ in SECRET_REGISTRY) | frozenset({
     "clouddb_ps_gcp_sa_key",
     # Entitle and its adapters
     "entitle_rest_secret", "entitle_atlas_private_key", "atlas_client_secret",
+    "entitle_audit_webhook_secret",
     # managed services the dashboard deploys
     "portainer_pat", "portainer_admin_password",
     "credential_gateway_registry_token", "credential_gateway_wlc_token",
@@ -107,6 +116,7 @@ BACKEND_PREFIXES: dict = {
     "gcp_sm":          "gcp_sm://",
     "bt_secrets_safe": "bt_safe://",
     "wlc":             "wlc://",
+    "vault":           "vault://",
 }
 
 

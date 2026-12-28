@@ -17,7 +17,6 @@ What has to hold, and what each test pins:
 
 Runs under pytest, or standalone:  python tests/test_agent_concurrent_runs.py
 """
-import importlib.util
 import json
 import os
 import sys
@@ -25,14 +24,11 @@ import tempfile
 import textwrap
 import threading
 import time
+from _agent_src import load_agent, agent_source  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_AGENT_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
 
-_spec = importlib.util.spec_from_file_location("agent", _AGENT_PATH)
-agent = importlib.util.module_from_spec(_spec)
-sys.modules["agent"] = agent
-_spec.loader.exec_module(agent)
+agent = load_agent("agent")
 
 _POLICY = """
     job_types: [agent_discover, agent_hypervisor, agent_ansible]
@@ -138,7 +134,7 @@ def test_an_idle_agent_always_leases_so_it_stays_online():
         assert not slots.busy()
     finally:
         _with_policy(_policy("max_concurrent: 2\n"))
-    src = open(_AGENT_PATH, encoding="utf-8").read()
+    src = agent_source()
     loop = src[src.index("slots = JobSlots(POLICY.ansible_max_concurrent)"):]
     loop = loop[:loop.index("slots.drain(")]
     assert "and slots.busy()" in loop, "the main loop skips its lease while idle"

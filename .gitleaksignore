@@ -45,3 +45,7 @@ a9458220ef8fce95afa9bc728a21b44e507e80f4:terraform/credential_gateway/azure_cont
 # Checked 2026-12-08: a made-up Workload Credentials token constant in the Credential Gateway unit
 # tests, asserted to never appear in a rendered config. No real credential.
 a9458220ef8fce95afa9bc728a21b44e507e80f4:tests/test_credential_gateway_service.py:generic-api-key:34
+# Checked 2026-12-10: made-up TOTP strings in the UI robot unit tests (legacy-key fallback test).
+# No real credential.
+248f0c98ff66681abeba5bec4e39c1e106675dee:tests/test_pov_ui_robot.py:generic-api-key:234
+248f0c98ff66681abeba5bec4e39c1e106675dee:tests/test_pov_ui_robot.py:generic-api-key:238

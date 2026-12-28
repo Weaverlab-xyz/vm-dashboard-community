@@ -3,7 +3,7 @@
 docs/design/agent-and-human-identity.md, "Agent → dashboard". An agent bound to a SPIFFE
 ID presents a JWT-SVID (audience = <pinned audience>/api/agent/attest) and a key it just
 made in memory, signed over the SVID. Pinned here, against a real SQLite database and
-the real agent code (runners/agent/agent.py) talking to the real routes:
+the real agent code (runners/agent/dashboard_agent/__init__.py) talking to the real routes:
 
   * the agent's own attest() binds its in-memory key, and that key then signs an
     ordinary lease — the rest of the protocol is untouched;
@@ -17,7 +17,6 @@ the real agent code (runners/agent/agent.py) talking to the real routes:
 Run: python tests/test_agent_spiffe_attest.py   (or under pytest)
 """
 import base64
-import importlib.util
 import json
 import os
 import sys
@@ -59,6 +58,7 @@ from web_dashboard.database import (Base, RemoteAgent, SessionLocal,  # noqa: E4
                                     SpiffeTrustDomain, engine, get_db)
 from web_dashboard.api import agent as agent_api  # noqa: E402
 from web_dashboard.services import agent_service, agent_signing, config_service  # noqa: E402
+from _agent_src import load_agent  # noqa: E402
 
 Base.metadata.create_all(bind=engine)
 
@@ -67,10 +67,7 @@ ATTEST_AUD = AUDIENCE + "/api/agent/attest"
 TD = "dash.test"
 
 # The real agent, loaded the way the other agent tests load it.
-_spec = importlib.util.spec_from_file_location(
-    "agent_runner_attest", os.path.join(_ROOT, "runners", "agent", "agent.py"))
-agent_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(agent_mod)
+agent_mod = load_agent("agent_runner_attest")
 agent_mod.POLICY = SimpleNamespace(digest="b" * 64, job_types=set(),
                                    ansible_max_concurrent=1)
 

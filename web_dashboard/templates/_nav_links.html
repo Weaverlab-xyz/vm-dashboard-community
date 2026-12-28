@@ -161,13 +161,38 @@
 
 {# Desktops is admin-only; with it the only preview page switched on, a non-admin would
    otherwise see a Preview heading over nothing. #}
-{% if vdesktops_enabled or directories_enabled or workload_lab_enabled %}
+{% if vdesktops_enabled or directories_enabled or workload_lab_enabled or insights_enabled or epmw_enabled or pipeline_trust_enabled or identity_center_enabled or privileged_access_enabled %}
 <details class="nav-group" data-nav-group="preview"{% if not (directories_enabled or workload_lab_enabled) %} x-show="$store.auth.isAdmin"{% endif %}>
 <summary class="nav-group-label flex items-center justify-between px-2 py-2 rounded-md text-xs font-semibold uppercase tracking-wider cursor-pointer select-none {{ nav_hover }}">Preview<svg class="nav-group-chevron h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg></summary>
 {% if vdesktops_enabled %}
 <a x-show="$store.auth.isAdmin" data-nav="desktops" href="/desktops"
    class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
    {% if request.url.path.startswith('/desktops') %}{{ nav_active }}{% endif %}">Desktops</a>
+{% endif %}
+{% if insights_enabled %}
+<a x-show="$store.auth.isAdmin" data-nav="insights" href="/insights"
+   class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
+   {% if request.url.path.startswith('/insights') %}{{ nav_active }}{% endif %}">Insights</a>
+{% endif %}
+{% if epmw_enabled %}
+<a x-show="$store.auth.isAdmin" data-nav="epmw" href="/epmw"
+   class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
+   {% if request.url.path.startswith('/epmw') %}{{ nav_active }}{% endif %}">EPM for Windows</a>
+{% endif %}
+{% if pipeline_trust_enabled %}
+<a x-show="$store.auth.isAdmin" data-nav="pipeline_trust" href="/pipeline-trust"
+   class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
+   {% if request.url.path.startswith('/pipeline-trust') %}{{ nav_active }}{% endif %}">CI/CD trust</a>
+{% endif %}
+{% if identity_center_enabled %}
+<a x-show="$store.auth.isAdmin" data-nav="identity_center" href="/identity-center"
+   class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
+   {% if request.url.path.startswith('/identity-center') %}{{ nav_active }}{% endif %}">IAM Identity Center</a>
+{% endif %}
+{% if privileged_access_enabled %}
+<a x-show="$store.auth.isAdmin" data-nav="privileged_access" href="/privileged-access"
+   class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
+   {% if request.url.path.startswith('/privileged-access') %}{{ nav_active }}{% endif %}">Privileged access</a>
 {% endif %}
 {% if directories_enabled %}
 <a data-nav="directories" href="/directories"
@@ -248,6 +273,11 @@
 <a x-show="$store.auth.isAdmin" data-nav="health" href="/health"
    class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
    {% if request.url.path == '/health' %}{{ nav_active }}{% endif %}">Health</a>
+{% if cloud_identity_discovery_enabled %}
+<a x-show="$store.auth.isAdmin" data-nav="identities" href="/identities"
+   class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
+   {% if request.url.path == '/identities' %}{{ nav_active }}{% endif %}">Cloud credentials</a>
+{% endif %}
 <a x-show="$store.auth.can('audit', 'read')" data-nav="audit" href="/audit"
    class="px-2 py-2 rounded-md text-sm font-medium {{ nav_hover }}
    {% if request.url.path.startswith('/audit') %}{{ nav_active }}{% endif %}">Audit</a>

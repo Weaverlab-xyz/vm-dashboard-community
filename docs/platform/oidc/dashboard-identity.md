@@ -2,7 +2,7 @@
 
 > **Audience:** operator · **Profile:** `both` · **Read this when:** you want the dashboard to authenticate to a cloud with a short-lived token from its own SPIRE server instead of a stored key, or you are checking why a token file is missing or refused.
 
-Part of [OIDC and single sign-on](../oidc.md). The dashboard publishes an OIDC issuer of its own, and AWS, Azure, GCP, k3s and BeyondTrust Workload Credentials can trust the short-lived tokens it signs instead of a stored key. The tokens come from the same SPIRE server that [attests remote agents](../spiffe/remote-agents/spire-attestation.md); the server itself is on [SPIFFE and SPIRE](../spiffe.md).
+Part of [OIDC and single sign-on](../oidc.md). The dashboard publishes an OIDC issuer of its own, and AWS, Azure, GCP, k3s, BeyondTrust Workload Credentials and HashiCorp Vault can trust the short-lived tokens it signs instead of a stored key. The tokens come from the same SPIRE server that [attests remote agents](../spiffe/remote-agents/spire-attestation.md); the server itself is on [SPIFFE and SPIRE](../spiffe.md).
 
 **This is the recommended way for the dashboard to reach a cloud**, in place of a stored
 access key, client secret or service-account key; why, and what to pair it with so the
@@ -32,6 +32,7 @@ identity** ticked, the app keeps one token file per audience you tick:
 | Azure | `/run/spiffe-tokens/azure.jwt` | `api://AzureADTokenExchange` |
 | GCP | `/run/spiffe-tokens/gcp.jwt` | the workload identity provider's full resource name, as entered |
 | Workload Credentials | `/run/spiffe-tokens/wlc.jwt` | the identity audience under Settings → Workload Credentials |
+| HashiCorp Vault | `/run/spiffe-tokens/vault.jwt` | the JWT audience on the Vault panel, else the Vault address |
 
 Every token is for `spiffe://<trust domain>/dashboard`, lives fifteen minutes, and is
 re-minted at half that. The files sit on a memory-only volume: written by the app, readable
@@ -230,6 +231,18 @@ rest on the SPIRE server's signing key. Whoever controls the app can mint the to
 same exposure. [Protect the SPIRE server's CA key](#protect-the-spire-servers-ca-key)
 applies with more force here.
 
+### HashiCorp Vault
+
+Vault's **JWT auth method** can trust this issuer too. The dashboard then signs in to Vault
+with `vault.jwt` instead of a stored token or AppRole secret ID. That makes it the keyless
+option for [HashiCorp Vault (preview)](../../preview/vault.md#keyless-sign-in-the-dashboards-spiffe-identity),
+which has the steps. Unlike the clouds, Vault is usually on your own network, so the issuer
+only has to be reachable from Vault; a private CA is passed as `oidc_discovery_ca_pem`.
+
+**Not yet run against Vault with the dashboard's real SPIRE server.** The sign-in was run
+against Vault 2.2.2 with a token signed by a test key and published the same way (a discovery
+document and its keys); the minting is the path the other audiences already use.
+
 ## Pin the subject, never the trust domain
 
 Remote agents and service-account workloads share the dashboard's trust domain. A trust
@@ -306,6 +319,7 @@ identity**, beside the SPIRE server's own settings: see
 | GCP workload identity provider | `dashboard_spiffe_aud_gcp` | blank | The provider's full resource name, which is also the token's `aud`; blank keeps no `gcp.jwt` |
 | GCP service account to impersonate | `gcp_federation_service_account` | blank | Optional: impersonate this service account after the STS exchange, instead of granting the federated principal directly |
 | Workload Credentials | `dashboard_spiffe_aud_wlc` | off | Keeps `wlc.jwt` for the identity audience set under Settings → Workload Credentials |
+| HashiCorp Vault | `dashboard_spiffe_aud_vault` | off | Keeps `vault.jwt` for the JWT audience on the HashiCorp Vault panel (blank: the Vault address) |
 
 The k3s side is per cluster: **Trusts dashboard identity?** on the cluster, described
 [above](#on-prem-k3s).

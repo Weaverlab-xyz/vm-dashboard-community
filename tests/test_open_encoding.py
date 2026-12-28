@@ -21,7 +21,7 @@ All 27 sites across 12 files in ``tests/`` were fixed; this is the part that sto
 ``tests/test_no_redefined_names.py`` — the sweep test IS the guard.
 
 For a while that guard swept ``tests/`` and ``web_dashboard/`` and not ``runners/``, and
-that gap cost the real thing rather than a flaky test. ``runners/agent/agent.py`` read its
+that gap cost the real thing rather than a flaky test. ``runners/agent/dashboard_agent/__init__.py`` read its
 one-time enrolment code with a bare ``open(ENROLLMENT_CODE_FILE)``, so on a Windows agent
 host both failure modes above landed at once: a file written by PowerShell 5.1 — UTF-16,
 which is what ``>`` and ``Out-File`` produce by default — killed the container outright on
@@ -41,7 +41,7 @@ Three exclusions, without which the check is wrong rather than merely noisy:
     treated as text, deliberately — it cannot be proven binary, so it has to say so.
   * **``os.open``.** A raw file descriptor, which takes no ``encoding`` at any mode.
     Matching ``ast.Attribute`` with ``attr == "open"`` sweeps it up as a false positive;
-    there is a real one in ``Identity.save()`` in ``runners/agent/agent.py``, opening the
+    there is a real one in ``Identity.save()`` in ``runners/agent/dashboard_agent/__init__.py``, opening the
     identity file 0600 from the start. Other attribute opens are in scope on purpose:
     ``Path.open`` takes ``encoding`` and needs it just as much.
   * **``tarfile.open``.** This one *does* take an ``encoding``, which is why it cannot be

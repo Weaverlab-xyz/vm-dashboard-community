@@ -44,14 +44,25 @@ class BTTenantError(Exception):
     """A refusal an operator can act on, not a stack trace."""
 
 
-# The three BeyondTrust surfaces a POV is wired into. Kept as a tuple in the codebase's
+# The BeyondTrust surfaces a POV is wired into. Kept as a tuple in the codebase's
 # existing `VALID_*` idiom rather than an enum, because every other registry here is one.
-VALID_KINDS = ("pra", "password_safe", "entitle")
+#
+# `insights` is the odd one out: nothing is wired into it. It is the customer's own
+# Identity Security Insights site, read-only, so a POV "includes" it by having a tenant and
+# there is no wire-up step behind it.
+# `epmw` is the customer's own EPM for Windows instance, reached with an OAuth API
+# account (client id + secret), not a PAT. Since slice 2 a POV holds one
+# (`pov_environments.epmw_tenant_id`), read-only; installing the agent and editing
+# application groups are later slices (`docs/design/epm-windows.md`).
+VALID_KINDS = ("pra", "password_safe", "entitle", "insights", "epml", "epmw")
 
 LABELS = {
     "pra": "Privileged Remote Access",
     "password_safe": "Password Safe",
     "entitle": "Entitle",
+    "insights": "Identity Security Insights",
+    "epml": "Endpoint Privilege Management for Linux",
+    "epmw": "Endpoint Privilege Management for Windows",
 }
 
 # Non-secret per-kind extras allowed in `options`. Closed and pinned by a test, for the
@@ -93,6 +104,22 @@ OPTION_KEYS = {
     # in and nothing consumes is worse than an absent one, because it reads as configured.
     # Re-add it here only together with a caller that does `tenant.option(...)`.
     "entitle": ("owner_id", "workflow_id", "agent_token_name", "ssh_sudo_user"),
+    # The Pathfinder site UUID the Insights API is addressed by
+    # (`{base_url}/sites/<site_id>/insights`). A name inside THAT customer's Pathfinder, so
+    # it belongs on the tenant rather than in Settings. The credential is a Personal Access
+    # Token in the secret field: a customer's site cannot trust THIS install's workload
+    # identity, which is why the demo page's identity mode has no equivalent here.
+    "insights": ("site_id",),
+    # Same shape as Insights: the Pathfinder site UUID the EPM-L gateway is addressed by
+    # (`{base_url}/site/<site_id>/epm/linux`), and a Personal Access Token in the secret.
+    "epml": ("site_id",),
+    # The enrollment properties the agent MSI takes (`msiexec TENANTID= INSTALLATIONID=
+    # GROUPID= SERVICEURI=`). None is a secret; the installation KEY is the tenant's second
+    # encrypted column. `service_uri` defaults to the instance URL when blank.
+    # `policy_id` and `assignable_groups` switch the policy write on (slice 4): the one policy
+    # the API account is scoped to, and the computer group ids a revision may be assigned to.
+    "epmw": ("tenant_id", "installation_id", "group_id", "service_uri", "policy_id",
+             "assignable_groups"),
 }
 
 # Kinds whose credentials can be checked without side effects. PRA and Password Safe both
@@ -106,7 +133,11 @@ OPTION_KEYS = {
 # reporting green for a token that does not work. So the UI shows no Verify for it and
 # says why, which is the same "degrade visibly" rule ``lab_platforms.CAPABILITIES``
 # follows. ``tests/test_bt_tenants.py`` pins this against what the verifier implements.
-VERIFIABLE_KINDS = ("pra", "password_safe")
+#
+# Insights IS verifiable, unlike Entitle, because the one read the client makes
+# (`GET /v1/identities?page_size=1`) proves the site, the token and the product at once and
+# changes nothing.
+VERIFIABLE_KINDS = ("pra", "password_safe", "insights", "epml", "epmw")
 
 # What a blank option resolves to at READ time (`Tenant.option`), so a stored row stays
 # blank and a later change of default reaches existing tenants. A POV's Password Safe
@@ -131,6 +162,13 @@ OPTION_LABELS = {
     "workflow_id": "Workflow id",
     "agent_token_name": "Agent token name",
     "ssh_sudo_user": "SSH sudo user",
+    "site_id": "Pathfinder site ID",
+    "tenant_id": "Tenant ID (agent installer)",
+    "installation_id": "Installation ID (agent installer)",
+    "group_id": "Computer group ID (agent installer)",
+    "service_uri": "Service URI (agent installer)",
+    "policy_id": "Policy ID (the one policy to edit)",
+    "assignable_groups": "Assignable computer group IDs",
 }
 
 # What a blank field MEANS, for the options where blank is a real choice rather than an
@@ -142,6 +180,14 @@ OPTION_LABELS = {
 # no hint reads as a required field naming something that, on a fresh POV tenant, does not
 # exist yet — which is a question this form should answer rather than provoke.
 OPTION_HINTS = {
+    # EPM for Windows: only needed to install an agent, not to read the instance.
+    "tenant_id": "From the computer group's installation settings in the EPM console. "
+                 "Only needed to install an agent.",
+    "service_uri": "Leave blank to use the instance URL above.",
+    "policy_id": "Leave blank and the POV cannot edit a policy. The API account should be "
+                 "scoped to this one policy.",
+    "assignable_groups": "Comma-separated computer group IDs a policy revision may be "
+                         "assigned to. Blank turns policy editing off.",
     "workgroup": "Leave blank for \"Default Workgroup\", which is what a POV tenant "
                  "uses. Named, it must already exist in the tenant.",
     "linux_functional_account": "Leave blank and each POV creates its own, from the "
@@ -159,6 +205,9 @@ OPTION_HINTS = {
     # portal, slug or email-domain-allow-list endpoint at all — Portal Settings are a
     # /login screen. So this is a link an SE pastes in once, and nothing here creates or
     # checks it. Without this sentence somebody will try to wire it up.
+    "site_id": "The site UUID, shown under Insights → Insights Configuration → API or in "
+               "Pathfinder Administration → Sites. It grants no access by itself; the "
+               "Personal Access Token goes in the secret field and must belong to this site.",
     "vendor_portal_url": "Only shown, never configured — the PRA API cannot create a "
                          "self-registration portal. Paste the one you built in /login.",
 }
@@ -187,6 +236,12 @@ REQUIRED_OPTIONS = {
     # an Entitle tenant without them is unusable rather than merely incomplete, and the
     # row is where that should be visible.
     "entitle": ("owner_id", "workflow_id"),
+    # Without a site id there is no URL to call.
+    "insights": ("site_id",),
+    "epml": ("site_id",),
+    # Not required to REGISTER: reading the instance needs only the API account. The install
+    # refuses, naming what is missing, which is where it matters.
+    "epmw": (),
 }
 
 # Options still accepted and still read, but no longer offered on the register form.
@@ -224,6 +279,10 @@ class Tenant:
     client_id: str
     secret: str
     options: dict = field(default_factory=dict)
+    # The EPM-W installation key, already decrypted; "" for every other kind. Last, with a
+    # default, so every existing constructor call keeps working. repr=False: a Tenant is
+    # logged and asserted on, and this is a long-lived enrollment credential.
+    install_key: str = field(default="", repr=False)
 
     @property
     def label(self) -> str:
@@ -311,6 +370,9 @@ def default_base_url(kind: str) -> str:
     states which one it filled in rather than presenting it as settled.
     """
     kind = normalize(kind)
+    if kind in ("insights", "epml"):
+        # The gateway host is the same for every customer; the SITE is what differs.
+        return "https://api.beyondtrust.io"
     if kind != "entitle":
         return ""
     return _cfg("entitle_api_url").strip()
@@ -358,6 +420,15 @@ _SINGLETON_SPEC = {
         "secret": "pscli_client_secret",
         "options": {"api_account_name": "pscli_api_account_name"},
     },
+    # Insights has no singleton to seed from. This install's own Insights settings are the
+    # DEMO profile's (insights_* config, workload identity), and copying its PAT into a
+    # tenant row would hand an SE's estate token to a customer's POV picker.
+    "insights": {"base_url": "", "client_id": "", "secret": "", "options": {}},
+    # Same reasoning: epml_* settings are this install's own EPM-L site, and its PAT must
+    # not be offered to a customer's POV as a tenant.
+    "epml": {"base_url": "", "client_id": "", "secret": "", "options": {}},
+    # EPM-W has no install-wide settings at all: the only way to reach a site is a tenant.
+    "epmw": {"base_url": "", "client_id": "", "secret": "", "options": {}},
     "entitle": {
         # Entitle is multi-tenant behind a REGIONAL API URL, so this one is whatever
         # region THIS install was configured for and the token is what usually differs.
@@ -379,6 +450,8 @@ def _from_settings(kind: str) -> Tenant | None:
     the first call — the caller's "no tenant is configured" message is the useful one.
     """
     spec = _SINGLETON_SPEC[kind]
+    if not spec["base_url"]:
+        return None
     base_url = _cfg(spec["base_url"])
     secret = _cfg(spec["secret"])
     if not base_url or not secret:
@@ -393,11 +466,30 @@ def _from_settings(kind: str) -> Tenant | None:
 
 # ── resolution ────────────────────────────────────────────────────────────────
 
+def _install_key(row: BeyondTrustTenant) -> str:
+    """The EPM-W installation key, or "" when none is stored or it cannot be read.
+
+    Strict, so a hand-written plain string in the column is never returned as a key; and
+    a failure is "" rather than a raise because every caller that resolves a tenant (Verify
+    included) must keep working without it. The install refuses, naming the missing key.
+    """
+    if not row.install_key_enc:
+        return ""
+    try:
+        return config_service.decrypt_value_strict(row.install_key_enc)
+    except Exception as exc:  # noqa: BLE001 - unreadable == absent, the install says so
+        # Logged by tenant id and error type only: the value never goes near a log line.
+        logger.warning("tenant %s: its installation key could not be decrypted (%s)",
+                       row.id, type(exc).__name__)
+        return ""
+
+
 def to_tenant(row: BeyondTrustTenant) -> Tenant:
     return Tenant(
         id=row.id, kind=row.kind, name=row.name, base_url=row.base_url or "",
         client_id=row.client_id or "", secret=_resolve_secret(row),
-        options=row.options_dict)
+        options=row.options_dict,
+        install_key=_install_key(row))
 
 
 def resolve(db: Session, kind: str, tenant_id: str | None = None) -> Tenant:
@@ -563,6 +655,7 @@ def serialize(db: Session, row: BeyondTrustTenant) -> dict:
         "base_url": row.base_url or "",
         "client_id": row.client_id or "",
         "has_secret": bool(row.secret_enc or row.secret_ref),
+        "has_install_key": bool(row.install_key_enc),
         "secret_ref": row.secret_ref or "",
         "options": opts,
         "missing_options": [k for k in REQUIRED_OPTIONS.get(row.kind, ())
@@ -590,13 +683,17 @@ def environments_using(db: Session, tenant_id: str) -> int:
               .filter(PovEnvironment.status != pov_env_service.STATUS_DESTROYED)
               .filter((PovEnvironment.pra_tenant_id == tenant_id)
                       | (PovEnvironment.ps_tenant_id == tenant_id)
-                      | (PovEnvironment.entitle_tenant_id == tenant_id))
+                      | (PovEnvironment.entitle_tenant_id == tenant_id)
+                      | (PovEnvironment.insights_tenant_id == tenant_id)
+                      | (PovEnvironment.epml_tenant_id == tenant_id)
+                      | (PovEnvironment.epmw_tenant_id == tenant_id))
               .count())
 
 
 def create(db: Session, *, kind: str, name: str, created_by: str = "",
            base_url: str = "", client_id: str = "", secret: str = "",
-           secret_ref: str = "", options=None, is_default: bool = False) -> dict:
+           secret_ref: str = "", options=None, is_default: bool = False,
+           install_key: str = "") -> dict:
     """Register a tenant.
 
     ``secret`` is encrypted here and never stored raw; ``secret_ref`` is stored as given
@@ -633,6 +730,8 @@ def create(db: Session, *, kind: str, name: str, created_by: str = "",
         client_id=(client_id or "").strip(),
         secret_enc=config_service.encrypt_value(secret) if secret else None,
         secret_ref=(secret_ref or "").strip() or None,
+        install_key_enc=(config_service.encrypt_value(install_key.strip())
+                         if install_key and install_key.strip() else None),
         options=_clean_options(kind, options),
         is_active=True, created_by=created_by)
     db.add(row)
@@ -706,6 +805,11 @@ def update(db: Session, tenant_id: str, **fields) -> dict:
             # Moving to a vault clears the local copy. Leaving it would mean the
             # credential an operator believes they removed is still in this database.
             row.secret_enc = None
+
+    # Blank KEEPS, like the secret above; there is no way to clear one short of replacing it.
+    install_key = str(fields.get("install_key") or "").strip()
+    if install_key:
+        row.install_key_enc = config_service.encrypt_value(install_key)
 
     # The credential changed or the target moved, so what Verify last said is about a
     # tenant that no longer exists. Stale-green is worse than unknown.
@@ -786,7 +890,8 @@ def record_result(db: Session, tenant_id: str, *, error: str = "") -> dict:
 
 # Which ProvisionRequest / PovEnvironment column holds each kind's tenant id.
 TENANT_COLUMNS = {"pra": "pra_tenant_id", "password_safe": "ps_tenant_id",
-                  "entitle": "entitle_tenant_id"}
+                  "entitle": "entitle_tenant_id", "insights": "insights_tenant_id",
+                  "epml": "epml_tenant_id", "epmw": "epmw_tenant_id"}
 
 
 def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
@@ -802,7 +907,9 @@ def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
     build from a blueprint.
     """
     missing = []
-    for kind in (products if products is not None else VALID_KINDS):
+    # TENANT_COLUMNS, not VALID_KINDS: a kind with no POV column can never be "missing"
+    # from one. Every kind has one today; the guard keeps a future registry-only kind safe.
+    for kind in (products if products is not None else tuple(TENANT_COLUMNS)):
         if (chosen.get(TENANT_COLUMNS[kind]) or "").strip():
             continue
         registered = db.query(BeyondTrustTenant.id).filter(
@@ -814,8 +921,9 @@ def missing_for_build(db: Session, products, chosen: dict) -> list[str]:
 
 
 def validate_selection(db: Session, *, pra_tenant_id: str = "", ps_tenant_id: str = "",
-                       entitle_tenant_id: str = "") -> dict:
-    """Check the three ids a POV was created with, and hand back what to store.
+                       entitle_tenant_id: str = "", insights_tenant_id: str = "",
+                       epml_tenant_id: str = "", epmw_tenant_id: str = "") -> dict:
+    """Check the six ids a POV was created with, and hand back what to store.
 
     Every id is resolved **now**, at the request, rather than inside the provision job.
     A wrong tenant id that surfaces minutes later has already created an environment,
@@ -834,9 +942,13 @@ def validate_selection(db: Session, *, pra_tenant_id: str = "", ps_tenant_id: st
     """
     chosen = {"pra_tenant_id": (pra_tenant_id or "").strip(),
               "ps_tenant_id": (ps_tenant_id or "").strip(),
-              "entitle_tenant_id": (entitle_tenant_id or "").strip()}
+              "entitle_tenant_id": (entitle_tenant_id or "").strip(),
+              "insights_tenant_id": (insights_tenant_id or "").strip(),
+              "epml_tenant_id": (epml_tenant_id or "").strip(),
+              "epmw_tenant_id": (epmw_tenant_id or "").strip()}
     kinds = {"pra_tenant_id": "pra", "ps_tenant_id": "password_safe",
-             "entitle_tenant_id": "entitle"}
+             "entitle_tenant_id": "entitle", "insights_tenant_id": "insights",
+             "epml_tenant_id": "epml", "epmw_tenant_id": "epmw"}
     for column, value in chosen.items():
         if not value:
             chosen[column] = None

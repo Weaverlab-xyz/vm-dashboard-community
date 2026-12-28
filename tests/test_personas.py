@@ -290,6 +290,8 @@ _TEMPLATE_OF = {
     # The Certificate and SPIRE labs are tabs of one page now, so their cards deep-link by
     # fragment the way the cloud pages' do.
     "/workload-lab": "workload_lab/index.html",
+    "/insights": "insights/index.html",
+    "/epmw": "epmw/index.html",
 }
 
 

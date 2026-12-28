@@ -84,9 +84,9 @@ the clear on every poll.
 | Agent is untrusted | A host the dashboard deploys can attest with its cloud's instance identity (`aws_iid`, `azure_imds`, `gcp_iit`), pinned by a node entry to the one VM launched, with no join token in its user-data |
 | Dashboard is untrusted | Job envelopes signed by a key the agent pins at enrolment (`services/agent_signing.py`); the agent verifies before parsing the payload |
 | Dashboard is untrusted | No protocol field can carry executable content — `services/agent_job_meta.py` is a closed allowlist of scalars, enums and network addresses |
-| Dashboard is untrusted | `HANDLERS` in `runners/agent/agent.py` is a closed dict, not a dispatch on a wire string |
+| Dashboard is untrusted | `HANDLERS` in `runners/agent/dashboard_agent/__init__.py` is a closed dict, not a dispatch on a wire string |
 | Dashboard is untrusted | An upgrade runs only when the host's own `policy.yaml` opts in (`upgrades:`). The agent accepts only that policy's repository, by digest, never a downgrade, and the updater verifies the image's cosign signature against the identity the policy pins before it pulls. The dashboard can only choose among releases the project signed |
-| Your file is the boundary | `Policy` in `runners/agent/agent.py`; the sha256 is reported and shown on the Agents page |
+| Your file is the boundary | `Policy` in `runners/agent/dashboard_agent/__init__.py`; the sha256 is reported and shown on the Agents page |
 | Fails closed | Missing/corrupt policy → the agent exits non-zero and runs nothing |
 | Nothing reusable on the wire | `X-Agent-Signature` over method + path + sha256(body) + audience + timestamp + nonce |
 | Least privilege | Agents never touch `require_permission` — its old "empty permissions means unrestricted" rule was dangerous for a machine principal, and agents authorize by job type instead |

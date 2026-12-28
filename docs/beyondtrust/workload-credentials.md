@@ -52,6 +52,7 @@ selects its own:
 | **Static** (default) | encrypted `app_config`, or an external vault reference | nothing — no BeyondTrust licence |
 | **Static + Entitle machine gate** | the same key, privilege elevated per operation | an Entitle tenant + agent |
 | **Dynamic (WC)** | nothing standing — minted per lease | a Pathfinder site with WC enabled |
+| **Dynamic (Vault)**, preview | the same lease store, issued by Vault's AWS or Azure engine | a HashiCorp Vault; see [HashiCorp Vault](../preview/vault.md#dynamic-aws-and-azure-credentials) |
 
 Turning WC on is what *unlocks* retiring **your** static credentials. It never
 retires them for anyone else, and never as a side effect of an upgrade. See
@@ -198,7 +199,7 @@ to rotate.
 design: something that could register its own trust would be holding a
 credential that creates credentials. Pathfinder offers three issuer categories —
 **GitHub Actions** (a CI workflow, pinned to `owner/repo` and optionally to
-immutable org/repo IDs), **Azure Entra ID**, and **Custom IDP** (any OIDC issuer,
+immutable org/repo IDs; [a worked example](github-actions-secrets.md)), **Azure Entra ID**, and **Custom IDP** (any OIDC issuer,
 scoped by explicit AND-matched claim conditions). The Azure platform registers
 as Azure Entra ID; every other platform, the dashboard's own SPIFFE identity
 included, registers as a Custom IDP.

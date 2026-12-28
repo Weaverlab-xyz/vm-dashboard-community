@@ -37,6 +37,12 @@
 #   ad_rpc_ports: 49152-65535                 # narrow it if your DCs pin RPC ports
 #   vpn_ike_encryption / vpn_esp_encryption: aes256gcm128   vpn_dh_group: "20"
 #
+# Post-quantum: group 20 does not protect recorded traffic from a future quantum computer.
+# vpn_dh_group: "34" is ML-KEM-768 (33 is ML-KEM-512, 35 is ML-KEM-1024). It needs a VyOS
+# ROLLING release from mid-2026 or later -- 1.4 and 1.5 reject it -- and the other end must
+# offer the same group, so check the cloud VPN's list of IKE groups first. It replaces the
+# elliptic-curve exchange rather than adding to it.
+#
 # Run with --check first: vyos_config reports the diff without committing.
 - name: VyOS site-to-site VPN for Active Directory
   hosts: all

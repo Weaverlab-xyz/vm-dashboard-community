@@ -151,7 +151,7 @@ def load_k8s(path: Optional[str] = None) -> dict:
 
 
 def k8s_verify_key(image: str, verify: dict) -> str:
-    """The same key the agent computes (runners/agent/agent.py ``k8s_verify_key``)."""
+    """The same key the agent computes (runners/agent/dashboard_agent/__init__.py ``k8s_verify_key``)."""
     canon = json.dumps(verify, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(f"{image}\n{canon}".encode("utf-8")).hexdigest()
 

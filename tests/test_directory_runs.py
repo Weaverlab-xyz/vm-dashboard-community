@@ -16,7 +16,6 @@ What these pin:
 Run: python tests/test_directory_runs.py   (or under pytest)
 """
 import asyncio
-import importlib.util
 import json
 import os
 import sys
@@ -39,13 +38,11 @@ from web_dashboard.database import (Base, ManagedDirectory, RemoteAgent,  # noqa
 from web_dashboard.utils.clock import utcnow  # noqa: E402
 from web_dashboard.services import agent_ansible_meta as aam  # noqa: E402
 from web_dashboard.services import directory_service as ds  # noqa: E402
+from _agent_src import load_agent  # noqa: E402
 
 Base.metadata.create_all(bind=engine)
 
-_spec = importlib.util.spec_from_file_location(
-    "agent_runner_dirruns", os.path.join(_ROOT, "runners", "agent", "agent.py"))
-agent = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(agent)
+agent = load_agent("agent_runner_dirruns")
 
 ACCOUNT = {"system_id": 11, "account_id": 22, "account_name": "svc-ansible"}
 

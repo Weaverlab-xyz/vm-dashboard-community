@@ -14,7 +14,6 @@ What each test pins:
 
 Runs under pytest, or standalone:  python tests/test_agent_control_jobs.py
 """
-import importlib.util
 import os
 import signal
 import sys
@@ -22,13 +21,10 @@ import tempfile
 import textwrap
 import threading
 import time
+from _agent_src import load_agent  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_AGENT_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
-_spec = importlib.util.spec_from_file_location("agent_ctl", _AGENT_PATH)
-agent = importlib.util.module_from_spec(_spec)
-sys.modules["agent_ctl"] = agent
-_spec.loader.exec_module(agent)
+agent = load_agent("agent_ctl")
 
 DIGEST = "sha256:" + "a" * 64
 KEYLESS = {"keyless": {"identity": "^https://github.com/o/r/.github/workflows/p.yml@refs/tags/v",

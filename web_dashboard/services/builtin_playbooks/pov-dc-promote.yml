@@ -1,0 +1,80 @@
+# Promote a POV's domain-controller guest to the first controller of a NEW domain.
+# Target: the POV's domain-controller guest, over WinRM HTTP (5985), from the POV's
+# control-node agent. Queued by services/pov_domain.py, never by hand.
+#
+# Required (bound by the job, never typed):
+#   pov_dc_domain:             the new domain's DNS name (pov1a2b3c4d.lab)
+#   pov_dc_netbios:            its NetBIOS name, at most 15 characters
+#   pov_dc_safemode_password:  the Directory Services Restore Mode password (secret)
+#
+# What it does, in order:
+#   1. Reads the DNS servers the guest uses NOW (the cloud's resolver), because promoting
+#      points the guest at itself and the domain must still resolve the internet and the
+#      cloud's own service names.
+#   2. Creates the forest with its DNS server and reboots. The module is idempotent: a guest
+#      that already is this domain's controller changes nothing.
+#   3. Forwards the domain's DNS to what step 1 read.
+#   4. Waits until Active Directory Web Services answers, because the next play (the domain
+#      accounts) fails with a confusing error if it starts a minute too early.
+#
+# It can only create a domain. It cannot join one, cannot add a second controller and cannot be
+# pointed at another machine. Promotion removes the guest's local accounts: the POV never keeps
+# its functional or vendor account on this guest (see pov_cell_roles.DOMAIN_CONTROLLER).
+- name: Promote this guest to the first domain controller of a new domain
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: winrm
+  tasks:
+    - name: Fail early on a missing or odd input
+      ansible.builtin.assert:
+        that:
+          - pov_dc_domain is defined and pov_dc_domain | length > 0
+          - pov_dc_domain is match('^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$')
+          - pov_dc_netbios is defined and pov_dc_netbios is match('^[A-Za-z0-9-]{1,15}$')
+          - pov_dc_safemode_password is defined and pov_dc_safemode_password | length > 0
+        fail_msg: The job must bind a DNS name, a NetBIOS name of at most 15 characters and a safe-mode password.
+
+    - name: Read the DNS servers this guest uses before it becomes one
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          $ips = Get-DnsClientServerAddress -AddressFamily IPv4 |
+              ForEach-Object { $_.ServerAddresses } |
+              Where-Object { $_ -and $_ -notmatch '^127\.' } |
+              Select-Object -Unique
+          $ips -join ','
+      register: pov_dc_resolvers
+      changed_when: false
+
+    - name: Create the forest, with DNS, and reboot
+      microsoft.ad.domain:
+        dns_domain_name: "{{ pov_dc_domain }}"
+        domain_netbios_name: "{{ pov_dc_netbios }}"
+        safe_mode_password: "{{ pov_dc_safemode_password }}"
+        install_dns: true
+        reboot: true
+      no_log: true              # module args carry the safe-mode password
+
+    - name: Forward DNS to the cloud's resolver
+      ansible.windows.win_powershell:
+        script: |
+          param([string]$Resolvers)
+          $ErrorActionPreference = 'Stop'
+          $list = @($Resolvers -split ',' | Where-Object { $_ })
+          if ($list.Count -gt 0) { Set-DnsServerForwarder -IPAddress $list }
+        parameters:
+          Resolvers: "{{ (pov_dc_resolvers.output | default([])) | join(',') }}"
+      when: (pov_dc_resolvers.output | default([])) | length > 0
+
+    - name: Wait for Active Directory Web Services
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module ActiveDirectory
+          $null = Get-ADDomain
+      register: pov_dc_adws
+      until: pov_dc_adws is succeeded
+      retries: 30
+      delay: 20
+      changed_when: false

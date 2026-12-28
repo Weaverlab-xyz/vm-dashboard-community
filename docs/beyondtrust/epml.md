@@ -78,7 +78,7 @@ https://app.beyondtrust.io/api/platform/currentSite
 **Settings → Integrations → EPM for Linux**
 
 Paste the **Site ID** (`epml_site_id`) and the **Personal Access Token** (`epml_pat`) and save. The PAT is
-encrypted with AES-256 and stored in the database — it never touches disk in
+encrypted and stored in the database — it never touches disk in
 plaintext.
 
 `.env` equivalents (used as fallbacks when the DB values are unset):
@@ -223,6 +223,53 @@ Your install playbook would then reference `{{ epml_token }}`:
 ```
 
 ---
+
+## On a POV: the customer's own site
+
+A POV reads the **customer's** EPM for Linux site, not this install's, through a tenant of
+kind `epml` in the BeyondTrust tenant registry: the Pathfinder site ID plus a Personal Access
+Token. There is no workload identity here, because the customer's site does not trust this
+install. Choose the tenant on the POV's Setup tab; **Verify** lists the agent packages, so a
+green check proves the site, the token and the product.
+
+The POV's **Endpoint** tab lists the packages that site has built (file, version,
+architecture, build date) through `/api/pov/managed/<id>/epml/packages`. That read never
+triggers a build and never offers a download link. A request never falls back to this
+install's own EPM-L settings, and this install's PAT is never offered as a tenant.
+
+### Activating the agent on a guest
+
+Pick a Linux guest on the Endpoint tab and press **Activate**
+(`POST /api/pov/managed/<id>/epml/activate`, body `{"vm_name": "..."}`). It queues a built-in
+play (`pov-epml-activate`) on the POV's control-node agent, which registers the agent with the
+customer's site.
+
+- **The token is minted per run, on the server.** The job row names only the variable the token
+  will be bound to. The value is minted from *this POV's* tenant at the moment the agent fetches
+  the run, lives 30 minutes (the shortest the API allows), is scrubbed from the output, and is
+  never in a request, a response, the database or a browser.
+- **There is no fall-back to this install's site.** A POV run with no EPM for Linux tenant is
+  refused with that reason; it never mints from the install's own settings, which would register
+  the customer's host against your demo site and report success.
+- **Installing the package is opt-in.** By default the play activates an agent that is already
+  on the guest and refuses, naming the remedy, when `/opt/pbul/bin/pbactivate` is missing. Tick
+  *Install the package from this site first* (`"install": true`) and, when the agent is missing,
+  the run also downloads the matching `.rpm` or `.deb` from the customer's site and installs it
+  with `dnf`, `yum` or `apt`. The guest picks the file: the play reads its package manager and
+  architecture, so the dashboard does not guess. Other package managers (zypper, for example)
+  are refused with that reason. If the site has no installable package built, the run is refused
+  before it starts, telling you to build one on the customer's site.
+- **Package URLs are handled like the token.** The site's download links are pre-signed and good
+  for about 30 minutes. They are fetched from this POV's tenant when the agent fetches the run,
+  scrubbed from the output, and never stored, returned or shown; the job row names only the
+  variable they are bound to. Package signatures are not checked at install (the file comes
+  straight from the customer's own site over TLS).
+- **The guest must be on the POV's guest-step list**, the same opt-in the other guest runs use.
+  A guest outside it, or one added since the control node was last built, is refused with
+  *Rebuild control node* as the remedy rather than failing as a connection timeout.
+- Linux only. EPM for Windows is a separate product and is not covered.
+
+A second card, *Activate the agent against the customer's own site*, opens the tab.
 
 ## Manual build trigger
 

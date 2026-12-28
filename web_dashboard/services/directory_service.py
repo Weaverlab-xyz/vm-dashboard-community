@@ -85,9 +85,13 @@ PROVIDER_LABELS = {
     "entra_id": "Microsoft Entra ID",
     "okta": "Okta",
     "pingone": "PingOne",
+    "google_workspace": "Google Workspace",
+    "keycloak": "Keycloak",
+    "aws_identity_center": "AWS IAM Identity Center",
 }
 ONPREM_PROVIDERS = ("onprem_ad", "ldap")
-IDP_PROVIDERS = ("entra_id", "okta", "pingone")    # == tuple(directory_idp.PROVIDERS)
+IDP_PROVIDERS = ("entra_id", "okta", "pingone", "google_workspace",
+                 "keycloak", "aws_identity_center")    # == tuple(directory_idp.PROVIDERS)
 # LDAP servers a provider="ldap" row can name as its vendor.
 LDAP_VENDORS = {
     "openldap": "OpenLDAP",
@@ -840,8 +844,9 @@ async def run_provision_apply(db: Session, *, directory_id: str, job_id: str) ->
         return await _run_connector_apply(db, row, job_id)
     job = job_service.get_job(db, job_id)
     if row.provider == "gcp_vyos_link":
-        return await _vyos().run(db, row, job_id, check_only=bool(
-            (job.metadata_dict if job else {}).get("check_only")))
+        meta = job.metadata_dict if job else {}
+        return await _vyos().run(db, row, job_id, check_only=bool(meta.get("check_only")),
+                                 psk_added=bool(meta.get("psk_added")))
     want_ps = bool((job.metadata_dict if job else {}).get("register_in_passwordsafe"))
     job_service.set_running(db, job_id)
     built = False
@@ -1412,7 +1417,7 @@ def unregister(db: Session, *, directory_id: str) -> None:
     db.commit()
 
 
-# ── Cloud identity providers (Entra ID, Okta, PingOne) ────────────────────────
+# ── Cloud identity providers (Entra ID, Okta, PingOne, Google Workspace) ──────
 #
 # Registered, never built: the tenant already exists and the dashboard only reads it and,
 # when an operator opts in per directory, changes group membership. The provider calls
@@ -1422,6 +1427,10 @@ _IDP_REQUIRED = {
     "entra_id": ("tenant_id", "client_id"),
     "okta": ("endpoint",),
     "pingone": ("endpoint", "tenant_id", "client_id"),
+    "google_workspace": ("endpoint", "client_id"),
+    "keycloak": ("endpoint", "tenant_id", "client_id"),
+    # The region; the identity store id is read from Identity Center when left blank.
+    "aws_identity_center": ("endpoint",),
 }
 
 
@@ -1437,17 +1446,35 @@ def _idp_credentials_ref(credentials_ref: str, managed_account: Optional[dict]) 
     return (credentials_ref or "").strip()
 
 
+def _identity_center_region() -> str:
+    """The region an IAM Identity Center directory defaults to: the Identity Center page's
+    own setting, else the dashboard's AWS region."""
+    from . import config_service
+    return ((config_service.get("identity_center_region") or "").strip()
+            or (config_service.get("aws_region") or "").strip()).lower()
+
+
 def _normalize_idp(provider: str, endpoint: str, tenant_id: str, client_id: str,
                    auth_mode: str) -> tuple:
-    from .directory_idp import AUTH_MODES, okta
+    from .directory_idp import AUTH_MODES, google_workspace, keycloak, okta
     provider = (provider or "").strip().lower()
     endpoint = (endpoint or "").strip()
     if provider == "okta":
         endpoint = okta.normalize_endpoint(endpoint) or endpoint
     elif provider == "pingone":
         endpoint = endpoint.lower().lstrip(".")
-    tenant_id = (tenant_id or "").strip().lower()
+    elif provider == "google_workspace":
+        endpoint = google_workspace.normalize_domain(endpoint) or endpoint.lower()
+    elif provider == "keycloak":
+        endpoint = keycloak.normalize_endpoint(endpoint) or endpoint
+    elif provider == "aws_identity_center":
+        endpoint = endpoint.lower() or _identity_center_region()
+    tenant_id = (tenant_id or "").strip()
+    if provider != "keycloak":          # Keycloak realm names are case-sensitive
+        tenant_id = tenant_id.lower()
     client_id = (client_id or "").strip()
+    if provider == "google_workspace":
+        client_id = client_id.lower()
     modes = AUTH_MODES.get(provider, ())
     auth_mode = (auth_mode or "").strip().lower() or (modes[0] if modes else "")
     return provider, endpoint, tenant_id, client_id, auth_mode
@@ -1460,13 +1487,15 @@ def _idp_duplicate(db: Session, provider: str, endpoint: str, tenant_id: str,
     if exclude_id:
         q = q.filter(ManagedDirectory.id != exclude_id)
     for other in q.all():
-        if provider == "okta":
+        if provider in ("okta", "google_workspace"):
             same = (other.endpoint or "") == endpoint
         else:
             same = bool(tenant_id) and (other.tenant_id or "") == tenant_id and (
-                provider != "pingone" or (other.endpoint or "") == endpoint)
+                provider not in ("pingone", "keycloak") or (other.endpoint or "") == endpoint)
         if same:
-            what = "org" if provider == "okta" else "tenant"
+            what = {"okta": "org", "google_workspace": "domain",
+                    "keycloak": "realm",
+                    "aws_identity_center": "identity store"}.get(provider, "tenant")
             return (f"that {PROVIDER_LABELS[provider]} {what} is already registered as "
                     f"{other.name}")
     return ""
@@ -1478,8 +1507,9 @@ def idp_problem(db: Session, *, provider: str, endpoint: str = "", tenant_id: st
                 exclude_id: str = "") -> str:
     """Why this identity provider cannot be registered, or "" when it can. Returns rather
     than raises, like :func:`onprem_problem`, so a batch caller can report each reason."""
-    from .directory_idp import (AUTH_MODES, NO_SECRET_MODES, OPTION_KEYS, entra, okta,
-                                pingone, vault_prefixes)
+    from .directory_idp import (AUTH_MODES, NO_SECRET_MODES, OPTION_KEYS,
+                                aws_identity_center, entra, google_workspace, keycloak,
+                                okta, pingone, vault_prefixes)
     provider, endpoint, tenant_id, client_id, auth_mode = _normalize_idp(
         provider, endpoint, tenant_id, client_id, auth_mode)
     if provider not in IDP_PROVIDERS:
@@ -1507,6 +1537,31 @@ def idp_problem(db: Session, *, provider: str, endpoint: str = "", tenant_id: st
             return f"the PingOne region must be one of {', '.join(pingone.TLDS)}"
         if not pingone.valid_environment(tenant_id):
             return "the PingOne environment id must be a UUID"
+    if provider == "keycloak":
+        if not keycloak.normalize_endpoint(endpoint):
+            return ("the Keycloak server URL must be https://<host>[:port], with /auth only "
+                    "if the server still uses that path — and not a loopback, link-local "
+                    "or metadata address")
+        if not keycloak.valid_realm(tenant_id):
+            return "the Keycloak realm name may use letters, digits, '.', '_' and '-'"
+    if provider == "aws_identity_center":
+        if not aws_identity_center.valid_region(endpoint):
+            return ("the region must be the one IAM Identity Center was enabled in, "
+                    "e.g. us-east-1")
+        if tenant_id and not aws_identity_center.valid_store(tenant_id):
+            return ("the identity store id looks like d-1234567890 (IAM Identity Center → "
+                    "Settings); leave it blank to read it from the region")
+    if provider == "google_workspace":
+        if not google_workspace.normalize_domain(endpoint):
+            return "the Google Workspace domain must be the primary domain, e.g. example.com"
+        if not google_workspace.valid_admin(client_id):
+            return ("the admin to act as must be an email address — a dedicated read-only "
+                    "admin, since the service account acts as them")
+        if auth_mode == "dashboard_gcp" and not google_workspace.valid_service_account(
+                (options or {}).get("service_account") or ""):
+            return ("the keyless mode needs the delegated service account's email "
+                    "(<name>@<project>.iam.gserviceaccount.com), which the dashboard's GCP "
+                    "identity signs as")
     bad_opts = sorted(set(options or {}) - set(OPTION_KEYS[provider]))
     if bad_opts:
         return f"unknown {label} option(s): {', '.join(bad_opts)}"
@@ -1541,6 +1596,7 @@ async def register_idp(db: Session, *, provider: str, name: str = "", endpoint: 
                           options=options)
     if problem:
         raise DirectoryError(problem)
+    _refuse_unbuilt_writes(provider, writes_enabled)
     provider, endpoint, tenant_id, client_id, auth_mode = _normalize_idp(
         provider, endpoint, tenant_id, client_id, auth_mode)
     row = ManagedDirectory(
@@ -1567,6 +1623,14 @@ async def register_idp(db: Session, *, provider: str, name: str = "", endpoint: 
             dup = _idp_duplicate(db, provider, "", row.tenant_id or "")
             if dup:
                 raise DirectoryError(dup)
+        if provider == "aws_identity_center":
+            # The store must be one this identity can see in that region; a blank one is
+            # read from there, so an operator never has to find the d- id by hand.
+            row.tenant_id = await directory_idp.aws_identity_center.resolve(endpoint, tenant_id)
+            dup = _idp_duplicate(db, provider, endpoint, row.tenant_id)
+            if dup:
+                raise DirectoryError(dup)
+            module, conn, header = await directory_idp.authorize(row, fresh=True)
         result = await module.test(conn, header)
     except directory_idp.IdPError as exc:
         raise DirectoryError(str(exc)) from exc
@@ -1574,8 +1638,16 @@ async def register_idp(db: Session, *, provider: str, name: str = "", endpoint: 
         directory_idp.forget(row.id)
     if not result.get("ok"):
         raise DirectoryError(result.get("detail") or "the connection test failed")
-    default_name = ((urlsplit(endpoint).hostname or "") if provider == "okta"
-                    else f"{PROVIDER_LABELS[provider]} {(row.tenant_id or '')[:8]}")
+    if provider == "okta":
+        default_name = urlsplit(endpoint).hostname or ""
+    elif provider == "google_workspace":
+        default_name = endpoint
+    elif provider == "keycloak":
+        default_name = f"{urlsplit(endpoint).hostname or ''} {row.tenant_id or ''}"
+    elif provider == "aws_identity_center":
+        default_name = f"Identity Center {row.tenant_id or ''} ({endpoint})"
+    else:
+        default_name = f"{PROVIDER_LABELS[provider]} {(row.tenant_id or '')[:8]}"
     row.name = ((name or "").strip() or default_name).strip()[:255]
     db.add(row)
     db.commit()
@@ -1591,6 +1663,7 @@ def update_idp(db: Session, row: ManagedDirectory, *, name: Optional[str] = None
     validated by :func:`idp_problem` like a registration."""
     from . import directory_idp
     _require_idp(row)
+    _refuse_unbuilt_writes(row.provider, writes_enabled)
     if credentials_ref is not None or managed_account:
         problem = idp_problem(db, provider=row.provider, endpoint=row.endpoint or "",
                               tenant_id=row.tenant_id or "", client_id=row.client_id or "",
@@ -1610,6 +1683,18 @@ def update_idp(db: Session, row: ManagedDirectory, *, name: Optional[str] = None
     db.refresh(row)
     directory_idp.forget(row.id)
     return row
+
+
+# Providers that can be browsed but whose membership writes are not built yet. IAM Identity
+# Center is here by design (§3.5 slice 2 is read and browse; slice 3 was deferred).
+READ_ONLY_IDPS: tuple = ("aws_identity_center",)
+
+
+def _refuse_unbuilt_writes(provider: str, writes_enabled) -> None:
+    provider = (provider or "").strip().lower()
+    if writes_enabled and provider in READ_ONLY_IDPS:
+        raise DirectoryError(f"{PROVIDER_LABELS[provider]} is read-only for now: "
+                             f"membership changes are not available yet, so leave writes off")
 
 
 def _require_idp(row: ManagedDirectory) -> None:

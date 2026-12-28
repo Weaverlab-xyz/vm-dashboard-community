@@ -149,11 +149,12 @@ is the operator-facing flow. Update both when adding a target.
 
 ### Splitting a large service module
 
-`services/azure_service.py`, `gcp_service.py`, `aws_service.py`, `k8s_service.py` and
-`cloud_database_service.py` are 5,000–6,000 lines each and are being split into sibling
-modules one section at a time (`_SPLITS` in `tests/test_service_split.py` lists the ones
-done so far). Callers and tests keep using `azure_service.NAME`: the original re-exports every
-moved name, as the same object.
+Large modules are split into sibling modules one section at a time. `services/azure_service.py`,
+`gcp_service.py`, `aws_service.py`, `k8s_service.py` and `cloud_database_service.py` have
+all had sections moved out, and so has the remote agent (below). `_SPLITS` and
+`_AGENT_SPLITS` in `tests/test_service_split.py` list every module split out so far. Callers
+and tests keep using `azure_service.NAME`: the original re-exports every moved name, as the
+same object.
 
 The rule that makes a move safe is that the moved code looks shared helpers up as
 `_az.NAME` **at call time** (`_az` is the original module, bound at the bottom of the new
@@ -180,14 +181,41 @@ Three small things the tool cannot decide for you. A moved annotation like `Opti
 rewritten to `_az.Optional`: Python 3.12 evaluates annotations when the `def` runs, before `_az`
 exists, so the new file imports `Optional` itself and starts with `from __future__ import
 annotations`. A local variable named `_az` in the moved code is refused (it would shadow the alias).
-And the maps for the modules still to split are in
+How the maps were found, and how each split went, is in
 [docs/design/module-splits.md](docs/design/module-splits.md).
+
+The remote agent (`runners/agent/dashboard_agent/`) is a package, and the tool has a mode for
+it: give it the package's `__init__.py` as the source. Three things differ from a service:
+- **`_az` is the package.** The new module binds `import dashboard_agent as _az`.
+  `from . import __init__` would load a second copy of the agent, with its own settings,
+  and every patch on the package would miss it.
+- **Settings stay in the core.** Most names agent tests set are module-level settings and
+  state (`POLICY`, `STATE_DIR`, `MODE`, `SLOTS`, ...). They stay in `__init__.py`, and so
+  does any function that rebinds one with `global`.
+- **Tests read source through `tests/_agent_src.py`.** A test that scans the agent's source
+  uses `agent_source()` or `agent_files()`, which cover the whole package. A test that cuts
+  the text between two definitions breaks once they sit in different files; find the
+  function with `ast` instead.
 
 One more gate is keyed by file: `scripts/ci/pyright_baseline.json`. The pyright ratchet records
 known findings per file, so a baselined finding that sits in the moved block shows up as a *new*
 finding in the new file and fails CI, while the old entry goes stale. `split_module.py` says when
 its source file has baselined findings; move those entries to the new file in the same PR (the
 baseline has no line numbers, so check which ones belong to the block).
+
+Expect the `diff-coverage` check (see [Other checks CI runs](#other-checks-ci-runs)) to ask for
+a new test file. It excuses moved lines but not the `_az.NAME` rewrites, and the existing tests
+often never run the moved code: callers' tests replace these functions whole, and some tests
+only read their source. The `gcp_service` and `aws_service` splits added several
+(`tests/test_aws_vpc.py`, `tests/test_aws_ssm.py`, ...), and they share a shape:
+- **A fake cloud client**, returned by the shared client helper patched **on the original
+  module** (`aws_service._get_ec2 = fake`), with the code called through the original's name.
+  The test then also proves that a patch on the original still reaches the moved code.
+- **The SDK's real error types** (botocore's `ClientError`), so the error handling runs as
+  it does in production.
+- **A planted fault.** Replace one `_az.NAME` with a direct import and check that both the
+  new tests and `test_service_split` fail. If a plant only reorders lines, delete
+  `__pycache__` first: a same-size file rewritten within the second keeps its stale bytecode.
 
 ## What to avoid
 
@@ -297,7 +325,7 @@ Each has a script, or a single command, that runs the same way locally:
 | Check | What it catches | Run it locally |
 |---|---|---|
 | Skip guard (in `run_tests.sh`) | A test file that passed only because its tests printed `SKIP`, from a missing stub or dependency | `scripts/ci/run_tests.sh` |
-| `browser-smoke` | A page that throws a JavaScript error in a real browser: a binding that reads a still-null object, a name the component never defines. Also a failure the page catches and hides: a `console.error`, or an `/api/` call answering a 5xx other than 503 (503 is the deliberate "provider unavailable" answer). Every page is loaded, every tab clicked, every Settings panel opened. Then: the built Tailwind CSS is fresh, and every class a page carried has a rule | `scripts/ci/browser_smoke.sh` (needs `npm install playwright@1.56.1` and `npx playwright install chromium`) |
+| `browser-smoke` | A page that throws a JavaScript error in a real browser: a binding that reads a still-null object, a name the component never defines. Also a failure the page catches and hides: a `console.error`, or an `/api/` call answering a 5xx other than 503 (503 is the deliberate "provider unavailable" answer). Every page is loaded, every tab clicked, every Settings panel opened. Then: the built Tailwind CSS is fresh, and every class a page carried has a rule. Last, `tests/browser_privileged_access.js` drives the Privileged access page with its APIs faked and checks what it shows: risk badges, the summary strip, one Entitle request, who can grant themselves admin, and how many people each Entitle policy reaches | `scripts/ci/browser_smoke.sh` (needs `npm install playwright@1.56.1` and `npx playwright install chromium`) |
 | `diff-coverage` (pull requests) | Lines a pull request adds to `web_dashboard/` that no test runs. It runs only the test files that name a changed module, under coverage, and fails when fewer than `diff_minimum` percent (`scripts/ci/coverage_baseline.json`, 70) of the added statement lines ran. Lines a pull request only moves, as a module split does, are excused; the split tool's `_az.NAME` rewrites are not, because those are the lines a split can break. The failure lists the lines. If they really cannot run here, add a `Coverage: none — <reason>` trailer to a commit | `python scripts/ci/diff_coverage.py select origin/main > sel.txt`, then `COVERAGE=1 scripts/ci/run_tests.sh $(cat sel.txt)`, then `python scripts/ci/diff_coverage.py check origin/main` (needs `pip install coverage==7.6.10`) |
 | `ruff` | Bug rules only: undefined names, a dict key written twice, a closure over a loop variable, a mutable default (`ruff.toml`) | `ruff check` |
 | `ansible-syntax` | A playbook Ansible cannot load: an unknown module, a malformed task. The BeyondTrust collections come from Galaxy through `scripts/ci/galaxy_collections.sh`, which falls back to the set main last cached when Galaxy is down | `scripts/ci/galaxy_collections.sh beyondtrust.secrets_safe beyondtrust.password_safe`, then `scripts/ci/ansible_syntax.sh` (needs `pip install ansible`) |
@@ -331,7 +359,10 @@ bump Tailwind, change `VERSION` in `scripts/build_css.sh` and rebuild, and to bu
 replace the vendored file and the `static_url` reference on the four pages that own their
 `<head>`. A page error, `console.error` or 5xx the smoke test
 should tolerate goes in `tests/browser_smoke_allow.json`, scoped to its page, with the
-reason.
+reason. A page whose behaviour depends on data no test install has (cloud accounts, a
+tenant) can get a script like `tests/browser_privileged_access.js`: it runs against the
+smoke test's demo instance, fakes only that page's APIs with Playwright routes, and names
+each expectation it fails.
 
 When a skip is expected in the `tests` job, because another job runs the file with what
 `tests` lacks (a real OPA binary, a PostgreSQL server), add the file to

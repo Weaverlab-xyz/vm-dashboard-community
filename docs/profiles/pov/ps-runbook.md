@@ -128,7 +128,7 @@ administrator, and the twenty use cases assume it was done right. The question t
 an SE time is not "how do I do step 9" — it is **"did they finish step 9?"**, which today
 is a screen-share and a lot of "can you click Configuration for me".
 
-The POV detail page's **Wired** tab has a **Password Safe readiness** panel. Press Check
+The POV detail page's **Readiness** tab has a **Password Safe readiness** panel. Press Check
 and it reads the tenant back, one signed-in pass, and reports each collection against the
 runbook step that creates it:
 
@@ -149,27 +149,91 @@ leaving them out: the Resource Broker and its zone (step 5), discovery credentia
 the discovery scan (step 10) and directory queries (step 11). A step absent from a checklist
 reads as a step nobody thought about.
 
+### Setting the tenant up from the Setup tab
+
+The Setup tab and the readiness list are one flow, not two. The **Password Safe tenant set up**
+step creates the functional accounts and user groups the API allows; **Domain for this POV**
+registers the directory; **VMs wired** creates the managed systems. When a step finishes, the
+matching readiness rows tick themselves and read **done by Setup**, and each row names the Setup
+step that owns it with a link to the tab. Rows that only the console can do stay in a second group
+and keep their checkboxes.
+
+The domain rows are optional. When the Setup tab skips them, or you press **Not needed**, the
+readiness rows read **not needed**, show greyed, and are left out of the "N of M done" count.
+
+### The numbered setup ladder
+
+The same panel opens with a progress bar and a numbered list of the setup steps, in the order an
+SE works through them, with a "N of M done · K skipped · next: step K" line. It is built from the
+same read, so it adds no calls. The old flat list of counts is folded into it, and **Set up
+missing items** now sits under **Advanced**.
+
+| Shown | Meaning |
+| --- | --- |
+| `done` | the tenant holds enough of it |
+| `can create` | missing, and **Re-run** can create it (functional accounts, directory, user groups) |
+| `console` | missing, and only the Password Safe console can create it |
+| `unknown` | the read failed or the endpoint is not served — not the same as missing |
+| `ticked` | no API can check it, so you ticked it yourself |
+
+Steps with no endpoint (Resource Broker install, discovery accounts, the discovery scan,
+roles, directory query) have a checkbox. Ticking one records that *you* did it — the
+dashboard never shows a green tick it did not earn. **Re-run** opens the usual preview with
+only that item chosen, so nothing is written until you press Create, and a repeat press
+reports `exists` rather than making a duplicate.
+
 ## Password Safe credentials in PRA
 
 The wire-up puts each guest into **both** products, as a PRA jump item and as a Password
-Safe managed system with an account, but it does not connect the two. PRA's **Password Safe
-integration** does that, so that a session started from a jump item is offered the
-Password Safe credential. **The PRA Configuration API has no endpoint that creates that
+Safe managed system with an admin account plus a **vendor account** (`povvendor`, created on
+the guest and vaulted by the wire-up; see [Wiring](wiring.md#the-vendor-account-vaulted-in-password-safe-injected-by-pra)),
+but it does not connect the two. PRA's **Password Safe integration** does that, so that a
+session started from a jump item is offered the vendor credential. Nothing is vaulted directly
+in the PRA Vault, and the guest's admin account is never offered to a vendor. **The PRA Configuration API has no endpoint that creates that
 integration**, so the customer's PRA admin configures it in PRA `/login`. Everything after
 that, the dashboard does.
 
-The **Wired** tab has a **Password Safe credentials in PRA** panel, shown when the POV
+The **Readiness** tab has a **Password Safe credentials in PRA** panel, shown when the POV
 names both a PRA and a Password Safe tenant:
 
-1. **Check** asks PRA which Password Safe accounts it can see, and matches them to this
-   POV's managed systems by name (`<pov name>-<vm name>`, the name the wire-up gives each
-   one). If PRA sees none, the panel shows the checklist for the PRA admin:
-   - configure the Password Safe integration in PRA `/login`;
-   - point it at the same Password Safe tenant this POV onboards into;
-   - make sure the POV's managed accounts are visible to the integration's API user, and
-     wait for PRA to sync them;
-   - press **Check** again.
-2. **Link** does two things for each account PRA sees:
+1. **Check** asks PRA which Password Safe accounts it can see, and matches the **vendor
+   account** to this POV's managed systems by name (`<pov name>-<vm name>`, the name the
+   wire-up gives each one). Only the `povvendor` account counts; the admin account on the
+   same system is ignored. When nothing matches, Check says which kind of nothing it is: it prints how many
+   Password Safe accounts PRA lists in total, the system names it was looking for and the
+   ones PRA actually lists, so "PRA has none" (a sync or Application User access problem)
+   is not mistaken for "PRA has some under other names". If PRA sees none, press **Create integration**: the UI robot signs in as the shared
+   robot account and makes, in this POV's Password Safe tenant, an API Access Policy
+   registration `playwright-app` with an Application User of the same name (added to the
+   group named after the tenant, which is what authorizes it) and an API Key Policy
+   registration `playwright-key`. It then creates two PRA connections: **Password Safe**
+   (Shadow Access, for vendors using Password Safe-managed credentials) and **Password Safe
+   (Direct)** (Direct User Access, for internal users with credentials stored in Password
+   Safe). PRA calls Password Safe from more than one address, so the robot learns them from
+   Password Safe's User Audits after PRA's first attempt is refused, admits them on both
+   registrations and retries; this can take a few minutes because a rule edit is slow to take
+   effect. A connection PRA already lists enabled is left alone.
+
+   The robot then does two more things, whether or not it just made the connections. It gives
+   the Password Safe group (named after the tenant) read access to the **All Managed Accounts**
+   Smart Group and the **Requestor** role on it, under the **Default Auto-Approve Access
+   Policy**. Without that the connections are enabled and PRA lists no accounts, because the
+   Application User is authorised through its group. And it runs a **Vault > Discovery** job in
+   PRA and imports the **Local Accounts** it finds. It leaves the Managed Systems tab alone:
+   importing one opens the asset settings, and the wire-up has already made every jump item. A failed discovery does
+   not fail the step; the connections stay and the robot says so. Press **Create integration**
+   again after the wire-up to import the vendor accounts it vaulted.
+
+   If you would rather not use the robot, the panel shows the checklist for the PRA admin:
+   - a PRA admin opens `/login` > **Vault** > **Connections** > **Add**. This is a one-time
+     step per PRA site. It cannot be automated: the API has no endpoint for it, and a
+     vendor account cannot open `/login`;
+   - set **Name** and **Password Safe Host** (this POV's Password Safe tenant), choose
+     **Enable Shadow Access** and **Authentication mode: Application User**;
+   - enter the **Client ID** and **Client Secret** of a Password Safe API registration that
+     can see this POV's managed accounts, leave **Disabled** unticked, and **Save**;
+   - wait for PRA to sync the accounts, then press **Check** again.
+2. **Link** does two things for each vendor account PRA sees:
    - grants it to the POV's vendor Group Policy with the **inject** role. It never grants
      check-out, because a vendor who can check a credential out can take it away from the
      session;
@@ -196,9 +260,24 @@ The same tab has a rule picker and a Process button. It is queued tenant-side, s
 button returns before Password Safe finishes; Re-check, or the rule's own last-processed
 date, is what says it landed.
 
-Nothing on either panel writes to the customer's tenant. The readiness read is a read, and
-Process re-runs a rule their admin made — which is what makes both safe on a POV somebody
-else configured.
+The readiness read and Process never write anything the customer's admin did not make: the
+read is a read, and Process re-runs their rule.
+
+## Setting up a bare tenant
+
+On a fresh tenant most rows read `none`. **Set up missing items**, under the readiness
+rows, previews and then creates what the public API allows: user groups (step 11),
+functional accounts per guest OS (step 7) and the AD directory managed system (step 8,
+which needs the domain, its workgroup and the AD login (username or UPN and password) typed in; the AD functional account is created from that login, or reused if it already exists). It is
+find-before-create, so pressing it again reports `exists` and mints nothing, and it is
+never run automatically. The directory body is documented but not yet verified live; if
+Password Safe rejects it, the message is shown and step 8 stays a console task.
+
+Still console-only: resource zone and broker, access and password policies, discovery
+credentials and scans, directory queries and account Smart Rules.
+
+Password policies are read from `PasswordRules` (the older `PasswordPolicies` path is tried
+only on a 404); earlier builds showed them as `no API` on tenants that do serve them.
 
 ## Why the dashboard does not just configure the tenant
 

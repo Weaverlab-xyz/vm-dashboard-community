@@ -1126,6 +1126,7 @@ from .api import roles as roles_api  # noqa: E402
 from .api import workgroup_overrides as workgroup_overrides_api  # noqa: E402
 from .api import cloud_identity as cloud_identity_api  # noqa: E402
 from .api import entitle_bundles as entitle_bundles_api  # noqa: E402
+from .api import entitle_audit_webhook as entitle_audit_webhook_api  # noqa: E402
 from .api import gateways as gateways_api  # noqa: E402
 from .api import agent_hosts as agent_hosts_api  # noqa: E402
 from .api import expiry as expiry_api  # noqa: E402
@@ -1193,6 +1194,7 @@ app.include_router(setup.router)
 app.include_router(secrets.router)
 app.include_router(cloud_identity_api.router)
 app.include_router(entitle_bundles_api.router)
+app.include_router(entitle_audit_webhook_api.router)
 app.include_router(storage.router)
 # The cloud consoles' API layer, gated by the SAME page group as their pages.
 #
@@ -1489,6 +1491,87 @@ try:
                        dependencies=[_feature_gate("agentcell_enabled")])
 except ImportError as exc:
     logger.warning("API router 'agentcell' not loaded: %s", exc)
+
+try:
+    # Identity Security Insights (preview): read-only, administrators only. Its own flag --
+    # nothing else depends on it, and off means no route exists.
+    from .api import insights as insights_api  # noqa: E402
+    app.include_router(insights_api.router,
+                       dependencies=[_feature_gate("insights_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'insights' not loaded: %s", exc)
+
+try:
+    # EPM for Windows (preview): read-only, administrators only. Its own flag -- off means no
+    # route exists. A POV reaches EPM-W through its own tenant (api/pov_epmw), not this.
+    from .api import epmw as epmw_api  # noqa: E402
+    app.include_router(epmw_api.router,
+                       dependencies=[_feature_gate("epmw_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'epmw' not loaded: %s", exc)
+
+try:
+    # CI/CD workload identity (preview): which pipelines each cloud trusts. Read-only,
+    # administrators only. Its own flag -- off means no route exists.
+    from .api import pipeline_trust as pipeline_trust_api  # noqa: E402
+    app.include_router(pipeline_trust_api.router,
+                       dependencies=[_feature_gate("pipeline_trust_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'pipeline_trust' not loaded: %s", exc)
+
+try:
+    # AWS IAM Identity Center (preview): permission sets, assignments, users and groups.
+    # Read-only, administrators only. Its own flag -- off means no route exists.
+    from .api import identity_center as identity_center_api  # noqa: E402
+    app.include_router(identity_center_api.router,
+                       dependencies=[_feature_gate("identity_center_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'identity_center' not loaded: %s", exc)
+
+try:
+    # Entra ID privileged access (preview): PIM role assignments and Conditional Access
+    # policies of each registered Entra directory. Read-only, administrators only.
+    from .api import entra_governance as entra_governance_api  # noqa: E402
+    app.include_router(entra_governance_api.router,
+                       dependencies=[_feature_gate("entra_governance_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'entra_governance' not loaded: %s", exc)
+
+try:
+    # AWS privileged access (preview): admin-equivalent IAM roles, their trust policies,
+    # and IAM users holding admin. Read-only, administrators only.
+    from .api import aws_privileged_access as aws_privileged_access_api  # noqa: E402
+    app.include_router(aws_privileged_access_api.router,
+                       dependencies=[_feature_gate("aws_privileged_access_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'aws_privileged_access' not loaded: %s", exc)
+
+try:
+    # GCP privileged access (preview): admin on the project, admin service accounts and who
+    # can act as them, PAM entitlements. Read-only, administrators only.
+    from .api import gcp_privileged_access as gcp_privileged_access_api  # noqa: E402
+    app.include_router(gcp_privileged_access_api.router,
+                       dependencies=[_feature_gate("gcp_privileged_access_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'gcp_privileged_access' not loaded: %s", exc)
+
+try:
+    # Entitle requestable access (preview): what can be requested through Entitle on AWS,
+    # Azure and GCP, and what its policies grant. Read-only, administrators only.
+    from .api import entitle_privileged as entitle_privileged_api  # noqa: E402
+    app.include_router(entitle_privileged_api.router,
+                       dependencies=[_feature_gate("entitle_privileged_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'entitle_privileged' not loaded: %s", exc)
+
+try:
+    # Insights on Privileged access (preview): Insights' paths to each section's rows, and
+    # its AI explanation of one on request. Read-only but for that explanation.
+    from .api import insights_privileged as insights_privileged_api  # noqa: E402
+    app.include_router(insights_privileged_api.router,
+                       dependencies=[_feature_gate("insights_privileged_enabled")])
+except ImportError as exc:
+    logger.warning("API router 'insights_privileged' not loaded: %s", exc)
 
 try:
     # The Demo hub's API. The estate profile's page group, as /demo is -- on a POV
@@ -1938,6 +2021,67 @@ async def gcp_page(request: Request):
          dependencies=[_profile_page_gate("cloud_pages")])
 async def oci_page(request: Request):
     return templates.TemplateResponse(request, "oci/index.html", {"request": request})
+
+
+@app.get("/epmw", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("epmw_enabled")])
+async def epmw_page(request: Request):
+    """EPM for Windows (preview): the configured instance's computers, policies and recent
+    events, read-only. Administrator-only, enforced by the API the page reads."""
+    return templates.TemplateResponse(request, "epmw/index.html", {"request": request})
+
+
+@app.get("/insights", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("insights_enabled")])
+async def insights_page(request: Request):
+    """Identity Security Insights (preview): identities, recommendations, detections and
+    paths to privilege, read-only. Administrator-only, enforced by the API the page reads --
+    the same shape as /health. Four tabs and an AI explanation; see the template."""
+    return templates.TemplateResponse(request, "insights/index.html", {"request": request})
+
+
+@app.get("/pipeline-trust", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("pipeline_trust_enabled")])
+async def pipeline_trust_page(request: Request):
+    """CI/CD workload identity (preview): the pipeline trusts each cloud holds and how broad
+    each is, read-only. Administrator-only, enforced by the API the page reads."""
+    return templates.TemplateResponse(request, "pipeline_trust/index.html", {"request": request})
+
+
+@app.get("/identity-center", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("identity_center_enabled")])
+async def identity_center_page(request: Request):
+    """AWS IAM Identity Center (preview): who can sign in to which account, read-only.
+    Administrator-only, enforced by the API the page reads."""
+    return templates.TemplateResponse(request, "identity_center/index.html", {"request": request})
+
+
+@app.get("/privileged-access", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("privileged_access_enabled")])
+async def privileged_access_page(request: Request):
+    """Privileged access (preview): Entra ID roles and Conditional Access, AWS admin roles
+    and users, GCP project admin and service accounts, and what can be requested through
+    Entitle, read-only. Each section has its own flag; the page is served when any is on
+    (the derived privileged_access_enabled). Administrator-only, enforced by the APIs the
+    page reads."""
+    return templates.TemplateResponse(request, "privileged_access/index.html", {"request": request})
+
+
+# The Entra page became the Entra section of /privileged-access. Bookmarks and the docs of
+# the release that shipped it still point here, so it redirects under its own gate.
+@app.get("/entra-governance", include_in_schema=False,
+         dependencies=[_feature_gate("entra_governance_enabled")])
+async def entra_governance_page():
+    return _Redirect("/privileged-access", status_code=301)
+
+
+@app.get("/identities", response_class=HTMLResponse, include_in_schema=False,
+         dependencies=[_feature_gate("cloud_identity_discovery_enabled")])
+async def identities_page(request: Request):
+    """Cloud credential discovery: long-lived keys per cloud, read-only. Administrator-only,
+    enforced by the /api/{aws,azure,gcp}/identities routes the page reads, the same shape as
+    /health and /insights. No action exists on the page or behind it."""
+    return templates.TemplateResponse(request, "identities/index.html", {"request": request})
 
 
 @app.get("/workload-lab", response_class=HTMLResponse, include_in_schema=False,

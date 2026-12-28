@@ -1,0 +1,396 @@
+{% extends "base.html" %}
+{% block title %}Identity Security Insights{% endblock %}
+
+{# Identity Security Insights (preview). Read-only: backed by /api/insights/*, which is
+   administrator-only and gated on insights_enabled. Four tabs over the Insights public API
+   -- identities, recommendations (posture), detections (ITDR) and paths to privilege --
+   plus an AI explanation of one finding or path, streamed as NDJSON.
+   Every API call goes through window.API or carries an Authorization header: this
+   dashboard sets no auth cookie, so a bare fetch() is anonymous. Nothing here changes a
+   finding's status; that call is deliberately not built. #}
+
+{% block content %}
+<div class="max-w-6xl mx-auto py-8 px-4" x-data="insightsPage()">
+
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3 sm:mb-1">
+    <h1 class="text-2xl font-bold text-gray-800">
+      Identity Security Insights
+      <span class="ml-2 align-middle text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Preview</span>
+    </h1>
+    <div class="flex gap-2">
+      <button @click="testConnection()" :disabled="testing"
+              class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+        <span x-text="testing ? 'Testing…' : 'Test connection'"></span>
+      </button>
+      <button @click="load(true)"
+              class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg">
+        Reload
+      </button>
+    </div>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    What BeyondTrust Insights reports about the identities on this site and how much privilege
+    each really holds: posture recommendations, identity threat detections, and the paths that
+    lead to privilege. Read-only. A privilege score is 0 to 10; <em>true</em> privilege counts
+    what an identity can reach through other identities and groups, <em>direct</em> only what it
+    is granted itself.
+    <a href="/docs/preview/insights" target="_blank" class="text-blue-600 hover:text-blue-800 underline">Feature guide</a>.
+  </p>
+
+  <div x-show="toast" x-cloak x-transition
+       :class="toastType === 'error' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-green-50 border-green-200 text-green-700'"
+       class="mb-6 border rounded-lg px-4 py-3 text-sm" x-text="toast"></div>
+
+  <div x-show="status.problem" x-cloak class="mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+    <span x-text="status.problem"></span>
+    <span class="block mt-1 text-xs">Settings → Preview features → Identity Security Insights.</span>
+  </div>
+
+  <div class="border-b border-gray-200 mb-4 flex flex-wrap gap-1" role="tablist" aria-label="Insights data">
+    <template x-for="t in tabs" :key="t.key">
+      <button type="button" role="tab" @click="select(t.key)"
+              :aria-selected="activeTab === t.key ? 'true' : 'false'"
+              :class="activeTab === t.key
+                        ? 'border-blue-600 text-blue-700'
+                        : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'"
+              class="px-3 py-2 -mb-px border-b-2 text-sm font-medium"
+              x-text="t.label"></button>
+    </template>
+  </div>
+
+  {# Tab markers the persona-card guard reads: activeTab === 'identities' ... #}
+  <div class="flex flex-wrap items-end gap-3 mb-4">
+    <template x-if="activeTab === 'identities'">
+      <label class="text-xs text-gray-500">True privilege
+        <select x-model="filters.category" @change="load(true)"
+                class="block border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-gray-700">
+          <option value="">Any (highest first)</option>
+          <option value="highest">Highest</option>
+          <option value="high">High</option>
+          <option value="moderate">Moderate</option>
+          <option value="low">Low</option>
+          <option value="none">None</option>
+          <option value="undetermined">Undetermined</option>
+        </select>
+      </label>
+    </template>
+    <template x-if="activeTab === 'recommendations' || activeTab === 'detections'">
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="text-xs text-gray-500">Status
+          <select x-model="filters.status" @change="load(true)"
+                  class="block border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-gray-700">
+            <option value="">Open and in progress</option>
+            <option value="resolved">Resolved</option>
+            <option value="false_positive">False positive</option>
+            <option value="expected">Expected</option>
+            <option value="any">Every status</option>
+          </select>
+        </label>
+        <label class="text-xs text-gray-500">Theme
+          <select x-model="filters.theme" @change="load(true)"
+                  class="block border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-gray-700">
+            <option value="">Any theme</option>
+            <option value="excessive_access">Excessive access</option>
+            <option value="hygiene">Hygiene</option>
+            <option value="misconfiguration">Misconfiguration</option>
+            <option value="risky_behavior">Risky behavior</option>
+            <option value="indicator_of_attack">Indicator of attack</option>
+            <option value="indicator_of_compromise">Indicator of compromise</option>
+          </select>
+        </label>
+      </div>
+    </template>
+    <template x-if="activeTab === 'paths'">
+      <div class="flex flex-wrap items-center gap-4 pb-2">
+        <label class="inline-flex items-center gap-2 text-sm text-gray-600">
+          <input type="checkbox" x-model="filters.lateral" @change="load(true)" class="rounded border-gray-300">
+          Lateral movement
+        </label>
+        <label class="inline-flex items-center gap-2 text-sm text-gray-600">
+          <input type="checkbox" x-model="filters.escalation" @change="load(true)" class="rounded border-gray-300">
+          Privilege escalation
+        </label>
+      </div>
+    </template>
+  </div>
+
+  <div x-show="loading" class="text-sm text-gray-500">Loading…</div>
+  <div x-show="!loading && error" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" x-text="error"></div>
+  <div x-show="!loading && !error && !items.length" x-cloak
+       class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+    Nothing to show for these filters.
+  </div>
+
+  <div x-show="!loading && !error && items.length" x-cloak class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs text-gray-500 uppercase tracking-wide">
+        <template x-if="activeTab === 'identities'">
+          <tr>
+            <th class="text-left px-4 py-2">Identity</th><th class="text-left px-4 py-2">Type</th>
+            <th class="text-left px-4 py-2">Role</th><th class="text-left px-4 py-2">True privilege</th>
+            <th class="text-left px-4 py-2">Direct privilege</th>
+          </tr>
+        </template>
+        <template x-if="activeTab === 'recommendations' || activeTab === 'detections'">
+          <tr>
+            <th class="text-left px-4 py-2">Finding</th><th class="text-left px-4 py-2">Status</th>
+            <th class="text-left px-4 py-2">Max true privilege</th><th class="text-left px-4 py-2">Last seen</th>
+            <th class="px-4 py-2"></th>
+          </tr>
+        </template>
+        <template x-if="activeTab === 'paths'">
+          <tr>
+            <th class="text-left px-4 py-2">Path</th><th class="text-left px-4 py-2">Privilege</th>
+            <th class="text-left px-4 py-2">Flags</th><th class="text-left px-4 py-2">Steps</th>
+            <th class="px-4 py-2"></th>
+          </tr>
+        </template>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        <template x-for="row in items" :key="row.id">
+          <tr class="hover:bg-gray-50 align-top">
+            <template x-if="activeTab === 'identities'">
+              <td class="px-4 py-2 text-gray-800" x-text="who(row)"></td>
+            </template>
+            <template x-if="activeTab === 'identities'">
+              <td class="px-4 py-2 text-gray-600" x-text="row.type"></td>
+            </template>
+            <template x-if="activeTab === 'identities'">
+              <td class="px-4 py-2 text-gray-600" x-text="[row.title, row.department].filter(Boolean).join(' · ') || '—'"></td>
+            </template>
+            <template x-if="activeTab === 'identities'">
+              <td class="px-4 py-2" x-text="score(row.true_privilege, row.true_privilege_category)"></td>
+            </template>
+            <template x-if="activeTab === 'identities'">
+              <td class="px-4 py-2" x-text="score(row.direct_privilege, row.direct_privilege_category)"></td>
+            </template>
+
+            <template x-if="activeTab === 'recommendations' || activeTab === 'detections'">
+              <td class="px-4 py-2 text-gray-800">
+                <div x-text="row.description || 'No description'"></div>
+                <div class="text-xs text-gray-400 font-mono" x-text="row.id"></div>
+              </td>
+            </template>
+            <template x-if="activeTab === 'recommendations' || activeTab === 'detections'">
+              <td class="px-4 py-2 text-gray-600" x-text="(row.status || '').replace(/_/g, ' ')"></td>
+            </template>
+            <template x-if="activeTab === 'recommendations' || activeTab === 'detections'">
+              <td class="px-4 py-2" x-text="row.max_true_privilege == null ? '—' : row.max_true_privilege"></td>
+            </template>
+            <template x-if="activeTab === 'recommendations' || activeTab === 'detections'">
+              <td class="px-4 py-2 text-gray-600" x-text="when(row.last_discovered)"></td>
+            </template>
+            <template x-if="activeTab === 'recommendations' || activeTab === 'detections'">
+              <td class="px-4 py-2 text-right">
+                <button @click="explain(row)" class="text-blue-600 hover:text-blue-800 text-sm">Explain</button>
+              </td>
+            </template>
+
+            <template x-if="activeTab === 'paths'">
+              <td class="px-4 py-2 text-gray-800">
+                <div x-text="[row.provider, row.type].filter(Boolean).join(' · ')"></div>
+                <div class="text-xs text-gray-400 font-mono" x-text="row.id"></div>
+              </td>
+            </template>
+            <template x-if="activeTab === 'paths'">
+              <td class="px-4 py-2" x-text="score(row.privilege, row.privilege_category)"></td>
+            </template>
+            <template x-if="activeTab === 'paths'">
+              <td class="px-4 py-2 text-gray-600" x-text="flags(row)"></td>
+            </template>
+            <template x-if="activeTab === 'paths'">
+              <td class="px-4 py-2 text-gray-600" x-text="steps(row)"></td>
+            </template>
+            <template x-if="activeTab === 'paths'">
+              <td class="px-4 py-2 text-right">
+                <button @click="explain(row)" class="text-blue-600 hover:text-blue-800 text-sm">Explain</button>
+              </td>
+            </template>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <div x-show="!loading && !error && items.length" x-cloak class="flex items-center justify-between mt-3 text-sm text-gray-500">
+    <span x-text="total == null ? (items.length + ' shown') : (items.length + ' shown of ' + total)"></span>
+    <span class="flex gap-2">
+      <button x-show="page > 1" @click="load(true)" class="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-1 rounded-lg">First page</button>
+      <button x-show="nextToken" @click="next()" class="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-1 rounded-lg">Next page</button>
+    </span>
+  </div>
+
+  {# The AI explanation. Streamed text, rendered as plain text: it is markdown, but this page
+     has no sanitising renderer and an explanation quotes names out of the customer's own
+     directory. #}
+  <div x-show="exp.open" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-black bg-opacity-40 px-4"
+       @keydown.escape.window="closeExplain()">
+    <div class="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-screen overflow-y-auto p-6">
+      <div class="flex items-start justify-between mb-3">
+        <h2 class="text-lg font-semibold text-gray-800">AI explanation</h2>
+        <button @click="closeExplain()" class="text-gray-400 hover:text-gray-600 text-xl leading-none" aria-label="Close">&times;</button>
+      </div>
+      <p class="text-xs text-gray-400 font-mono mb-3" x-text="exp.id"></p>
+      <div x-show="exp.error" class="mb-3 bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="exp.error"></div>
+      <div class="text-sm text-gray-800 whitespace-pre-wrap" x-text="exp.text"></div>
+      <p x-show="exp.streaming" class="text-xs text-gray-400 mt-3">Generating…</p>
+      <p x-show="exp.cut" class="text-xs text-amber-700 mt-3">The explanation was cut short (token limit).</p>
+      <p class="text-[11px] text-gray-400 mt-4">AI-generated. Each explanation spends the site's AI budget (120 per user, refilled one every 30 seconds).</p>
+    </div>
+  </div>
+</div>
+
+<script>
+function insightsPage() {
+  return {
+    tabs: [
+      { key: 'identities', label: 'Identities' },
+      { key: 'recommendations', label: 'Recommendations' },
+      { key: 'detections', label: 'Detections' },
+      { key: 'paths', label: 'Paths to privilege' },
+    ],
+    activeTab: 'identities',
+    status: {},
+    items: [], total: null, nextToken: '', page: 1,
+    loading: false, error: '', testing: false,
+    toast: '', toastType: 'success', _toastTimer: null,
+    filters: { category: '', status: '', theme: '', lateral: false, escalation: false },
+    exp: { open: false, id: '', text: '', error: '', streaming: false, cut: false },
+    _ctl: null,
+
+    async init() {
+      const h = (window.location.hash || '').replace('#', '');
+      if (this.tabs.some(t => t.key === h)) this.activeTab = h;
+      try { this.status = (await API.get('/api/insights/status')) || {}; } catch (e) { this.status = { problem: e.message }; }
+      await this.load(true);
+    },
+    select(key) {
+      this.activeTab = key;
+      window.location.hash = key;
+      this.load(true);
+    },
+    notify(msg, type) {
+      this.toast = msg; this.toastType = type || 'success';
+      clearTimeout(this._toastTimer);
+      this._toastTimer = setTimeout(() => { this.toast = ''; }, 6000);
+    },
+    query(token) {
+      const p = new URLSearchParams();
+      p.append('page_size', '25');
+      p.append('include_total_size', 'true');
+      if (token) p.append('page_token', token);
+      const f = this.filters;
+      if (this.activeTab === 'identities' && f.category) p.append('true_privilege[category]', f.category);
+      if (this.activeTab === 'recommendations' || this.activeTab === 'detections') {
+        if (f.status === 'any') p.append('status[any]', 'true');
+        else if (f.status) p.append('status[eq]', f.status);
+        if (f.theme) p.append('theme[eq]', f.theme);
+      }
+      if (this.activeTab === 'paths') {
+        if (f.lateral) p.append('lateral_movement[eq]', 'true');
+        if (f.escalation) p.append('privilege_escalation[eq]', 'true');
+      }
+      return p.toString();
+    },
+    async fetchPage(token) {
+      this.loading = true; this.error = '';
+      try {
+        const r = (await API.get('/api/insights/' + this.activeTab + '?' + this.query(token))) || {};
+        this.items = r.items || [];
+        this.nextToken = r.next_page_token || '';
+        this.total = r.total_size == null ? null : r.total_size;
+      } catch (e) {
+        this.items = []; this.nextToken = ''; this.total = null;
+        this.error = e.message;
+      } finally { this.loading = false; }
+    },
+    async load(first) {
+      if (first) this.page = 1;
+      await this.fetchPage('');
+    },
+    async next() {
+      const token = this.nextToken;
+      this.page += 1;
+      await this.fetchPage(token);
+    },
+    async testConnection() {
+      this.testing = true;
+      try {
+        const r = await API.post('/api/insights/test', {});
+        this.notify('Connected via ' + r.auth_mode + (r.identities == null ? '.' : ' — ' + r.identities + ' identities.'));
+      } catch (e) { this.notify(e.message, 'error'); }
+      finally { this.testing = false; }
+    },
+
+    who(r) { return r.full_name || r.primary_email || r.hostname || r.application_name || r.id; },
+    score(n, cat) { return (n == null ? '—' : n) + (cat ? ' (' + cat + ')' : ''); },
+    when(t) { return t ? new Date(t).toLocaleString() : '—'; },
+    flags(r) {
+      const out = [];
+      if (r.lateral_movement) out.push('lateral movement');
+      if (r.privilege_escalation) out.push('escalation');
+      if (r.cross_provider) out.push('cross-provider');
+      if (r.truncated) out.push('truncated');
+      return out.join(', ') || '—';
+    },
+    steps(r) {
+      const g = r.subgraph || {};
+      return (g.nodes || []).length + ' nodes, ' + (g.edges || []).length + ' edges';
+    },
+
+    async explain(row) {
+      const kind = this.activeTab === 'recommendations' ? 'recommendation_id'
+                 : this.activeTab === 'detections' ? 'detection_id' : 'path_id';
+      if (this._ctl) this._ctl.abort();
+      this._ctl = new AbortController();
+      this.exp = { open: true, id: row.id, text: '', error: '', streaming: true, cut: false };
+      // NDJSON over a POST: window.API.request reads one JSON body, so this goes round it
+      // and carries the Authorization header itself.
+      const url = '/api/insights/explain';
+      const token = Alpine.store('auth').token;
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ [kind]: row.id }),
+          signal: this._ctl.signal,
+        });
+        if (resp.status === 401) { Alpine.store('auth').logout(); return; }
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+          throw new Error(typeof err.detail === 'string' ? err.detail : 'HTTP ' + resp.status);
+        }
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) this.onEvent(line);
+          }
+        }
+        if (buf.trim()) this.onEvent(buf.trim());
+      } catch (e) {
+        if (e.name !== 'AbortError') this.exp.error = e.message;
+      } finally { this.exp.streaming = false; }
+    },
+    onEvent(line) {
+      let ev;
+      try { ev = JSON.parse(line); } catch (e) { return; }
+      if (ev.type === 'text') this.exp.text += ev.text || '';
+      else if (ev.type === 'end') this.exp.cut = ev.stop_reason === 'max_tokens';
+      else if (ev.type === 'error') this.exp.error = (ev.error && ev.error.message) || 'The explanation failed.';
+    },
+    closeExplain() {
+      if (this._ctl) this._ctl.abort();
+      this.exp.open = false;
+    },
+  };
+}
+</script>
+{% endblock %}

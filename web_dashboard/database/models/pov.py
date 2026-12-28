@@ -96,6 +96,25 @@ class PovEnvironment(Base):
     entitle_tenant_id = Column(String(36),
                                ForeignKey("beyondtrust_tenants.id", ondelete="SET NULL"),
                                index=True, nullable=True)
+    # The fourth product: the customer's own Identity Security Insights site (a tenant of
+    # kind "insights": site id + a Personal Access Token). Read-only; nothing is wired.
+    # Added by migration 0018 -- NOT the legacy ALTER list, which is frozen. A blueprint
+    # holds no tenants (see PovBlueprint), so there is no column for it there.
+    insights_tenant_id = Column(String(36),
+                                ForeignKey("beyondtrust_tenants.id", ondelete="SET NULL"),
+                                index=True, nullable=True)
+    # The fifth: the customer's own EPM for Linux site (a tenant of kind "epml"). Read-only
+    # for now (agent packages); activating the agent on a guest is a later slice. Added by
+    # migration 0019.
+    epml_tenant_id = Column(String(36),
+                            ForeignKey("beyondtrust_tenants.id", ondelete="SET NULL"),
+                            index=True, nullable=True)
+    # The sixth: the customer's own EPM for Windows instance (a tenant of kind "epmw": an
+    # OAuth API account). Read-only for now (About + computers/policies); installing the
+    # agent and editing application groups are later slices. Added by migration 0020.
+    epmw_tenant_id = Column(String(36),
+                            ForeignKey("beyondtrust_tenants.id", ondelete="SET NULL"),
+                            index=True, nullable=True)
 
     # Which use cases this POV tests -- the "Use cases chosen" step of its Setup tab. A
     # comma-separated subset of pra,password_safe,entitle (a Password-Safe-only POV, a

@@ -51,7 +51,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from ..database import Job, PovEnvironment, SessionLocal
+from ..database import Job, PovEnvironment, PovEnvironmentVM, SessionLocal
 from . import job_service, lab_platforms
 from ..utils.clock import utcnow
 
@@ -233,9 +233,19 @@ async def reconcile(db: Session, platform: str, *, job_id: str = "") -> dict:
                         env.name, env.runstate or "?", runstate)
             env.runstate = runstate
             changed = True
-            # The VM rows carry their own runstate and nothing else moves them: a
-            # suspend started on the platform side would leave every guest reading
-            # "running" under a "suspended" header. Best effort -- never fail the pass.
+
+        # The VM rows carry their own runstate and nothing else moves them: a suspend
+        # started on the platform side would leave every guest reading "running" under
+        # a "suspended" header. Refresh on a change, AND whenever a guest still says
+        # "running" under an environment that is not -- a row already stale before the
+        # header settled never sees a change again. (The reverse is legitimate: one
+        # guest can be suspended inside a running environment.) Best effort.
+        stale_guests = False
+        if (env.runstate or "") in ("suspended", "stopped", "halted"):
+            stale_guests = db.query(PovEnvironmentVM.id).filter(
+                PovEnvironmentVM.environment_id == env.id,
+                PovEnvironmentVM.runstate == "running").first() is not None
+        if changed or stale_guests:
             try:
                 from . import pov_env_service
                 db.commit()

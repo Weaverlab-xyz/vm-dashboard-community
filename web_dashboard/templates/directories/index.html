@@ -50,9 +50,9 @@
     <strong>Register on-prem</strong> records an on-premises AD or LDAP directory reached through a
     remote agent, so Config Management playbooks can change it; <strong>Import from Password
     Safe</strong> does the same for directories Password Safe already manages.
-    <strong>Register identity provider</strong> adds an Entra ID tenant, Okta org or PingOne
-    environment: browse its users and groups, and, once you turn writes on for it, change
-    group membership.
+    <strong>Register identity provider</strong> adds an Entra ID tenant, Okta org, PingOne
+    environment, Google Workspace domain or Keycloak realm: browse its users and groups, and,
+    once you turn writes on for it, change group membership.
   </p>
 
   <div x-show="toast" x-cloak x-transition
@@ -87,7 +87,7 @@
             <td class="px-4 py-3 text-xs text-gray-600">
               <div x-show="!d.is_idp" x-text="d.cloud.toUpperCase() + ' · ' + (d.region || (d.locations || []).join(', ') || '—')"></div>
               <div x-show="!d.is_idp" class="font-mono text-gray-400" x-text="d.directory_id || d.resource_name || (d.host ? d.host + ':' + d.port : '')"></div>
-              <div x-show="d.is_idp" x-text="'Cloud · ' + (d.provider === 'okta' ? d.endpoint : (d.provider === 'pingone' ? 'pingone.' + d.endpoint : 'Microsoft Graph'))"></div>
+              <div x-show="d.is_idp" x-text="'Cloud · ' + (['okta', 'google_workspace', 'keycloak'].includes(d.provider) ? d.endpoint : (d.provider === 'pingone' ? 'pingone.' + d.endpoint : (d.provider === 'aws_identity_center' ? 'AWS · ' + d.endpoint : 'Microsoft Graph')))"></div>
               <div x-show="d.is_idp && d.tenant_id" class="font-mono text-gray-400" x-text="d.tenant_id"></div>
               <div x-show="d.cloud === 'local'" class="text-gray-400" x-text="'via agent ' + (agentName(d.agent_id) || d.agent_id || '— none')"></div>
               <div x-show="(d.dns_ips || []).length" class="text-gray-400" x-text="'DNS ' + (d.dns_ips || []).join(', ')"></div>
@@ -132,7 +132,7 @@
                       class="text-xs border border-gray-200 text-gray-600 hover:bg-gray-50 px-2.5 py-1.5 rounded-lg">Browse</button>
               <button x-show="d.is_idp" @click="testIdp(d)"
                       class="text-xs border border-gray-200 text-gray-600 hover:bg-gray-50 px-2.5 py-1.5 rounded-lg">Test</button>
-              <button x-show="d.is_idp" @click="toggleWrites(d)"
+              <button x-show="d.is_idp && !readOnlyIdp(d.provider)" @click="toggleWrites(d)"
                       class="text-xs border border-gray-200 text-gray-600 hover:bg-gray-50 px-2.5 py-1.5 rounded-lg"
                       x-text="d.writes_enabled ? 'Make read-only' : 'Allow writes'"></button>
               <button x-show="d.source !== 'registered' && d.admin_password_backend && d.admin_password_custody !== 'passwordsafe_managed'"
@@ -541,11 +541,13 @@
        @click.self="cmds.open = false">
     <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 space-y-3 max-h-[90vh] overflow-y-auto">
       <h3 class="text-lg font-semibold text-gray-800">On-prem VyOS commands</h3>
-      <p class="text-xs text-gray-500">Paste these into configure mode on your on-prem router. They hold no secret.
+      <p class="text-xs text-gray-500">Paste these into configure mode on your on-prem router. <span x-show="cmds.psk">Replace the preshared key placeholder with the real key: <strong>Reveal preshared key</strong> fills it in.</span>
         Allow the tunnel and the VPC ranges through your firewall on the AD ports, then use <strong>Check link</strong>.</p>
       <div x-show="cmds.error" class="text-sm text-red-600" x-text="cmds.error"></div>
       <pre class="bg-gray-900 text-gray-100 text-xs rounded-lg p-3 overflow-x-auto whitespace-pre" x-text="cmds.text"></pre>
       <div class="flex justify-end gap-2">
+        <button x-show="cmds.canAddPsk" @click="addPsk()" :disabled="cmds.adding" class="px-4 py-2 text-sm border border-gray-300 rounded-lg disabled:opacity-50">Add preshared key</button>
+        <button x-show="cmds.psk" @click="revealPsk()" class="px-4 py-2 text-sm border border-gray-300 rounded-lg">Reveal preshared key</button>
         <button @click="navigator.clipboard && navigator.clipboard.writeText(cmds.text)" class="px-4 py-2 text-sm border border-gray-300 rounded-lg">Copy</button>
         <button @click="cmds.open = false" class="px-4 py-2 text-sm border border-gray-300 rounded-lg">Close</button>
       </div>
@@ -627,6 +629,9 @@
             <option value="entra_id">Microsoft Entra ID</option>
             <option value="okta">Okta</option>
             <option value="pingone">PingOne</option>
+            <option value="google_workspace">Google Workspace</option>
+            <option value="keycloak">Keycloak</option>
+            <option value="aws_identity_center">AWS IAM Identity Center</option>
           </select>
         </div>
         <div>
@@ -650,10 +655,72 @@
           <template x-for="t in (idpOpts.pingone_regions || ['com'])" :key="t"><option :value="t" x-text="'pingone.' + t"></option></template>
         </select>
       </div>
-      <div x-show="idp.provider !== 'okta' && idp.auth_mode !== 'dashboard_azure'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div x-show="idp.provider === 'google_workspace'" class="space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Primary domain</label>
+            <input x-model="idp.endpoint" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="example.com">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Admin to act as</label>
+            <input x-model="idp.client_id" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="dashboard-reader@example.com">
+          </div>
+        </div>
+        <div class="text-xs text-amber-800 p-3 bg-amber-50 rounded-lg">
+          <strong>Domain-wide delegation is powerful.</strong> The service account can act as the
+          admin above for every scope you delegate to it. Delegate only the two read scopes,
+          <code>admin.directory.user.readonly</code> and <code>admin.directory.group.readonly</code>,
+          plus <code>admin.directory.group.member</code> only if you allow membership changes, and
+          make the admin a dedicated one with a role that can do no more. The credential is the
+          service account's JSON key, or nothing in the keyless mode. Tested against a mocked API only.
+        </div>
+        <div x-show="idp.auth_mode === 'dashboard_gcp'" class="space-y-2">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Delegated service account</label>
+            <input x-model="idp.service_account" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="dir-reader@my-project.iam.gserviceaccount.com">
+          </div>
+          <div class="text-xs text-gray-500 p-3 bg-gray-50 rounded-lg">
+            No key is stored. The dashboard's own GCP identity asks Google to sign as this service
+            account, so it needs <em>Service Account Token Creator</em>
+            (<code>roles/iam.serviceAccountTokenCreator</code>) on it, and the IAM Credentials API
+            must be enabled. Domain-wide delegation is still set up for this service account's client id.
+          </div>
+        </div>
+      </div>
+      <div x-show="idp.provider === 'keycloak'" class="space-y-2">
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1" x-text="idp.provider === 'pingone' ? 'Environment id' : 'Tenant id'"></label>
-          <input x-model="idp.tenant_id" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="00000000-0000-…">
+          <label class="block text-sm font-medium text-gray-700 mb-1">Server URL</label>
+          <input x-model="idp.endpoint" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="https://sso.example.com">
+        </div>
+        <div class="text-xs text-gray-500 p-3 bg-gray-50 rounded-lg">
+          A confidential client in the realm with service accounts on. Give its service account the
+          <code>realm-management</code> role <code>view-users</code> (and <code>manage-users</code> to allow
+          membership changes), and on Keycloak 26.8 or later add the <code>kc-admin-api</code> client scope to it
+          as a Default scope. Add <code>/auth</code> to the URL only if the server still uses that path.
+        </div>
+      </div>
+      <div x-show="idp.provider === 'aws_identity_center'" class="space-y-2">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Region</label>
+            <input x-model="idp.endpoint" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="Blank: the Identity Center or AWS region in Settings">
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Identity store id <span class="text-gray-400 font-normal">(optional)</span></label>
+            <input x-model="idp.tenant_id" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" placeholder="d-0123456789">
+          </div>
+        </div>
+        <div class="text-xs text-gray-500 p-3 bg-gray-50 rounded-lg">
+          Read only. No credential is stored: the dashboard's own AWS identity reads the identity store,
+          so it needs <code>sso:ListInstances</code> and the <code>identitystore</code> list and describe
+          permissions. Leave the store id blank when the region has one instance. Search matches a user
+          name or group name exactly, because that is all the Identity Store API offers.
+        </div>
+      </div>
+      <div x-show="idp.provider !== 'okta' && idp.provider !== 'google_workspace' && idp.provider !== 'aws_identity_center' && idp.auth_mode !== 'dashboard_azure'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1" x-text="({ pingone: 'Environment id', keycloak: 'Realm' })[idp.provider] || 'Tenant id'"></label>
+          <input x-model="idp.tenant_id" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" :placeholder="idp.provider === 'keycloak' ? 'Realm name, as written' : '00000000-0000-…'">
         </div>
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1">Client id</label>
@@ -675,7 +742,7 @@
         Graph <em>application</em> permissions User.Read.All and Group.Read.All (plus
         GroupMember.ReadWrite.All for writes), admin-consented.
       </div>
-      <div x-show="idp.auth_mode !== 'dashboard_azure'" class="space-y-2">
+      <div x-show="!noSecret(idp.auth_mode)" class="space-y-2">
         <label class="block text-sm font-medium text-gray-700" x-text="secretLabel()"></label>
         <div class="flex gap-4 text-sm text-gray-700">
           <label class="flex items-center gap-1"><input type="radio" value="vault" x-model="idp.cred"> Vault reference</label>
@@ -702,7 +769,7 @@
           </select>
         </div>
       </div>
-      <label class="flex items-start gap-2 text-sm text-gray-700 p-3 bg-amber-50 rounded-lg">
+      <label x-show="!readOnlyIdp(idp.provider)" class="flex items-start gap-2 text-sm text-gray-700 p-3 bg-amber-50 rounded-lg">
         <input type="checkbox" x-model="idp.writes_enabled" class="rounded text-blue-600 mt-0.5">
         <span>Allow group-membership changes from the dashboard. Each add or remove is confirmed and
           audited, and dynamic, synced and role-assignable groups are always refused.</span>
@@ -1036,7 +1103,7 @@ function directoriesPage() {
     psi: { open: false, systems: [] },
     ext: { open: false },
     link: { open: false },
-    cmds: { open: false, text: '', error: '' },
+    cmds: { open: false, text: '', error: '', id: '', psk: '', canAddPsk: false, adding: false },
     idp: { open: false, systems: [] }, idpOpts: {},
     br: { open: false, items: [], members: [], userGroups: [], addResults: [] },
     ent: { open: false, items: [] },
@@ -1170,9 +1237,33 @@ function directoriesPage() {
       finally { l.saving = false; }
     },
     async showCommands(d) {
-      this.cmds = { open: true, text: '', error: '' };
-      try { this.cmds.text = (await API.get(`/api/directories/${d.id}/onprem-commands`)).commands; }
+      this.cmds = { open: true, text: '', error: '', id: d.id, psk: '', canAddPsk: false, adding: false };
+      try {
+        const r = await API.get(`/api/directories/${d.id}/onprem-commands`);
+        this.cmds.text = r.commands; this.cmds.psk = r.psk_placeholder || '';
+        this.cmds.canAddPsk = !r.psk_placeholder && ['awaiting_onprem', 'available', 'failed'].includes(d.status);
+      }
       catch (e) { this.cmds.error = e.message; }
+    },
+    async revealPsk() {
+      this.cmds.error = '';
+      try {
+        const r = await API.post(`/api/directories/${this.cmds.id}/preshared-key`, {});
+        this.cmds.text = this.cmds.text.split(this.cmds.psk).join(r.preshared_key);
+        this.cmds.psk = '';
+      } catch (e) { this.cmds.error = e.message; }
+    },
+    async addPsk() {
+      if (!confirm('Add a preshared key to this site link?\n\nThe tunnel goes down until you paste the key into your on-prem router, so have that router open first.')) return;
+      this.cmds.error = ''; this.cmds.adding = true;
+      try {
+        const r = await API.post(`/api/directories/${this.cmds.id}/preshared-key/add`, {});
+        this.note('Adding the preshared key — job ' + r.job_id.slice(0, 8));
+        await this.load();
+        const d = this.directories.find(x => x.id === this.cmds.id);
+        if (d) await this.showCommands(d);
+      } catch (e) { this.cmds.error = e.message; }
+      finally { this.cmds.adding = false; }
     },
     async checkLink(d) {
       try {
@@ -1194,7 +1285,10 @@ function directoriesPage() {
       finally { this.psi.loading = false; }
     },
     psiKind(c) {
-      if (c.idp) return ({ entra_id: 'Entra ID', okta: 'Okta', pingone: 'PingOne' })[c.provider] || c.provider;
+      if (c.idp) return ({ entra_id: 'Entra ID', okta: 'Okta', pingone: 'PingOne',
+                           google_workspace: 'Google Workspace',
+                           keycloak: 'Keycloak',
+                           aws_identity_center: 'IAM Identity Center' })[c.provider] || c.provider;
       if (c.provider === 'ldap') return c.vendor === 'pingdirectory' ? 'PingDirectory' : 'LDAP';
       return 'Active Directory';
     },
@@ -1310,7 +1404,7 @@ function directoriesPage() {
         try { this.idpOpts = await API.get('/api/directories/idp/options'); } catch (e) { this.idpOpts = {}; }
       }
       this.idp = { open: true, provider: 'entra_id', auth_mode: 'client_secret', name: '',
-                   endpoint: '', tenant_id: '', client_id: '', key_id: '', cred: 'vault',
+                   endpoint: '', tenant_id: '', client_id: '', key_id: '', service_account: '', cred: 'vault',
                    credentials_ref: '', ps_host: '', accountKey: '', systems: [],
                    accountsLoading: false, accountsError: '', writes_enabled: false,
                    saving: false, error: '' };
@@ -1319,22 +1413,38 @@ function directoriesPage() {
       const p = (this.idpOpts.providers || []).find(x => x.id === this.idp.provider);
       return p ? p.auth_modes : ({ entra_id: ['client_secret', 'dashboard_azure'],
                                    okta: ['ssws', 'private_key_jwt'],
-                                   pingone: ['client_secret'] })[this.idp.provider] || [];
+                                   pingone: ['client_secret'],
+                                   google_workspace: ['service_account_delegated', 'dashboard_gcp'],
+                                   keycloak: ['client_secret'],
+                                   aws_identity_center: ['dashboard_aws'] })[this.idp.provider] || [];
+    },
+    noSecret(mode) {
+      return ['dashboard_azure', 'dashboard_gcp', 'dashboard_aws'].includes(mode);
+    },
+    readOnlyIdp(provider) {
+      return (this.idpOpts.read_only_providers || []).includes(provider);
     },
     idpProviderChanged() {
       const i = this.idp;
+      if (this.readOnlyIdp(i.provider)) i.writes_enabled = false;
       i.auth_mode = this.idpModes()[0] || '';
       i.endpoint = i.provider === 'pingone' ? 'com' : '';
     },
     authModeLabel(m) {
       return ({ client_secret: 'Client secret', dashboard_azure: "Dashboard's Azure identity",
-                ssws: 'API token', private_key_jwt: 'API Services app (private key)' })[m] || m;
+                ssws: 'API token', private_key_jwt: 'API Services app (private key)',
+                service_account_delegated: 'Service account key, domain-wide delegation',
+                dashboard_gcp: "Dashboard's GCP identity (keyless)",
+                dashboard_aws: "Dashboard's AWS identity" })[m] || m;
     },
     secretLabel() {
-      return ({ ssws: 'API token', private_key_jwt: 'Private key (PEM)' })[this.idp.auth_mode] || 'Client secret';
+      return ({ ssws: 'API token', private_key_jwt: 'Private key (PEM)',
+                service_account_delegated: 'Service account JSON key' })[this.idp.auth_mode] || 'Client secret';
     },
     credentialText(d) {
       if (d.credential_kind === 'dashboard_azure') return "dashboard's Azure identity";
+      if (d.credential_kind === 'dashboard_gcp') return "dashboard's GCP identity";
+      if (d.credential_kind === 'dashboard_aws') return "dashboard's AWS identity";
       if (d.credential_kind === 'psmanaged') return 'Password Safe: ' + (d.bind_account || 'managed account');
       if (d.credential_kind === 'vault') return 'vault reference';
       return 'no credential';
@@ -1357,9 +1467,11 @@ function directoriesPage() {
       i.saving = true; i.error = '';
       const body = { provider: i.provider, name: i.name.trim(), endpoint: (i.endpoint || '').trim(),
                      tenant_id: i.tenant_id.trim(), client_id: i.client_id.trim(),
-                     auth_mode: i.auth_mode, writes_enabled: !!i.writes_enabled, options: {} };
+                     auth_mode: i.auth_mode, options: {},
+                     writes_enabled: !this.readOnlyIdp(i.provider) && !!i.writes_enabled };
       if (i.provider === 'okta' && i.key_id.trim()) body.options.key_id = i.key_id.trim();
-      if (i.auth_mode !== 'dashboard_azure') {
+      if (i.auth_mode === 'dashboard_gcp') body.options.service_account = (i.service_account || '').trim();
+      if (!this.noSecret(i.auth_mode)) {
         if (i.cred === 'ps') {
           const [systemId, accountId, ...nameParts] = (i.accountKey || '').split(':');
           if (systemId && accountId) {

@@ -27,14 +27,16 @@ that a maintenance window exists is not sensitive; changing one is.
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import ChangeWindow, User, get_db
-from ..services import change_window, change_window_service, job_service
+from ..services import (change_approval_ticket, change_window, change_window_service,
+                        job_service, login_guard)
 from ..services.suspend_schedule import ScheduleError
-from .auth import get_current_user, require_explicit_permission
+from .auth import _client_ip, get_current_user, require_explicit_permission
 from ..utils.clock import utcnow
 
 logger = logging.getLogger(__name__)
@@ -254,6 +256,44 @@ def approve_change(
                                    if job.scheduled_for else ""})
     return {"job_id": job.id, "approved_at": job.approved_at,
             "approved_by": job.approved_by, "already": False}
+
+
+@router.post("/approvals/{job_id}/ticket")
+async def approve_change_from_ticket(job_id: str, request: Request,
+                                     db: Session = Depends(get_db)):
+    """Release a change from the customer's ticket system. No dashboard login.
+
+    Authenticated by the HMAC signature of a notification endpoint that was sent this
+    change, not by a user token, which is why this route takes no user dependency. See
+    :mod:`change_approval_ticket` for what that does and does not allow. Body:
+    ``{"ticket": "CHG0012345", "approver": "jane.doe", "status": "approved"}``.
+    """
+    # Throttle on failures, keyed on the change being attacked and on the source address,
+    # the same way the OAuth token endpoint does (login_guard: DB-backed, so it holds
+    # across both gunicorn workers). Checked before the body is read or any HMAC is
+    # computed, so a throttled caller costs nothing. Nothing clears it on success: behind
+    # a shared NAT one working ticket system would otherwise reset the budget of whoever
+    # is guessing from the same address.
+    ip = _client_ip(request)
+    throttle_key = f"ticket:{job_id}"
+    try:
+        login_guard.check(db, username=throttle_key, ip=ip)
+    except login_guard.LoginThrottled as exc:
+        logger.warning("ticket approval throttled (%s) for job %s from %s",
+                       exc.scope, job_id[:40], ip or "?")
+        return JSONResponse({"detail": "Too many failed attempts. Try again shortly."},
+                            status_code=429,
+                            headers={"Retry-After": str(exc.retry_after)})
+    raw = await request.body()
+    try:
+        out = change_approval_ticket.apply(
+            db, job_id, raw,
+            request.headers.get("x-dashboard-timestamp", ""),
+            request.headers.get("x-dashboard-signature", ""))
+    except change_approval_ticket.CallbackError as exc:
+        login_guard.record_failure(db, username=throttle_key, ip=ip)
+        return JSONResponse({"detail": exc.message}, status_code=exc.status)
+    return out
 
 
 def _by_name(db: Session, name: str) -> Optional[ChangeWindow]:

@@ -15,7 +15,7 @@
 # with argparse exit 2. Keep the base current AND set GOTOOLCHAIN=auto so a
 # future version bump fetches the toolchain go.mod asks for instead of breaking
 # another release.
-FROM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS gcp-guest-agent
+FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gcp-guest-agent
 ENV GOTOOLCHAIN=auto
 ARG GUEST_AGENT_VERSION=20260529.00
 RUN apt-get update \
@@ -63,7 +63,7 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 # does not help, because the tag's current image is built from the same Debian snapshot.
 # See the root Dockerfile for the full note.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
+    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd libssl3t64 openssl openssl-provider-legacy libc6 libc-bin login.defs passwd \
     && apt-get install -y --no-install-recommends \
          qemu-utils \
          ca-certificates \

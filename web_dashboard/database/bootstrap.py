@@ -283,10 +283,11 @@ def init_db():
             _logging.getLogger(__name__).error(
                 "empty-permission migration failed; users with no permission map are "
                 "denied until it succeeds", exc_info=True)
-        # Move stored secrets onto CONFIG_ENCRYPTION_KEY when one is set (a no-op otherwise).
+        # Bring stored secrets to the current key and format (a no-op when they are).
         # Idempotent, so two processes booting together at worst both write a valid token.
         try:
             from ..services import config_service as _cs
+            _cs.start_new_install_on_aes256(_seed_db)
             _cs.reencrypt_stored_secrets(_seed_db)
         except Exception:  # noqa: BLE001 — a backfill must never stop the app booting
             _seed_db.rollback()

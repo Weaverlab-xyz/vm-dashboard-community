@@ -17,7 +17,6 @@ Stdlib only, no app, no Docker. Standalone or under pytest:
     python tests/test_agent_ansible_e2e.py
 """
 
-import importlib.util
 import io
 import json
 import os
@@ -26,13 +25,11 @@ import tarfile
 from urllib.parse import unquote
 import tempfile
 import textwrap
+from _agent_src import load_agent  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-spec = importlib.util.spec_from_file_location("agent", os.path.join(REPO, "runners", "agent", "agent.py"))
-agent = importlib.util.module_from_spec(spec)
-sys.modules["agent"] = agent
-spec.loader.exec_module(agent)
+agent = load_agent("agent")
 
 POLICY = textwrap.dedent("""
     targets:

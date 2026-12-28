@@ -1,0 +1,366 @@
+{% extends "base.html" %}
+{% block title %}Privileged access{% endblock %}
+
+{# Privileged access (preview). Read-only, four sections, each behind its own flag:
+
+   * Entra ID (entra_governance_enabled): for each registered Entra directory, active and
+     eligible directory-role assignments (PIM) and Conditional Access policies, from
+     /api/entra-governance.
+   * AWS (aws_privileged_access_enabled): admin-equivalent IAM roles, who their trust
+     policies let assume them, and IAM users holding admin, from /api/aws-privileged-access.
+   * Entitle (entitle_privileged_enabled): what can be requested through Entitle on AWS,
+     Azure and GCP, and what its policies grant automatically, from /api/entitle-privileged.
+     The AWS and GCP sections also label what Entitle granted, as the Entra one does.
+   * Insights (insights_privileged_enabled) adds to the Entra, AWS and GCP sections: the
+     paths to privilege Insights found to each row, explained on request, from
+     /api/insights-privileged. Macros and the drawer are in _insights.html.
+   * GCP (gcp_privileged_access_enabled): privileged roles on the project, admin service
+     accounts and who can act as them, PAM entitlements, from /api/gcp-privileged-access.
+
+   The page is served when any is on (the derived privileged_access_enabled). Every API
+   is administrator-only. There is no action on this page and none in any of the APIs. A
+   refused or unlicensed read is never shown as an empty list. Design:
+   docs/design/identity-and-platform-gaps.md §3.6. Every call goes through window.API. #}
+
+{% block content %}
+{% from "privileged_access/_insights.html" import badge, note, outside, jit, drawer with context %}
+{% from "privileged_access/_entitle_risk.html" import risk, risk_store with context %}
+{% from "privileged_access/_summary.html" import summary with context %}
+<div class="max-w-6xl mx-auto py-8 px-4">
+  <h1 class="text-2xl font-bold text-gray-800 mb-1">Privileged access</h1>
+  <p class="text-sm text-gray-500 mb-8">
+    Who holds administrative rights all the time, and who can take them on when needed.
+    Read-only: this page never changes a role, a policy or a user.
+  </p>
+
+{{ summary() }}
+
+{% if entra_governance_enabled %}
+<section id="pa-entra" class="mb-10" x-data="entraGovernancePage()">
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-1">
+    <h2 class="text-xl font-semibold text-gray-800">Entra ID</h2>
+    <button @click="load()" :disabled="loading"
+            class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+      <span x-text="loading ? 'Loading…' : 'Reload'"></span>
+    </button>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    Who holds an Entra directory role, who may activate one through PIM, and what each
+    Conditional Access policy covers.
+  </p>
+
+  <p x-show="loading && !loaded" class="text-sm text-gray-500">Loading…</p>
+  <div x-show="loaded && error" x-cloak
+       class="mb-6 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium">Read failed.</span> <span x-text="error"></span>
+  </div>
+  <div x-show="loaded && !error && !dirs.length" x-cloak
+       class="mb-6 bg-white border border-gray-200 rounded-lg px-4 py-3 text-sm text-gray-600">
+    No Entra ID directory is registered. Register one under
+    <a href="/directories" class="text-blue-600 hover:text-blue-800 underline">Directories</a>
+    (a Preview feature), then come back.
+  </div>
+
+  <template x-for="d in dirs" :key="d.id">
+    <div class="mb-10">
+      <div class="flex items-baseline justify-between gap-3 mb-1">
+        <h3 class="text-lg font-semibold text-gray-800" x-text="d.name"></h3>
+        <span class="text-xs text-gray-400" x-show="d.read && d.read.cached_at" x-cloak
+              x-text="'Read ' + (d.read ? d.read.cached_at : '')"></span>
+      </div>
+      <p class="text-xs text-gray-500 mb-3 font-mono break-all" x-text="'Tenant ' + d.tenant_id"></p>
+
+      <p x-show="d.loading" class="text-sm text-gray-500">Loading…</p>
+      <div x-show="d.error" x-cloak
+           class="mb-4 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+        <span class="font-medium">Read failed.</span> <span x-text="d.error"></span>
+      </div>
+
+      <template x-if="d.read">
+        <div>
+          <div x-show="(d.read.findings || []).length" class="grid gap-3 sm:grid-cols-3 mb-4">
+            <template x-for="f in (d.read.findings || [])" :key="f.id">
+              <div class="border rounded-lg px-4 py-3 text-sm" :class="findingClass(f.severity)">
+                <div class="flex items-baseline justify-between gap-2">
+                  <span class="font-medium" x-text="f.label"></span>
+                  <span class="text-lg font-semibold" x-text="f.count"></span>
+                </div>
+                <p class="text-xs mt-1" x-text="f.hint"></p>
+                <ul class="text-xs mt-2 list-disc pl-5">
+                  <template x-for="e in f.examples" :key="e"><li x-text="e"></li></template>
+                  <li x-show="f.count > f.examples.length" x-text="'and ' + (f.count - f.examples.length) + ' more'"></li>
+                </ul>
+              </div>
+            </template>
+          </div>
+          <p x-show="(d.read.findings || []).length === 0 && (d.read.unchecked || []).length === 0"
+             class="mb-4 text-sm text-green-700">No findings: no permanent privileged role outside break-glass accounts, no report-only policy, and no enforced policy excluding a break-glass account.</p>
+          <p x-show="d.read.entitle" class="mb-4 text-xs text-gray-500" x-text="entitleText(d.read.entitle)"></p>
+          {{ note("d.ins") }}
+          {{ outside("d.ins") }}
+          {{ jit("d.ins") }}
+          <p x-show="(d.read.unchecked || []).length" class="mb-4 text-xs text-gray-500"
+             x-text="'Not checked, because its section was not read: ' + (d.read.unchecked || []).map(u => u.label).join('; ') + '.'"></p>
+          <template x-for="sec in sections.filter(s => d.read[s.key])" :key="sec.key">
+            <section class="bg-white border border-gray-200 rounded-lg mb-6">
+              <div class="px-4 py-3 border-b border-gray-100 flex items-baseline justify-between gap-3">
+                <h3 class="text-sm font-semibold text-gray-800" x-text="sec.title"></h3>
+                <span x-show="d.read[sec.key].state === 'ok'" class="text-xs text-gray-500"
+                      x-text="d.read[sec.key].items.length + (d.read[sec.key].truncated ? '+ (capped)' : '')"></span>
+              </div>
+              <div x-show="d.read[sec.key].state === 'no_permission'"
+                   class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+                <span class="font-medium">Not permitted.</span> <span x-text="d.read[sec.key].detail"></span>
+              </div>
+              <div x-show="d.read[sec.key].state === 'unlicensed'"
+                   class="m-4 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+                <span class="font-medium">Not licensed.</span> <span x-text="d.read[sec.key].detail"></span>
+              </div>
+              <div x-show="d.read[sec.key].state === 'error'"
+                   class="m-4 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+                <span class="font-medium">Read failed.</span> <span x-text="d.read[sec.key].detail"></span>
+              </div>
+              <p x-show="d.read[sec.key].state === 'ok' && d.read[sec.key].detail"
+                 class="px-4 pt-3 text-xs text-gray-500" x-text="d.read[sec.key].detail"></p>
+              <p x-show="d.read[sec.key].state === 'ok' && !d.read[sec.key].items.length"
+                 class="px-4 py-4 text-sm text-gray-500">None.</p>
+
+              <template x-if="(sec.key === 'active' || sec.key === 'eligible') && d.read[sec.key].state === 'ok' && d.read[sec.key].items.length">
+              <div class="overflow-x-auto">
+                <table class="min-w-full text-sm">
+                  <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                    <tr>
+                      <th class="text-left px-4 py-2">Role</th>
+                      <th class="text-left px-4 py-2">Principal</th>
+                      <th class="text-left px-4 py-2">How</th>
+                      <th class="text-left px-4 py-2">Scope</th>
+                      <th class="text-left px-4 py-2">Ends</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <template x-for="a in d.read[sec.key].items"
+                              :key="a.role_id + a.principal_id + a.scope + a.start">
+                      <tr>
+                        <td class="px-4 py-2">
+                          <span x-text="a.role"></span>
+                          <span x-show="a.privileged === true"
+                                class="ml-1 text-[11px] bg-red-50 text-red-700 border border-red-200 rounded px-1">privileged</span>
+                          <span x-show="a.entitle" :title="'Entitle: ' + (a.entitle || []).join(', ')"
+                                class="ml-1 text-[11px] bg-blue-50 text-blue-700 border border-blue-200 rounded px-1">via Entitle</span>
+                        </td>
+                        <td class="px-4 py-2">
+                          <span x-text="a.principal"></span>{{ badge("a.principal", "d.ins") }}{{ risk("a.principal_login", "a.principal_mail") }}
+                          <span class="block text-xs text-gray-400" x-text="a.principal_type + (a.principal_login ? ' · ' + a.principal_login : '') + (a.principal_mail && a.principal_mail.toLowerCase() !== (a.principal_login || '').toLowerCase() ? ' · ' + a.principal_mail : '')"></span>
+                        </td>
+                        <td class="px-4 py-2 text-gray-600" x-text="howText(a)"></td>
+                        <td class="px-4 py-2 font-mono text-xs text-gray-600" x-text="a.scope === '/' ? 'tenant' : a.scope"></td>
+                        <td class="px-4 py-2" :class="a.permanent && !a.entitle ? 'text-amber-700 font-medium' : 'text-gray-600'"
+                            x-text="a.entitle ? 'When the Entitle grant ends' : a.permanent ? 'Permanent' : a.end.slice(0, 10)"></td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+              </template>
+
+              <template x-if="sec.key === 'policies' && d.read.policies.state === 'ok' && d.read.policies.items.length">
+              <div class="overflow-x-auto">
+                <table class="min-w-full text-sm">
+                  <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                    <tr>
+                      <th class="text-left px-4 py-2">Policy</th>
+                      <th class="text-left px-4 py-2">State</th>
+                      <th class="text-left px-4 py-2">Users</th>
+                      <th class="text-left px-4 py-2">Apps</th>
+                      <th class="text-left px-4 py-2">Requires</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <template x-for="p in d.read.policies.items" :key="p.id">
+                      <tr>
+                        <td class="px-4 py-2">
+                          <span x-text="p.name"></span>
+                          <span x-show="p.conditions" class="block text-xs text-gray-400" x-text="p.conditions"></span>
+                        </td>
+                        <td class="px-4 py-2" :class="stateClass(p.state)" x-text="stateText(p.state)"></td>
+                        <td class="px-4 py-2 text-gray-600" x-text="p.users"></td>
+                        <td class="px-4 py-2 text-gray-600" x-text="p.apps"></td>
+                        <td class="px-4 py-2 text-gray-600">
+                          <span x-text="p.grant || '—'"></span>
+                          <span x-show="p.session" class="block text-xs text-gray-400" x-text="p.session"></span>
+                        </td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+              </template>
+
+              <template x-if="sec.key === 'graph_grants' && d.read.graph_grants.state === 'ok' && d.read.graph_grants.items.length">
+              <div class="overflow-x-auto">
+                <table class="min-w-full text-sm">
+                  <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                    <tr>
+                      <th class="text-left px-4 py-2">App or principal</th>
+                      <th class="text-left px-4 py-2">Graph permission</th>
+                      <th class="text-left px-4 py-2">What it allows</th>
+                      <th class="text-left px-4 py-2">Since</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <template x-for="g in d.read.graph_grants.items" :key="g.principal_id + g.permission">
+                      <tr>
+                        <td class="px-4 py-2">
+                          <span x-text="g.principal"></span>
+                          <span class="block text-xs text-gray-400" x-text="g.principal_type"></span>
+                        </td>
+                        <td class="px-4 py-2 font-mono text-xs text-red-700" x-text="g.permission"></td>
+                        <td class="px-4 py-2 text-gray-600" x-text="g.why"></td>
+                        <td class="px-4 py-2 text-gray-600" x-text="g.since ? g.since.slice(0, 10) : '—'"></td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+              </template>
+            </section>
+          </template>
+        </div>
+      </template>
+    </div>
+  </template>
+</section>
+{% endif %}
+
+{% if aws_privileged_access_enabled %}
+{% include "privileged_access/_aws.html" %}
+{% endif %}
+
+{% if gcp_privileged_access_enabled %}
+{% include "privileged_access/_gcp.html" %}
+{% endif %}
+
+{% if entitle_privileged_enabled %}
+{% include "privileged_access/_entitle.html" %}
+{% endif %}
+</div>
+
+{{ drawer() }}
+{{ risk_store() }}
+
+<script>
+// The AWS and GCP sections' line about Entitle: how many grants it made, or why it was not
+// asked. An unchecked Entitle is said, never read as "Entitle granted none".
+function entitleNote(e, noun, counted) {
+  const from = (e.integrations || []).length ? ' (' + e.integrations.join(', ') + ')' : '';
+  if (e.state === 'ok') {
+    return 'Entitle' + from + ': ' + e.matched + ' ' + noun + (e.matched === 1 ? '' : 's')
+      + ' granted by Entitle, labelled via Entitle and not ' + counted + '.'
+      + (e.truncated ? ' Entitle\'s list was capped, so some may be missed.' : '');
+  }
+  return 'Entitle' + from + ' not checked: ' + e.detail
+    + ' Anything Entitle granted is ' + counted + ' until it is.';
+}
+
+function entraGovernancePage() {
+  return {
+    loading: false, loaded: false, error: '', dirs: [],
+    sections: [
+      { key: 'active', title: 'Active role assignments' },
+      { key: 'eligible', title: 'Eligible role assignments (PIM)' },
+      { key: 'policies', title: 'Conditional Access policies' },
+      { key: 'graph_grants', title: 'Graph permissions that can grant privilege' },
+    ],
+
+    init() { this.load(); },
+
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        const body = (await API.get('/api/entra-governance')) || { directories: [] };
+        this.dirs = body.directories.map(d => ({ ...d, loading: true, error: '', read: null, ins: null }));
+      } catch (e) {
+        this.error = e.message || 'The request failed.';
+        this.dirs = [];
+        Alpine.store('paSummary').set('entra', { label: 'Entra ID', anchor: 'pa-entra',
+          state: 'error', detail: this.error, high: 0, unchecked: 0, standing: null });
+      }
+      this.loading = false; this.loaded = true;
+      // One directory failing (no consent, a rejected secret) leaves the others shown.
+      await Promise.all(this.dirs.map(d => this.loadOne(d)));
+    },
+
+    async loadOne(d) {
+      try {
+        d.read = await API.get('/api/entra-governance/' + encodeURIComponent(d.id));
+      } catch (e) {
+        d.error = e.message || 'The request failed.';
+      }
+      d.loading = false;
+      this.summarize(d);
+      {% if insights_privileged_enabled %}
+      if (d.read) {
+        const names = [], granted = [];
+        for (const sec of this.sections) {
+          const part = d.read[sec.key];
+          if ((sec.key === 'active' || sec.key === 'eligible') && part && part.state === 'ok') {
+            names.push(...part.items.map(a => a.principal));
+            granted.push(...part.items.filter(a => a.entitle).map(a => a.principal));
+          }
+        }
+        d.ins = await InsightsPA.load('entra', d.tenant_id, names, granted);
+      }
+      {% endif %}
+    },
+
+    summarize(d) {
+      const r = d.read || {}, active = r.active || {};
+      Alpine.store('paSummary').set('entra:' + d.id, {
+        label: 'Entra ID · ' + d.name, anchor: 'pa-entra',
+        state: d.error ? 'error' : 'ok', detail: d.error,
+        high: Alpine.store('paSummary').high(r.findings), unchecked: (r.unchecked || []).length,
+        // As the permanent-privilege finding counts them.
+        standing: active.state === 'ok'
+          ? active.items.filter(a => a.privileged === true && a.permanent
+              && a.assignment_type !== 'Activated' && !(a.entitle || []).length)
+              .map(a => [a.principal_login, a.principal_mail])
+          : null,
+      });
+    },
+
+    howText(a) {
+      const via = a.member_type === 'Group' ? 'through a group'
+        : a.member_type === 'Inherited' ? 'inherited' : 'direct';
+      if (a.kind === 'eligible') return 'Eligible, ' + via;
+      return (a.assignment_type === 'Activated' ? 'Activated' : 'Assigned') + ', ' + via;
+    },
+
+    entitleText(e) {
+      const from = (e.integrations || []).length ? ' (' + e.integrations.join(', ') + ')' : '';
+      if (e.state === 'ok') {
+        return 'Entitle' + from + ': ' + e.matched + ' active assignment' + (e.matched === 1 ? '' : 's')
+          + ' granted by Entitle, labelled via Entitle and not counted as permanent.'
+          + (e.truncated ? ' Entitle\'s list was capped, so some may be missed.' : '');
+      }
+      if (e.state === 'not_linked') return e.detail;
+      return 'Entitle' + from + ' not checked: ' + e.detail
+        + ' A role Entitle granted is counted as permanent until it is.';
+    },
+
+    findingClass(sev) {
+      return sev === 'high' ? 'bg-red-50 border-red-200 text-red-800'
+        : sev === 'medium' ? 'bg-amber-50 border-amber-200 text-amber-800'
+        : 'bg-blue-50 border-blue-200 text-blue-800';
+    },
+
+    stateText(s) {
+      return { on: 'On', off: 'Off', report_only: 'Report-only' }[s] || s;
+    },
+
+    stateClass(s) {
+      return s === 'on' ? 'text-green-700' : s === 'report_only' ? 'text-amber-700' : 'text-gray-500';
+    },
+  };
+}
+</script>
+{% endblock %}

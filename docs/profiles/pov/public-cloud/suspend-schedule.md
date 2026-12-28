@@ -46,7 +46,7 @@ A platform with its own idle timer (Skytap) suspends itself, so a suspend time i
 there: the two answer the same question, and a POV carrying both is one where neither is in
 charge. A **start-only** schedule is allowed on every platform, Skytap included, and is the
 way to bring a suspended Skytap POV back each morning without pressing Start. Set it from the
-*Sleeps* column on the POV list or *Edit run schedule* on the POV's Setup tab.
+*Sleeps* column on the POV list or *Edit schedule* under the title on the POV's Setup, Overview and VMs tabs.
 
 For a single early start before a call, outside the schedule's hours or on a platform that
 refuses one, book a [warm-up](../lifecycle.md#warming-a-pov-up-for-a-demo) instead.

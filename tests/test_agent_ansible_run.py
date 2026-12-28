@@ -32,9 +32,9 @@ import tarfile
 import tempfile
 import textwrap
 from urllib.parse import unquote
+from _agent_src import load_agent, agent_source  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_AGENT_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
 
 
 def _load(name, *parts):
@@ -46,7 +46,7 @@ def _load(name, *parts):
     return mod
 
 
-agent = _load("agent", "runners", "agent", "agent.py")
+agent = load_agent("agent")
 sealing = _load("agent_sealing", "web_dashboard", "services", "agent_sealing.py")
 vmcmd = _load("ansible_vm_cmd", "web_dashboard", "services", "ansible_vm_cmd.py")
 
@@ -468,7 +468,7 @@ def test_an_unknown_run_kind_is_refused_by_name():
 
 def test_the_two_target_lists_are_parsed_by_one_function():
     """Two parsers is how one of them would stop pinning resolved addresses."""
-    src = open(_AGENT_PATH, encoding="utf-8").read()
+    src = agent_source()
     assert src.count("def _parse_targets") == 1
     assert '_parse_targets(doc.get("targets")' in src
     assert '_parse_targets(ansible.get("targets")' in src
@@ -502,7 +502,7 @@ def test_the_shell_quoter_handles_the_values_it_will_actually_see():
 def test_the_command_execs_so_a_cancel_reaches_ansible():
     """Without exec, `sh` is PID 1 and does not forward SIGTERM while waiting — the reason
     `docker stop` on `sh -c` always burns the full grace period."""
-    src = open(_AGENT_PATH, encoding="utf-8").read()
+    src = agent_source()
     assert 'command = "exec " + ' in src
 
 
@@ -514,7 +514,7 @@ def test_the_container_spec_passes_cmd_as_a_list_and_clears_the_entrypoint():
     executable name. And ``chrweav/ansible-winrm`` is built on an upstream image with its
     own ENTRYPOINT, which would be prepended to whatever Cmd says.
     """
-    src = open(_AGENT_PATH, encoding="utf-8").read()
+    src = agent_source()
     assert '"Cmd": ["/bin/sh", "-c", command]' in src, (
         "Cmd must be a list — the Engine API does not shell-parse a string")
     assert '"Entrypoint": []' in src, (

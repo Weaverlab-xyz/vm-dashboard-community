@@ -49,6 +49,9 @@ _INSTANCE_LOCAL = frozenset({
     # The target owns its own setup state; importing this would let a
     # half-applied bundle mark a virgin stack "configured".
     "setup_complete",
+    # How THIS database encrypts its rows. Turning it on is only safe once every container
+    # of the target runs a release that reads the format.
+    "stored_secrets_aes256_enabled",
     # Origin identity. PUBLIC_BASE_URL pins OAuth callback URIs and the
     # remote-agent signing audience; TRUSTED_PROXY_HOSTS must be the literal IP
     # of *this* deployment's proxy (uvicorn 0.27 compares strings — a hostname
@@ -145,6 +148,15 @@ _RUNTIME_HANDLES = frozenset({
     "entitle_agent_cluster_id",
     "entitle_rancher_integration_id",
     "entitle_rancher_tfstate",
+    "entitle_grafana_integration_id",
+    "entitle_grafana_tfstate",
+    "entitle_grafana_stack_name",
+    "entitle_grafana_endpoint_id",
+    "entitle_sqlserver_integration_id",
+    "entitle_sqlserver_tfstate",
+    "entitle_sqlserver_stack_name",
+    "entitle_sqlserver_endpoint_id",
+    "entitle_audit_webhook_secret",
     # Sweeper / scanner bookkeeping. resource_expiry_armed_at in particular is
     # load-bearing: copying an old timestamp can arm the target's auto-delete
     # sweeper against resources it just learned about.

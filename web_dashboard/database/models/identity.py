@@ -577,3 +577,52 @@ class LoginAttempt(Base):
     ip = Column(String(45), nullable=False, default="", index=True)
     # Indexed because every query is a range scan on it, in both the check and the sweep.
     attempted_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class PipelineRole(Base):
+    """A trust this dashboard built for one CI/CD pipeline, admitting one repository and one
+    branch or environment (``services/pipeline_role_service``): an AWS IAM role, an Azure
+    federated credential on a managed identity, or a GCP pool provider plus a service
+    account binding.
+
+    The narrow counterpart of what ``/pipeline-trust`` finds: the trust policy is built from
+    a validated repository and ref, never from a pattern, and checked with the discovery
+    module's own breadth test before it is sent. Nothing secret lives here: a role holds no
+    credential, and the pipeline gets its short-lived one from STS at run time.
+
+    ``expires_at`` is the auto-delete timer (NULL = never, as everywhere). A role is refused
+    rather than created when no timer would be stamped on it, because a standing trust is
+    what this feature exists to avoid.
+    """
+    __tablename__ = "pipeline_roles"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    cloud = Column(String(20), nullable=False, default="aws")
+    platform = Column(String(20), nullable=False)       # github | gitlab
+    repository = Column(String(255), nullable=False)    # owner/repo, or group/.../project
+    ref_kind = Column(String(20), nullable=False)       # branch | environment
+    ref_name = Column(String(255), nullable=False)
+    subject = Column(String(512), nullable=False)       # the exact sub the trust accepts
+    policy_arn = Column(String(2048), nullable=False)   # the one managed policy attached
+    role_name = Column(String(64), nullable=False, index=True)
+    role_arn = Column(String(2048), nullable=True)
+    provider_arn = Column(String(2048), nullable=True)
+    # Azure and GCP (cloud != "aws"): policy_arn is "" there, because the grant is whatever
+    # ``target`` already holds. role_name is the federated credential's name (Azure) or the
+    # pool provider's id (GCP); role_arn the full resource id once created; provider_arn the
+    # issuer URL. ``target`` is "<resource group>/<identity>" (Azure) or the service account
+    # email (GCP); ``pool`` the GCP workload identity pool id.
+    target = Column(String(1024), nullable=True)
+    pool = Column(String(512), nullable=True)
+
+    # creating | active | deleting | deleted | failed
+    status = Column(String(32), nullable=False, default="creating", index=True)
+    error_message = Column(Text, nullable=True)
+    job_ids = Column(Text, nullable=True)               # JSON list, oldest first
+
+    workgroup = Column(String(100), nullable=True, index=True)
+    created_by = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, nullable=True)
+    expires_at = Column(DateTime, nullable=True, index=True)
+    expiry_warned_at = Column(DateTime, nullable=True)

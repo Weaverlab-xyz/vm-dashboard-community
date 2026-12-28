@@ -9,17 +9,17 @@ did when this lived in that file. ``api/pov.py`` imports this module last, after
 imported from it below is defined.
 """
 
-from fastapi import Depends, HTTPException
+from fastapi import Body, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
-from ..services import (bt_tenant_service, job_service, lab_platforms, pov_broker,
+from ..services import (pov_ad_accounts, pov_domain, bt_tenant_service, job_service, lab_platforms, pov_broker,
                         pov_entitle_agent, pov_env_service, pov_gateway, pov_guest_step,
-                        pov_ot_adapter, pov_pra_ps_link, pov_ps_config,
-                        pov_resource_broker, pov_ui_robot, pov_vendor_access,
-                        pov_wireup)
-from .auth import get_current_user
+                        pov_ot_adapter, pov_pra_ps_link, pov_ps_bootstrap,
+                        pov_ps_config, pov_ps_setup_steps, pov_resource_broker, pov_ui_robot,
+                        pov_vendor_access, pov_wireup)
+from .auth import get_current_user, require_admin
 from .pov import _POV_WRITE_OWN, _serialize, router
 
 
@@ -28,6 +28,9 @@ class TenantSelection(BaseModel):
     pra_tenant_id: str | None = None
     ps_tenant_id: str | None = None
     entitle_tenant_id: str | None = None
+    insights_tenant_id: str | None = None
+    epml_tenant_id: str | None = None
+    epmw_tenant_id: str | None = None
 
 
 @router.post("/managed/{env_id}/tenants", dependencies=_POV_WRITE_OWN)
@@ -55,6 +58,9 @@ def set_tenants(env_id: str, payload: TenantSelection,
         "pra_tenant_id": fields.get("pra_tenant_id", env.pra_tenant_id) or "",
         "ps_tenant_id": fields.get("ps_tenant_id", env.ps_tenant_id) or "",
         "entitle_tenant_id": fields.get("entitle_tenant_id", env.entitle_tenant_id) or "",
+        "insights_tenant_id": fields.get("insights_tenant_id", env.insights_tenant_id) or "",
+        "epml_tenant_id": fields.get("epml_tenant_id", env.epml_tenant_id) or "",
+        "epmw_tenant_id": fields.get("epmw_tenant_id", env.epmw_tenant_id) or "",
     }
     try:
         chosen = bt_tenant_service.validate_selection(db, **merged)
@@ -317,14 +323,9 @@ class UiRobotCredentials(BaseModel):
     A field left out is kept; a blank one clears it. These are UI accounts (an API key does
     not log a browser in), ideally service users with only what the robot needs.
     """
-    ps_user: str | None = None
-    ps_password: str | None = None
-    ps_totp_secret: str | None = None
-    pra_user: str | None = None
-    pra_password: str | None = None
-    pra_totp_secret: str | None = None
-    ps_api_key: str | None = None
-    ps_runas_user: str | None = None
+    robot_user: str | None = None
+    robot_password: str | None = None
+    robot_totp_secret: str | None = None
 
 
 class UiRobotRun(BaseModel):
@@ -341,16 +342,16 @@ def _ui_robot_env(db: Session, env_id: str):
     return env
 
 
-@router.put("/managed/{env_id}/ui-robot/credentials", dependencies=_POV_WRITE_OWN)
-def ui_robot_credentials(env_id: str, payload: UiRobotCredentials,
-                         db: Session = Depends(get_db)):
-    """Store the UI robot's logins for this POV. Returns which are set, never their values."""
-    env = _ui_robot_env(db, env_id)
+@router.put("/ui-robot/credentials", dependencies=[Depends(require_admin)])
+def ui_robot_credentials(payload: UiRobotCredentials):
+    """Store the shared UI robot account. Administrators only: it signs in as an administrator
+    of the POV tenants, and no POV owner or presenter handles it. Returns which fields are
+    set, never their values."""
     try:
-        pov_ui_robot.set_credentials(env, payload.model_dump(exclude_none=True))
+        pov_ui_robot.set_credentials(payload.model_dump(exclude_none=True))
     except pov_ui_robot.UiRobotError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"stored": pov_ui_robot.credential_state(env)}
+    return {"stored": pov_ui_robot.credential_state()}
 
 
 @router.post("/managed/{env_id}/ui-robot", status_code=202, dependencies=_POV_WRITE_OWN)
@@ -435,10 +436,54 @@ async def ps_config(env_id: str, db: Session = Depends(get_db),
     env = pov_env_service.get(db, env_id)
     if env is None:
         raise HTTPException(status_code=404, detail="No such POV environment")
+    # The Setup ladder rides along so the readiness list can say which Setup step fills each
+    # row and take that step's word where the tenant cannot be asked.
+    setup = _serialize(env, broker=pov_broker.describe(db, env)).get("setup")
     try:
-        return await pov_ps_config.read(db, env)
+        return await pov_ps_config.read(db, env, setup)
     except pov_ps_config.PsConfigError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+class StepNeeded(BaseModel):
+    needed: bool = True
+
+
+@router.post("/managed/{env_id}/setup/{step_key}/needed", dependencies=_POV_WRITE_OWN)
+def setup_step_needed(env_id: str, step_key: str, payload: StepNeeded,
+                      db: Session = Depends(get_db),
+                      current_user: User = Depends(get_current_user)):
+    """Tell a POV it does (or does not) need an optional Setup step, such as the domain.
+
+    A POV with no Active Directory says so once and the domain steps leave both the Setup tab
+    and the Password Safe readiness list's count. Undoable: ``needed`` brings them back.
+    """
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    try:
+        pov_ps_bootstrap.set_needed(db, env, step_key, payload.needed)
+    except pov_ps_config.PsConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"environment": _serialize(env, broker=pov_broker.describe(db, env))}
+
+
+@router.post("/managed/{env_id}/ps-setup/{step_key}/tick", dependencies=_POV_WRITE_OWN)
+async def ps_setup_tick(env_id: str, step_key: str, payload: dict = Body(...),
+                        db: Session = Depends(get_db),
+                        current_user: User = Depends(get_current_user)):
+    """Tick (or untick) a Password Safe setup step that has no API to check.
+
+    Records only that the SE says it is done; nothing is written to the tenant.
+    """
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    try:
+        marks = pov_ps_setup_steps.set_tick(db, env, step_key, bool(payload.get("done")))
+    except pov_ps_setup_steps.SetupStepError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"marks": marks}
 
 
 @router.post("/managed/{env_id}/pra-ps/check", dependencies=_POV_WRITE_OWN)
@@ -472,6 +517,123 @@ async def pra_ps_link(env_id: str, db: Session = Depends(get_db),
     except pov_pra_ps_link.LinkError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {**result, "environment": _serialize(env, broker=pov_broker.describe(db, env))}
+
+
+class AdAccountsConfig(BaseModel):
+    """The domain, its controller and the accounts a person wants vaulted, typed once."""
+    domain: str = ""
+    dc_vm: str = ""
+    entries: str = ""
+
+
+@router.put("/managed/{env_id}/ad-accounts", dependencies=_POV_WRITE_OWN)
+def ad_accounts_save(env_id: str, payload: AdAccountsConfig, db: Session = Depends(get_db),
+                     current_user: User = Depends(get_current_user)):
+    """Save the AD domain, its controller and the extra accounts. Reads nothing remote."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    try:
+        pov_ad_accounts.configure(db, env, domain=payload.domain, dc_vm=payload.dc_vm,
+                                  entries=pov_ad_accounts.parse_entries(payload.entries))
+    except pov_ad_accounts.AdAccountError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"environment": _serialize(env, broker=pov_broker.describe(db, env))}
+
+
+@router.post("/managed/{env_id}/ad-accounts/run", status_code=202, dependencies=_POV_WRITE_OWN)
+def ad_accounts_run(env_id: str, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_user)):
+    """Create the POV's domain accounts, vault every account in Password Safe and link each to
+    its servers. A job; re-runnable, and only does what is missing."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    ok, why = pov_env_service.may_act_on(env)
+    if not ok:
+        raise HTTPException(status_code=409, detail=why)
+    if not pov_ad_accounts.config(env):
+        raise HTTPException(status_code=409,
+                            detail="Save the domain, the domain controller and the accounts first.")
+    if not env.ps_tenant_id:
+        raise HTTPException(status_code=409, detail="This POV names no Password Safe tenant.")
+    job = job_service.create_job(
+        db, job_type="pov_env_ad_accounts",
+        created_by=getattr(current_user, "username", None),
+        workgroup=env.workgroup, metadata={"environment_id": env.id,
+                                           "created_by": getattr(current_user, "username", "")})
+    return {"job_id": job.id}
+
+
+class DomainBuild(BaseModel):
+    """Blank means the default per-POV domain name."""
+    domain: str = ""
+
+
+@router.post("/managed/{env_id}/domain/build", status_code=202, dependencies=_POV_WRITE_OWN)
+def domain_build(env_id: str, payload: DomainBuild, db: Session = Depends(get_db),
+                 current_user: User = Depends(get_current_user)):
+    """Build this POV's own domain: promote its domain-controller guest, join the other Windows
+    servers, add the directory to Password Safe and vault the accounts. A job; re-runnable, and
+    only does what is missing."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    ok, why = pov_env_service.may_act_on(env)
+    if not ok:
+        raise HTTPException(status_code=409, detail=why)
+    if not env.ps_tenant_id:
+        raise HTTPException(status_code=409, detail="This POV names no Password Safe tenant.")
+    try:
+        cfg = pov_domain.configure(db, env, domain=payload.domain)
+    except pov_domain.DomainBuildError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    job = job_service.create_job(
+        db, job_type="pov_env_domain",
+        created_by=getattr(current_user, "username", None),
+        workgroup=env.workgroup, metadata={"environment_id": env.id, "domain": cfg["domain"],
+                                           "created_by": getattr(current_user, "username", "")})
+    return {"job_id": job.id, "domain": cfg["domain"]}
+
+
+@router.post("/managed/{env_id}/ps-config/plan", dependencies=_POV_WRITE_OWN)
+async def ps_bootstrap_plan(env_id: str, db: Session = Depends(get_db),
+                            current_user: User = Depends(get_current_user)):
+    """What "Set up missing items" would create. Reads only; POST for the write scope."""
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    try:
+        return await pov_ps_bootstrap.plan(db, env)
+    except pov_ps_config.PsConfigError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/managed/{env_id}/ps-config/bootstrap", dependencies=_POV_WRITE_OWN)
+async def ps_bootstrap_apply(env_id: str, payload: dict = Body(...),
+                             db: Session = Depends(get_db),
+                             current_user: User = Depends(get_current_user)):
+    """Create the selected missing items in this POV's Password Safe tenant.
+
+    Explicit and audited: this writes into a customer's tenant, so it only ever runs from
+    a button, after the operator has seen the plan.
+    """
+    env = pov_env_service.get(db, env_id)
+    if env is None:
+        raise HTTPException(status_code=404, detail="No such POV environment")
+    keys = payload.get("keys") or []
+    if not isinstance(keys, list) or not keys:
+        raise HTTPException(status_code=422, detail="choose at least one item to create")
+    try:
+        result = await pov_ps_bootstrap.apply(db, env, keys, payload.get("options") or {})
+    except pov_ps_config.PsConfigError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    job_service.log_audit(
+        db, getattr(current_user, "username", "?"), "pov_ps_bootstrap",
+        details={"environment_id": env.id, "tenant": result.get("tenant"),
+                 "results": [{"key": r["key"], "status": r["status"]}
+                             for r in result["results"]]})
+    return result
 
 
 @router.get("/managed/{env_id}/ps-smart-rules")

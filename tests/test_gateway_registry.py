@@ -334,7 +334,8 @@ def test_a_web_jump_keeps_the_shared_gateway_alive():
 def test_the_gateway_launcher_falls_back_to_a_sibling_zone():
     """One capacity-exhausted zone left the deployment with NO gateway: the ensure path
     is best-effort, so the 503 was only logged."""
-    src = _read("web_dashboard", "services", "gcp_service.py")
+    from _service_src import service_source   # the launcher is in gcp_jumpoint.py now
+    src = service_source("gcp_service")
     block = src[src.index("def _run_gce_jumpoint_sync("):src.index("async def run_gce_jumpoint(")]
     assert "_should_try_next_zone" in block, (
         "the gateway launcher has no zone fallback, unlike the Portainer/Rancher ones")

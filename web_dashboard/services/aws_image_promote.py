@@ -107,10 +107,10 @@ async def export_image_to_vhd(
         )
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to export {ami_id} to VHD: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to export {ami_id} to VHD: {e}") from e
 
 
 # ── Import VHD from S3 (cross-cloud promote target side) ─────────────────────
@@ -321,10 +321,10 @@ async def import_image_from_vhd(
         )
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to import s3://{s3_bucket}/{s3_key}: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to import s3://{s3_bucket}/{s3_key}: {e}") from e
 
 
 # ── ECS Promote-runner task ──────────────────────────────────────────────────
@@ -492,10 +492,10 @@ async def run_promote_runner_ecs(
         )
     except _az.AWSError:
         raise
-    except (_az.ClientError, _az.BotoCoreError) as e:
-        raise _az.AWSError(f"Failed to launch promote-runner ECS task: {e}") from e
     except _az.NoCredentialsError:
         raise _az.AWSError("AWS credentials not configured.")
+    except (_az.ClientError, _az.BotoCoreError) as e:
+        raise _az.AWSError(f"Failed to launch promote-runner ECS task: {e}") from e
 
 
 # Bound LAST on purpose. `_az` is only used at call time, and binding it here, after

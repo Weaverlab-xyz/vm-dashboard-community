@@ -197,6 +197,46 @@ def test_entra_signs_in_searches_and_pages():
         _uninstall()
 
 
+def test_entra_group_reach_counts_users_through_nested_groups():
+    other = "77777777-8888-7777-6666-555555555555"
+
+    def groups(r):
+        name = r.url.params["$filter"]
+        found = {"displayName eq 'sre'": [{"id": GID}],
+                 "displayName eq 'o''brien'": [{"id": other}],
+                 "displayName eq 'twins'": [{"id": GID}, {"id": other}]}.get(name, [])
+        return httpx.Response(200, json={"value": found})
+    m = _Mock([
+        (lambda r: r.url.path == "/v1.0/groups", groups),
+        (lambda r: r.url.path == f"/v1.0/groups/{GID}/transitiveMembers/microsoft.graph.user/$count",
+         lambda r: httpx.Response(200, text="12")),
+        (lambda r: r.url.path.startswith(f"/v1.0/groups/{other}/"),
+         lambda r: httpx.Response(200, text="<html>")),
+    ]).install()
+    try:
+        out = _run(entra.group_reach(_conn("entra_id"), "Bearer AT",
+                                     ["sre", "sre", "", "o'brien", "twins", "gone"]))
+    finally:
+        _uninstall()
+    assert out == {"sre": {"state": "ok", "id": GID, "count": 12},
+                   "o'brien": {"state": "not_counted"},
+                   "twins": {"state": "ambiguous"}, "gone": {"state": "not_found"}}
+    count = next(c for c in m.calls if c.url.path.endswith("/$count"))
+    assert count.headers["ConsistencyLevel"] == "eventual", "Graph refuses $count without it"
+    assert all(c.method == "GET" for c in m.calls)
+    assert sum(c.url.path == "/v1.0/groups" for c in m.calls) == 4, "a repeated name is asked once"
+
+
+def test_entra_group_reach_is_capped():
+    m = _Mock([(lambda r: True, lambda r: httpx.Response(200, json={"value": []}))]).install()
+    try:
+        out = _run(entra.group_reach(_conn("entra_id"), "Bearer AT",
+                                     [f"g{i}" for i in range(entra.MAX_REACH_GROUPS + 5)]))
+    finally:
+        _uninstall()
+    assert len(out) == len(m.calls) == entra.MAX_REACH_GROUPS
+
+
 def test_entra_group_editability():
     ok = {"groupTypes": [], "securityEnabled": True, "mailEnabled": False}
     assert entra.group_editable(ok) == ""
@@ -284,6 +324,31 @@ def test_okta_ssws_search_and_link_paging():
         assert str(m.calls[-1].url) == nxt
     finally:
         _uninstall()
+
+
+def test_okta_group_reach_reads_users_count_from_stats():
+    def groups(r):
+        assert r.url.params["expand"] == "stats"
+        name = r.url.params["search"]
+        found = {'profile.name eq "ops"': [{"id": "00g1", "_embedded": {"stats": {"usersCount": 7}}}],
+                 'profile.name eq "twins"': [{"id": "00g2"}, {"id": "00g3"}],
+                 'profile.name eq "nostats"': [{"id": "00g4"}],
+                 'profile.name eq "oddstats"': [{"id": "00g5", "_embedded": {"stats": {"usersCount": "7"}}}]
+                 }.get(name, [])
+        return httpx.Response(200, json=found)
+    m = _Mock([(lambda r: r.url.path == "/api/v1/groups", groups)]).install()
+    try:
+        conn = _conn("okta", endpoint="https://acme.okta.com", auth_mode="ssws", secret="tok")
+        out = _run(okta.group_reach(conn, "SSWS tok",
+                                    ["ops", "ops", "twins", "gone", "nostats", "oddstats", 'a"b', ""]))
+    finally:
+        _uninstall()
+    assert out == {"ops": {"state": "ok", "id": "00g1", "count": 7},
+                   "twins": {"state": "ambiguous"}, "gone": {"state": "not_found"},
+                   "nostats": {"state": "not_counted"}, "oddstats": {"state": "not_counted"},
+                   'a"b': {"state": "not_counted"}}
+    assert len(m.calls) == 5, "a repeated name is asked once; an unsearchable one never"
+    assert all(c.method == "GET" and c.url.host == "acme.okta.com" for c in m.calls)
 
 
 def test_okta_group_types_and_writes():
@@ -487,10 +552,15 @@ def test_unresolvable_vault_ref_and_unknown_scheme_refuse():
 
 def test_option_keys_are_closed_and_pinned():
     assert directory_idp.OPTION_KEYS == {"entra_id": (), "okta": ("key_id",),
-                                         "pingone": ("token_endpoint_auth",)}
+                                         "pingone": ("token_endpoint_auth",),
+                                         "google_workspace": ("service_account",),
+                                         "keycloak": (), "aws_identity_center": ()}
     row = _Row(provider="okta", options=json.dumps({"key_id": "k", "password": "leak"}))
     assert directory_idp.options_of(row) == {"key_id": "k"}
-    assert set(directory_idp.PROVIDERS) == {"entra_id", "okta", "pingone"}
+    assert set(directory_idp.PROVIDERS) == {"entra_id", "okta", "pingone", "google_workspace",
+                                            "keycloak", "aws_identity_center"}
+    from web_dashboard.services import directory_service
+    assert directory_service.IDP_PROVIDERS == tuple(directory_idp.PROVIDERS)
 
 
 if __name__ == "__main__":

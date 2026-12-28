@@ -1,0 +1,32 @@
+# Make named domain accounts local administrators on one domain-joined Windows server.
+# Target: a member server of a POV, over WinRM HTTP (5985), from the POV's control-node agent.
+# Queued by services/pov_ad_accounts.py, never by hand.
+#
+# Required (bound by the job):
+#   pov_ad_domain:   the domain's DNS name (btpoc.upm.academy)
+#   pov_ad_members:  account names to add (sAMAccountName), at most the ones the person listed
+#
+# Only ever ADDS members to the local Administrators group. It never removes one, never creates
+# an account, and refuses a name with anything but letters, digits, dot, dash and underscore.
+# Fails with the module's own message when the server is not joined to the domain.
+- name: Ensure domain accounts are local administrators here
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_connection: winrm
+  tasks:
+    - name: Fail early on a missing domain or an odd account name
+      ansible.builtin.assert:
+        that:
+          - pov_ad_domain is defined and pov_ad_domain | length > 0
+          - pov_ad_members is defined and pov_ad_members | length > 0
+          - pov_ad_members | select('match', '^[A-Za-z0-9._-]{1,64}$') | list | length == pov_ad_members | length
+        fail_msg: Pass the domain and account names made of letters, digits, dot, dash or underscore.
+
+    - name: Add each account to Administrators
+      ansible.windows.win_group_membership:
+        name: Administrators
+        members:
+          - "{{ item }}@{{ pov_ad_domain }}"
+        state: present
+      loop: "{{ pov_ad_members }}"

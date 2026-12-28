@@ -44,8 +44,10 @@ sys.modules.setdefault("web_dashboard.config", _cfg_stub)
 
 from web_dashboard.services import tunnel_pool as tp  # noqa: E402
 
-_GCP_SRC = open(os.path.join(_ROOT, "web_dashboard", "services", "gcp_service.py"),
-                encoding="utf-8").read()
+# gcp_service.py and the modules split out of it (the gateway launcher is in gcp_jumpoint.py).
+from _service_src import service_source  # noqa: E402
+
+_GCP_SRC = service_source("gcp_service")
 _JHS_SRC = open(os.path.join(_ROOT, "web_dashboard", "services",
                              "jumpoint_host_service.py"), encoding="utf-8").read()
 _VM_SRC = open(os.path.join(_ROOT, "web_dashboard", "services", "gcp_vm_service.py"),

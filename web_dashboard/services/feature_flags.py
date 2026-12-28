@@ -85,6 +85,14 @@ _DEMO_ONLY = (
     # was still mounted there, so a direct POST deployed into the global tenant from the
     # instance that does customer work. A VyOS VM in a POV belongs in a POV template.
     "netcell_enabled",
+    # Identity Security Insights (preview). Demo-only for the tenancy reason at the top: it
+    # reads ONE site through the install's own platform identity / insights_* singletons.
+    # On a POV instance that would show the SE's estate findings next to a customer's POV.
+    "insights_enabled",
+    # EPM for Windows (preview). Demo-only for the same tenancy reason: it reads ONE instance
+    # through the install's own epmw_* settings, which on a POV instance would put the SE's
+    # estate beside a customer's POV. A POV reaches EPM-W through a registry tenant instead.
+    "epmw_enabled",
     "cost_explorer_enabled",
 )
 
@@ -205,6 +213,12 @@ _DERIVED = {
     # for the page.
     "workload_lab_enabled": ("cert_lab_enabled", "spire_lab_enabled",
                              "agentcell_enabled"),
+    # The Privileged access page carries the Entra, AWS, GCP and Entitle sections, each
+    # behind its own preview toggle, so the nav link and the page turn on when any is on. Not a preview
+    # flag of its own, for the Workload Lab's reason above.
+    "privileged_access_enabled": ("entra_governance_enabled", "aws_privileged_access_enabled",
+                                  "gcp_privileged_access_enabled",
+                                  "entitle_privileged_enabled"),
 }
 
 
@@ -260,6 +274,27 @@ def flags() -> dict:
         "spire_lab_enabled":    enabled("spire_lab_enabled",     settings.spire_lab_enabled),
         "netcell_enabled":      enabled("netcell_enabled",       settings.netcell_enabled),
         "agentcell_enabled":    enabled("agentcell_enabled",     settings.agentcell_enabled),
+        "insights_enabled":     enabled("insights_enabled",      settings.insights_enabled),
+        "epmw_enabled":         enabled("epmw_enabled",          settings.epmw_enabled),
+        "vault_enabled":        enabled("vault_enabled",         settings.vault_enabled),
+        "pipeline_trust_enabled": enabled("pipeline_trust_enabled",
+                                          settings.pipeline_trust_enabled),
+        "identity_center_enabled": enabled("identity_center_enabled",
+                                           settings.identity_center_enabled),
+        "entra_governance_enabled": enabled("entra_governance_enabled",
+                                            settings.entra_governance_enabled),
+        "aws_privileged_access_enabled": enabled("aws_privileged_access_enabled",
+                                                 settings.aws_privileged_access_enabled),
+        "gcp_privileged_access_enabled": enabled("gcp_privileged_access_enabled",
+                                                 settings.gcp_privileged_access_enabled),
+        "entitle_privileged_enabled": enabled("entitle_privileged_enabled",
+                                              settings.entitle_privileged_enabled),
+        # Adds to the sections above; not one of its own, so not in _DERIVED.
+        "insights_privileged_enabled": enabled("insights_privileged_enabled",
+                                               settings.insights_privileged_enabled),
+        # Derived from the four above -- see _DERIVED. Gates the nav link and
+        # /privileged-access.
+        "privileged_access_enabled": enabled("privileged_access_enabled"),
         # Derived from the three above -- see _DERIVED. Gates the nav link and
         # /workload-lab.
         "workload_lab_enabled": enabled("workload_lab_enabled"),
@@ -276,6 +311,8 @@ def flags() -> dict:
         "cost_explorer_enabled": enabled("cost_explorer_enabled", settings.cost_explorer_enabled),
         "cloud_unmanaged_discovery_enabled": enabled(
             "cloud_unmanaged_discovery_enabled", settings.cloud_unmanaged_discovery_enabled),
+        "cloud_identity_discovery_enabled": enabled(
+            "cloud_identity_discovery_enabled", settings.cloud_identity_discovery_enabled),
         "vm_spend_cap_enabled": enabled("vm_spend_cap_enabled",
                                         settings.vm_spend_cap_enabled),
         "remote_agents_enabled": enabled("remote_agents_enabled", settings.remote_agents_enabled),
@@ -435,9 +472,20 @@ def feature_map() -> dict:
         "spire_lab":      raw["spire_lab_enabled"],
         "netcell":        raw["netcell_enabled"],
         "agentcell":      raw["agentcell_enabled"],
+        "insights":       raw["insights_enabled"],
+        "epmw":           raw["epmw_enabled"],
+        "vault":          raw["vault_enabled"],
+        "pipeline_trust": raw["pipeline_trust_enabled"],
+        "identity_center": raw["identity_center_enabled"],
+        "entra_governance": raw["entra_governance_enabled"],
+        "aws_privileged_access": raw["aws_privileged_access_enabled"],
+        "gcp_privileged_access": raw["gcp_privileged_access_enabled"],
+        "entitle_privileged": raw["entitle_privileged_enabled"],
+        "insights_privileged": raw["insights_privileged_enabled"],
         "resource_expiry": raw["resource_expiry_enabled"],
         "remote_agents": raw["remote_agents_enabled"],
         "cloud_unmanaged_discovery": raw["cloud_unmanaged_discovery_enabled"],
+        "cloud_identity_discovery": raw["cloud_identity_discovery_enabled"],
         "vm_spend_cap": raw["vm_spend_cap_enabled"],
         "notifications": raw["notifications_enabled"],
         "feedback": raw["feedback_enabled"],

@@ -65,15 +65,18 @@ _VENDOR_DIR = os.environ.get("FN_VENDOR_DIR", "/opt/fn-vendor/linux-x86_64")
 #
 # The SQL Server chain is the whole reason _VENDOR_DIR exists: python-tds is pure
 # Python, but it does TLS through pyOpenSSL → cryptography, which is compiled. Azure
-# SQL Database REQUIRES encryption, so there is no "skip TLS" escape.
+# SQL Database REQUIRES encryption, so there is no "skip TLS" escape. pyOpenSSL imports
+# typing_extensions on Python before 3.13, and the functions run 3.12.
 _WORKLOAD_VENDOR = {
-    "db_grant": ("pymysql", "pytds", "OpenSSL", "cryptography", "cffi", "_cffi_backend"),
+    "db_grant": ("pymysql", "pytds", "OpenSSL", "cryptography", "cffi", "_cffi_backend",
+                 "typing_extensions"),
     # Same chain, same reason: ps_dbops opens the database connection the Password
     # Safe plugin's cloud-run channel exists to make, and Cloud SQL for SQL Server
     # requires encryption. Identical to db_grant's set deliberately — the image's
     # /opt/fn-vendor leg already carries it, so this workload needs no Dockerfile
     # change and no second vendoring decision to keep in step.
-    "ps_dbops": ("pymysql", "pytds", "OpenSSL", "cryptography", "cffi", "_cffi_backend"),
+    "ps_dbops": ("pymysql", "pytds", "OpenSSL", "cryptography", "cffi", "_cffi_backend",
+                 "typing_extensions"),
 }
 
 # Extra dashboard modules copied into the zip for a workload, as

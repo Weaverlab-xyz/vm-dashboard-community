@@ -209,7 +209,7 @@ def _assert_agent_protocol_reachable(caddyfile):
     missing = sorted(required - published)
     assert not missing, (
         f"{caddyfile}: {matchers} does not reach {missing}. The agent calls these — see "
-        f"runners/agent/agent.py — so an agent behind this gateway would get the "
+        f"runners/agent/dashboard_agent/__init__.py — so an agent behind this gateway would get the "
         f"vhost's catch-all 404 instead.")
 
 

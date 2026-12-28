@@ -19,7 +19,7 @@ Gateway, a Resource Broker and a set of Entitle integrations gets left open — 
 usual password is barely better.
 
 So the dashboard generates a 20-character password, hands it to the platform, and stores it
-Fernet-encrypted alongside the POV's other secrets (`pov/<env-id>/share_password`, the same
+encrypted alongside the POV's other secrets (`pov/<env-id>/share_password`, the same
 shape as the Gateway deploy key). It is shown once when you share, and re-readable
 afterwards from the **password** button — that read is audited, because "who has this
 link's password" is the first question asked when a URL turns up somewhere it should not

@@ -81,16 +81,18 @@ def _all_pov_cards():
 
 
 def _mixes():
-    """All eight tenant combinations, each fully wired.
+    """All thirty-two tenant combinations, each fully wired.
 
     Fully wired on purpose: these drive the completeness assertions, where the question is
     whether a card is PRESENT, and leaving the artifacts off would conflate "out of scope"
     with "not wired yet" in the one place that must tell them apart.
     """
     out = []
-    for pra, ps, ent in itertools.product((False, True), repeat=3):
-        out.append({"pra": pra, "password_safe": ps, "entitle": ent,
-                    "wired": True, "onboarded": True, "entitle_wired": True})
+    for pra, ps, ent, ins, epm, epw in itertools.product((False, True), repeat=6):
+        out.append({"pra": pra, "password_safe": ps, "entitle": ent, "insights": ins,
+                    "epml": epm, "epmw": epw, "wired": True, "onboarded": True,
+                    "entitle_wired": True, "insights_ready": ins, "epml_ready": epm,
+                    "epmw_ready": epw})
     return out
 
 
@@ -334,8 +336,10 @@ def test_a_card_with_no_products_is_ready_on_every_mix():
 
 def test_a_tenant_without_its_artifact_is_needs_wiring_and_says_what_to_run():
     from web_dashboard.services import pov_cards as C
-    mix = {"pra": True, "password_safe": True, "entitle": True,
-           "wired": False, "onboarded": False, "entitle_wired": False}
+    mix = {"pra": True, "password_safe": True, "entitle": True, "insights": True,
+           "epml": True, "epmw": True, "wired": False, "onboarded": False,
+           "entitle_wired": False, "insights_ready": False, "epml_ready": False,
+           "epmw_ready": False}
     # Every cell-role guest present and none wired: the same "there, not wired" answer
     # for the demo-cell cards as the tenants give for the product ones.
     for role in _cell_roles():
@@ -360,8 +364,9 @@ def test_absence_beats_unwired_when_a_card_names_two_products():
     two = [(g, c) for g, c in _all_pov_cards() if len(c.requires_products) > 1]
     assert two, "no POV card names two products; this rule is untested"
     for g, c in two:
-        mix = {k: True for k in ("pra", "password_safe", "entitle")}
-        mix.update({"wired": True, "onboarded": True, "entitle_wired": True})
+        mix = {k: True for k in ("pra", "password_safe", "entitle", "insights", "epml", "epmw")}
+        mix.update({"wired": True, "onboarded": True, "entitle_wired": True,
+                    "insights_ready": True, "epml_ready": True, "epmw_ready": True})
         # Drop the first product's tenant, and leave a second one wired.
         mix[c.requires_products[0]] = False
         state, _needs = C.card_state(c, mix)
@@ -370,8 +375,9 @@ def test_absence_beats_unwired_when_a_card_names_two_products():
 
 def test_a_ready_card_targets_this_pov_and_only_this_pov():
     from web_dashboard.services import pov_cards as C
-    mix = {k: True for k in ("pra", "password_safe", "entitle",
-                             "wired", "onboarded", "entitle_wired")}
+    mix = {k: True for k in ("pra", "password_safe", "entitle", "insights", "epml", "epmw",
+                             "wired", "onboarded", "entitle_wired", "insights_ready",
+                             "epml_ready", "epmw_ready")}
     for role in _cell_roles():
         mix[C.cell_key(role)] = mix[C.cell_key(role, wired=True)] = True
     for g in C.catalog(_ENV, mix):
@@ -393,8 +399,9 @@ def test_a_cell_card_is_out_of_scope_without_its_guest_even_fully_wired():
     from web_dashboard.services import pov_cards as C
     cells = [(g, c) for g, c in _all_pov_cards() if c.requires_cell_roles]
     assert cells, "no POV card requires a cell role; this rule is untested"
-    mix = {k: True for k in ("pra", "password_safe", "entitle",
-                             "wired", "onboarded", "entitle_wired")}
+    mix = {k: True for k in ("pra", "password_safe", "entitle", "insights", "epml", "epmw",
+                             "wired", "onboarded", "entitle_wired", "insights_ready",
+                             "epml_ready", "epmw_ready")}
     for g, c in cells:
         state, needs = C.card_state(c, mix)
         assert state == "out_of_scope", f"{g}/{c.id} is {state} with no cell guest"

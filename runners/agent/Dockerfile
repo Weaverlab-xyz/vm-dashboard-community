@@ -16,13 +16,14 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 # scripts/ci/trivy_image.sh. Bumping the digest does not help — the tag's current image
 # is built from the same Debian snapshot; see the root Dockerfile for the full note.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
+    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 zstd libssl3t64 openssl openssl-provider-legacy libc6 libc-bin login.defs passwd \
     && rm -rf /var/lib/apt/lists/*
 
 # Four dependencies, all auditable:
 #   requests      — the HTTPS client (trust_env picks up corporate proxy + CA settings)
 #   PyYAML        — reads policy.yaml, shares.yaml and any mounted kubeconfig
-#   cryptography  — Ed25519 request signing and reading a probed TLS certificate
+#   cryptography  — Ed25519 request signing, opening sealed credentials (48 is the first
+#                   whose wheels do ML-KEM) and reading a probed TLS certificate
 #   smbprotocol   — reads and writes a granted UNC share for the storage backend
 # The database and Kubernetes probes are stdlib sockets: no driver can be tricked into
 # completing a handshake that a hand-written pre-auth probe cannot.
@@ -38,10 +39,14 @@ RUN apt-get update \
 RUN pip install --no-cache-dir \
         "requests>=2.31.0" \
         "PyYAML>=6.0" \
-        "cryptography>=42.0" \
+        "cryptography>=48.0" \
         "smbprotocol>=1.12.0"
 
+# The agent is the dashboard_agent package. agent.py beside it only starts the package, so
+# the entrypoint stays `python /app/agent.py` and a container created from an older image's
+# settings still starts this one.
 COPY agent.py /app/agent.py
+COPY dashboard_agent/ /app/dashboard_agent/
 
 # The agent version this image runs (AGENT_VERSION in agent.py), as a label: the updater
 # (runners/agent-updater) checks it before swapping, so a digest cannot pass for a version

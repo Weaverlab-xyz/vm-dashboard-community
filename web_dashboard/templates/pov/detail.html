@@ -70,6 +70,14 @@
           </p>
           <p x-show="env.status === 'failed' && env.error_message"
              class="text-xs text-red-600 mt-1 break-words" x-text="env.error_message"></p>
+          <!-- The run schedule, under the title, on the same three tabs as Start / Suspend. -->
+          <p x-show="tab === 'setup' || tab === 'overview' || tab === 'vms'"
+             class="text-xs text-gray-500 mt-1">
+            <span :class="(env.schedule && env.schedule.scheduled) ? 'text-gray-600' : 'text-gray-400'"
+                  x-text="(env.schedule && env.schedule.summary) ? env.schedule.summary : 'No scheduled start or suspend'"></span>
+            <button type="button" @click="setSchedule()" :disabled="!!busy"
+                    class="ml-2 text-blue-600 underline disabled:opacity-40 disabled:no-underline">Edit schedule</button>
+          </p>
         </div>
         <!-- Ready for demo: the worst of the ready check's rows, on the two tabs an SE
              runs a POV from. The rows themselves are on Overview. -->
@@ -117,8 +125,8 @@
       </div>
 
       <!-- Tabs -->
-      <div class="border-b border-gray-200">
-        <nav class="-mb-px flex gap-6 overflow-x-auto">
+      <div class="border-b border-gray-200 flex items-center gap-3">
+        <nav class="-mb-px flex gap-6 overflow-x-auto flex-1 min-w-0">
           <template x-for="t in tabs" :key="t.id">
             <button @click="select(t.id)"
                     :class="tab === t.id ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'"
@@ -127,6 +135,13 @@
             </button>
           </template>
         </nav>
+        <!-- Re-reads the tab you are on, in place: the same stored reads the page makes on
+             load, so it never costs a tenant call and never drops what is typed in a form. -->
+        <button type="button" @click="refreshTab()" :disabled="refreshing"
+                title="Reload this tab's data without reloading the page"
+                class="shrink-0 mb-1 text-xs px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed">
+          <span x-text="refreshing ? 'Refreshing…' : 'Refresh'"></span>
+        </button>
       </div>
 
       <!-- ── Setup: the guided ladder ─────────────────────────────────────
@@ -161,11 +176,6 @@
             </div>
           </template>
         </dl>
-        <p class="-mt-3 mb-5 text-xs text-gray-500">
-          <button type="button" @click="setSchedule()" :disabled="busy"
-                  class="text-blue-600 underline disabled:opacity-40 disabled:no-underline">Edit run schedule</button>
-          <span x-text="(env.schedule && env.schedule.summary) ? ' — ' + env.schedule.summary : ' — no scheduled start or suspend'"></span>
-        </p>
         <ol class="space-y-3">
           <template x-for="(s, i) in (env.setup ? env.setup.steps : [])" :key="s.key">
             <li class="flex items-start gap-3 rounded-lg border p-3"
@@ -202,40 +212,38 @@
                      tests/test_pov_setup_step_docs.py is what keeps it resolving. -->
                 <a x-show="s.docs" :href="s.docs" target="_blank" rel="noopener noreferrer"
                    class="inline-block mt-1 text-[11px] text-blue-600 hover:underline">Guide →</a>
+                <!-- An optional step can be told it is not needed, and told back. The server
+                     greys it and takes it out of the settled count; nothing is deleted. -->
+                <template x-if="s.optional">
+                  <span class="inline-block mt-1 ml-3 text-[11px] text-gray-500">
+                    Optional ·
+                    <button type="button" @click="stepNeeded(s, s.opted_out)"
+                            class="text-blue-600 underline" x-text="s.opted_out ? 'Needed after all' : 'Not needed'"></button>
+                  </span>
+                </template>
                 <!-- The UI robot: logs into Password Safe / PRA in a browser on the control
                      node for the two things their APIs cannot do. Its logins are write-only:
                      the page learns only which are stored, never their values. -->
                 <div x-show="robotTask(s)" class="mt-2">
                   <div class="flex flex-wrap items-center gap-2">
-                    <button type="button" @click="robotOpen = (robotOpen === s.key ? '' : s.key)"
-                            class="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
-                            x-text="robotOpen === s.key ? 'Hide robot logins' : 'Robot logins'"></button>
                     <button type="button" x-show="s.key === 'pra_ps' && s.state !== 'done'"
                             @click="runRobot('integration')"
                             :disabled="!!env.ui_robot_integration_block || !!env.ui_robot_job_id || !!stepBusy"
                             :title="env.ui_robot_integration_block || ''"
                             class="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
                             x-text="env.ui_robot_job_id ? 'Robot running…' : 'Create integration'"></button>
+                    <!-- Read-only: lists the Resource Brokers Password Safe shows, in the job's output. -->
+                    <button type="button" x-show="s.key === 'rb_installer'"
+                            @click="runRobot('brokers')"
+                            :disabled="!!env.ui_robot_brokers_block || !!env.ui_robot_job_id || !!stepBusy"
+                            :title="env.ui_robot_brokers_block || 'List the Resource Brokers Password Safe shows, with their health'"
+                            class="text-xs px-2.5 py-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            x-text="env.ui_robot_job_id ? 'Robot running…' : 'Check brokers'"></button>
                     <span x-show="s.key === 'pra_ps' && env.ui_robot_integration_block && s.state !== 'done'"
                           class="text-[11px] text-amber-700" x-text="env.ui_robot_integration_block"></span>
-                  </div>
-                  <div x-show="robotOpen === s.key" class="mt-2 space-y-2">
-                    <p class="text-[11px] text-gray-500">
-                      Write-only. A blank box leaves what is stored alone. Use a dedicated account for this POV.
-                    </p>
-                    <template x-for="f in robotFields(s)" :key="'robot-' + f.key">
-                      <label class="block text-xs text-gray-700">
-                        <span x-text="f.label"></span>
-                        <span class="ml-1" :class="(env.ui_robot_stored || {})[f.key] ? 'text-green-700' : 'text-gray-400'"
-                              x-text="(env.ui_robot_stored || {})[f.key] ? '(stored)' : '(not set)'"></span>
-                        <input :type="f.secret ? 'password' : 'text'" autocomplete="off" spellcheck="false"
-                               x-model="robotDraft[f.key]"
-                               class="mt-0.5 block w-full max-w-sm rounded-lg border border-gray-300 px-2 py-1 text-xs">
-                      </label>
-                    </template>
-                    <button type="button" @click="saveRobotLogins(s)" :disabled="robotSaving"
-                            class="text-xs px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40"
-                            x-text="robotSaving ? 'Saving…' : 'Save logins'"></button>
+                    <!-- The robot's login is one setting for every POV, in Settings. -->
+                    <a x-show="isAdmin" href="/settings"
+                       class="text-[11px] text-gray-500 underline hover:text-gray-700">Robot account: Settings → POV UI robot account</a>
                   </div>
                 </div>
                 <!-- The use-case picker. A preset picks the products; every use case of
@@ -730,38 +738,113 @@
           <p x-show="psConfig && !psConfig.reachable" class="text-xs text-amber-700"
              x-text="psConfig ? psConfig.detail : ''"></p>
 
-          <div x-show="psConfig && psConfig.reachable" class="space-y-1">
-            <template x-for="i in (psConfig ? psConfig.items : [])" :key="i.key">
-              <div class="flex items-baseline justify-between gap-3 text-xs">
-                <span class="text-gray-700" x-text="i.step"></span>
-                <span class="whitespace-nowrap"
-                      :class="{
-                        'text-green-700': i.state === 'ok',
-                        'text-amber-700': i.state === 'short' || i.state === 'missing',
-                        'text-gray-400': i.state === 'unavailable',
-                        'text-red-700': i.state === 'error'
-                      }"
-                      x-text="i.state === 'ok' ? i.found + ' found'
-                            : i.state === 'short' ? i.found + ' of ' + i.expected
-                            : i.state === 'missing' ? 'none'
-                            : i.state === 'unavailable' ? 'no API' : 'unreadable'"></span>
+          <!-- One list, in runbook order, in two groups: what a Setup-tab step does (and
+               ticks off here when it completes) and what only Password Safe's console can
+               do (ticked by hand, or read back when there is an API to read). -->
+          <div x-show="psConfig && psConfig.ladder" class="space-y-3">
+            <div class="space-y-1">
+              <div class="flex items-baseline justify-between text-xs text-gray-600">
+                <span x-text="psConfig && psConfig.ladder
+                  ? psConfig.ladder.done + ' of ' + psConfig.ladder.total + ' done'
+                    + (psConfig.ladder.skipped ? ' · ' + psConfig.ladder.skipped + ' skipped' : '')
+                    + (psConfig.ladder.next_n ? ' · next: step ' + psConfig.ladder.next_n : '')
+                  : ''"></span>
               </div>
-            </template>
-            <!-- The remedy is shown for the states an operator acts on, not for `ok`. -->
-            <template x-for="i in psUnready" :key="'r-' + i.key">
-              <p class="text-[11px] text-gray-500 pl-2" x-text="'· ' + (i.detail || i.remedy)"></p>
+              <div class="h-1.5 rounded bg-gray-100 overflow-hidden">
+                <div class="h-1.5 bg-green-500"
+                     :style="'width:' + (psConfig && psConfig.ladder && psConfig.ladder.total
+                        ? Math.round(100 * psConfig.ladder.done / psConfig.ladder.total) : 0) + '%'"></div>
+              </div>
+            </div>
+
+            <template x-for="grp in [
+                {id: 'setup', title: 'Done by the Setup tab', hint: 'These tick themselves when the Setup step finishes.'},
+                {id: 'console', title: 'Done in the Password Safe console', hint: 'No API for these. Tick them as you go; the ones with a check read back.'}]"
+                      :key="'g-' + grp.id">
+              <div class="space-y-1">
+                <p class="text-[11px] font-medium uppercase tracking-wide text-gray-500" x-text="grp.title"></p>
+                <p class="text-[11px] text-gray-400" x-text="grp.hint"></p>
+                <template x-for="s in (psConfig.ladder.steps || []).filter(x => x.group === grp.id)" :key="'l-' + s.key">
+                  <div class="rounded border px-2 py-1.5 text-xs"
+                       :class="s.state === 'done' ? 'border-green-200 bg-green-50'
+                             : s.state === 'skipped' ? 'border-gray-100 bg-gray-50 opacity-60'
+                             : 'border-gray-200 bg-white'">
+                    <div class="flex items-baseline gap-2">
+                      <span class="w-5 text-right text-gray-400" x-text="s.n + '.'"></span>
+                      <template x-if="s.kind === 'manual' && !s.by_setup">
+                        <input type="checkbox" :checked="s.by_hand"
+                               @change="tickPsStep(s, $event.target.checked)">
+                      </template>
+                      <span class="flex-1" :class="s.state === 'done' ? 'text-green-800' : 'text-gray-800'"
+                            x-text="s.label"></span>
+                      <span class="px-1.5 rounded-full text-[11px]"
+                            :class="{
+                              'bg-green-100 text-green-800': s.state === 'done',
+                              'bg-amber-100 text-amber-800': s.state === 'ready' || s.state === 'todo',
+                              'bg-gray-100 text-gray-500': s.state === 'unknown' || s.state === 'skipped'
+                            }"
+                            :title="s.detail"
+                            x-text="s.state === 'done' ? (s.by_setup ? 'done by Setup' : s.by_hand ? 'ticked' : 'done')
+                                  : s.state === 'ready' ? 'can create'
+                                  : s.state === 'skipped' ? 'not needed'
+                                  : s.state === 'todo' ? (grp.id === 'setup' ? 'to do' : 'console') : 'unknown'"></span>
+                      <button x-show="s.rerun && s.state !== 'skipped'" @click="rerunPsStep(s)" :disabled="psBusy"
+                              class="text-[11px] text-blue-600 underline disabled:opacity-40">Re-run</button>
+                    </div>
+                    <div class="pl-7 mt-0.5 flex flex-wrap items-baseline gap-x-3 text-[11px] text-gray-500">
+                      <span x-show="s.detail && s.state !== 'done'" x-text="s.detail"></span>
+                      <span x-show="s.setup_label && s.state !== 'done' && s.state !== 'skipped'">
+                        Setup step:
+                        <button type="button" @click="select('setup')" class="text-blue-600 underline"
+                                x-text="s.setup_label + (s.setup_state ? ' (' + s.setup_state + ')' : '')"></button>
+                      </span>
+                      <span x-show="s.state === 'skipped'" x-text="'Skipped — the Setup step “' + s.setup_label + '” is marked not needed or does not apply.'"></span>
+                    </div>
+                  </div>
+                </template>
+              </div>
             </template>
           </div>
 
-          <!-- Reported even though nothing can read them, so the panel accounts for the
-               whole runbook rather than the part that happens to be visible. -->
-          <div x-show="psConfig" class="pt-1 border-t border-gray-100">
-            <p class="text-[11px] text-gray-400">No API to check these — look in the console:</p>
-            <template x-for="u in (psConfig ? psConfig.unverifiable : [])" :key="u.step">
-              <p class="text-[11px] text-gray-400 pl-2"
-                 x-text="'· ' + u.step + ' — ' + u.detail"></p>
+          <!-- Set up missing items. Writes into the tenant, so it is two steps: Preview
+               shows what would be created, and nothing happens until Create is pressed. -->
+          <details x-show="psConfig && psConfig.reachable" class="pt-1 border-t border-gray-100 space-y-2"
+                   x-ref="psAdvanced">
+            <summary class="text-xs text-gray-500 cursor-pointer">Advanced: create items directly</summary>
+            <button @click="planPsBootstrap()" :disabled="psBusy"
+                    class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline">
+              Set up missing items</button>
+            <div x-show="psPlan" class="space-y-2 text-xs text-gray-700">
+              <template x-for="i in (psPlan ? psPlan.items : [])" :key="'p-' + i.key">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" x-model="psPick[i.key]">
+                  <span x-text="i.label + (i.needed ? '' : ' (already present)')"></span>
+                </label>
+              </template>
+              <input type="text" x-model="psOpts.groups" placeholder="User groups, comma separated (default: POV Requestors, POV Approvers)"
+                     class="w-full border border-gray-200 rounded px-2 py-1 text-xs">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input type="text" x-model="psOpts.domain" placeholder="AD domain"
+                       class="border border-gray-200 rounded px-2 py-1 text-xs">
+                <input type="text" x-model="psOpts.workgroup" placeholder="Workstream (Password Safe workgroup)"
+                       class="border border-gray-200 rounded px-2 py-1 text-xs">
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input type="text" x-model="psOpts.ad_username" placeholder="AD username or UPN (functional account)"
+                       autocomplete="off" class="border border-gray-200 rounded px-2 py-1 text-xs">
+                <input type="password" x-model="psOpts.ad_password" placeholder="AD password"
+                       autocomplete="new-password" class="border border-gray-200 rounded px-2 py-1 text-xs">
+              </div>
+              <p class="text-[11px] text-gray-400">Console only, no API to create them:
+                <span x-text="psPlan ? psPlan.manual.map(m => m.step).join(', ') : ''"></span></p>
+              <button @click="applyPsBootstrap()" :disabled="psBusy"
+                      class="px-2 py-1 rounded bg-blue-600 text-white disabled:opacity-40">Create selected</button>
+            </div>
+            <template x-for="r in (psBootResult || [])" :key="'b-' + r.key">
+              <p class="text-[11px] text-gray-500"
+                 x-text="'· ' + r.key + ' — ' + r.status + (r.detail ? ' (' + r.detail + ')' : '')"></p>
             </template>
-          </div>
+          </details>
         </div>
 
         <!-- ── Password Safe credentials in PRA ───────────────────────────
@@ -784,12 +867,15 @@
           </div>
           <p class="text-xs text-gray-500"
              x-text="!env.pra_ps_checked ? 'Not checked yet.'
-                   : (env.pra_ps_matched_count + ' of ' + (env.onboarded_count || 0)
-                      + ' onboarded account(s) visible in PRA · '
+                   : (env.pra_ps_matched_count + ' of ' + (env.vendor_account_count || 0)
+                      + ' vendor account(s) visible in PRA · '
                       + (env.pra_ps_linked_count || 0) + ' linked to their jump item')"></p>
           <template x-if="praPsResult && praPsResult.checklist">
             <div class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 space-y-1">
               <p x-text="praPsResult.detail"></p>
+              <template x-for="(line, i) in (praPsResult.diagnostic || [])" :key="'d' + i">
+                <p class="pl-2 font-mono text-[11px]" x-text="line"></p>
+              </template>
               <template x-for="(line, i) in praPsResult.checklist" :key="i">
                 <p class="pl-2" x-text="(i + 1) + '. ' + line"></p>
               </template>
@@ -802,6 +888,75 @@
               </template>
             </div>
           </template>
+        </div>
+
+        <!-- ── Build the domain ─────────────────────────────────────────────
+             A cloud POV has no domain, so its template marks one Windows VM as the domain
+             controller and this promotes it, joins the other Windows servers and adds the
+             directory to Password Safe. The accounts panel below picks up from there. -->
+        <div x-show="env.ps_tenant_id && (env.vms || []).some(v => v.cell_role === 'domain-controller')"
+             class="border-t border-gray-100 p-4 space-y-2">
+          <div class="flex items-baseline justify-between">
+            <h3 class="text-sm font-medium text-gray-900">Domain for this POV</h3>
+            <button @click="domainBuild()" :disabled="dbBusy"
+                    class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline">
+              <span x-text="(env.domain_build && env.domain_build.promoted) ? 'Build again' : 'Build the domain'"></span>
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-2 items-center">
+            <input x-model="dbDomain"
+                   :placeholder="(env.domain_build && (env.domain_build.domain || env.domain_build.default_domain)) || 'pov1a2b3c4d.lab'"
+                   :disabled="env.domain_build && env.domain_build.promoted"
+                   class="text-xs border border-gray-300 rounded px-2 py-1 w-56 disabled:bg-gray-50">
+          </div>
+          <p class="text-xs text-gray-500">
+            Promotes the domain-controller guest (it reboots), joins the other Windows servers,
+            adds the domain's directory to Password Safe and vaults the accounts below. Leave the
+            name blank for the default. Safe to run again; it only does what is missing.
+          </p>
+          <p class="text-xs text-gray-500"
+             x-show="env.domain_build && env.domain_build.promoted"
+             x-text="env.domain_build.domain + ' · ' + env.domain_build.joined + ' server(s) joined · directory ' + (env.domain_build.directory ? 'in Password Safe' : 'not yet added')"></p>
+        </div>
+
+        <!-- ── Domain accounts in Password Safe ────────────────────────────
+             The POV's own domain vendor and domain admin accounts, plus any accounts that
+             already exist in the domain, vaulted in Password Safe and linked to the servers
+             named. The domain's directory has to be set up in Password Safe first. -->
+        <div x-show="env.ps_tenant_id" x-init="$watch('env', () => adFill()); adFill()"
+             class="border-t border-gray-100 p-4 space-y-2">
+          <div class="flex items-baseline justify-between">
+            <h3 class="text-sm font-medium text-gray-900">Domain accounts in Password Safe</h3>
+            <div class="flex gap-3">
+              <button @click="adAccounts('save')" :disabled="adBusy"
+                      class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline">Save</button>
+              <button @click="adAccounts('run')" :disabled="adBusy || !(env.ad_accounts && env.ad_accounts.configured)"
+                      :title="(env.ad_accounts && env.ad_accounts.configured) ? '' : 'Save the domain first'"
+                      class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline">Create, vault and link</button>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2 items-center">
+            <input x-model="adForm.domain" placeholder="corp.example.com"
+                   class="text-xs border border-gray-300 rounded px-2 py-1 w-56">
+            <select x-model="adForm.dc_vm" class="text-xs border border-gray-300 rounded px-2 py-1">
+              <option value="">Domain controller…</option>
+              <template x-for="vm in (env.vms || []).filter(v => v.os_family === 'windows')" :key="vm.id">
+                <option :value="vm.id" x-text="vm.name"></option>
+              </template>
+            </select>
+          </div>
+          <textarea x-model="adForm.entries" rows="3"
+                    placeholder="Existing domain accounts to vault, one per line:&#10;jsmith | web01, app01 | admin"
+                    class="text-xs font-mono border border-gray-300 rounded px-2 py-1 w-full"></textarea>
+          <p class="text-xs text-gray-500">
+            Made for you: <span class="font-mono">povadvendor</span> (linked to the member servers,
+            local admin) and <span class="font-mono">povdomadmin</span> (Domain Admin, linked to the
+            controller). Listed accounts are never created or changed in the domain; add
+            <span class="font-mono">| admin</span> to make one a local administrator.
+          </p>
+          <p class="text-xs text-gray-500"
+             x-show="env.ad_accounts && env.ad_accounts.vaulted"
+             x-text="env.ad_accounts.vaulted + ' account(s) vaulted · ' + env.ad_accounts.links + ' link(s) to servers'"></p>
         </div>
 
         <!-- ── Re-run a Smart Rule ────────────────────────────────────────
@@ -1031,6 +1186,15 @@
                           class="px-3 py-2 rounded-lg text-sm border border-gray-300 hover:bg-gray-50">
                     Copy as Markdown
                   </button>
+                  <button @click="downloadEvidence('md')"
+                          title="Who had access, who approved it, and what was done"
+                          class="px-3 py-2 rounded-lg text-sm border border-gray-300 hover:bg-gray-50">
+                    Access evidence
+                  </button>
+                  <button @click="downloadEvidence('csv')"
+                          class="px-3 py-2 rounded-lg text-sm border border-gray-300 hover:bg-gray-50">
+                    Evidence CSV
+                  </button>
                 </div>
               </div>
               <p x-show="notice" class="text-xs text-green-700 mt-2" x-text="notice"></p>
@@ -1131,6 +1295,345 @@
 
           </div>
         </template>
+      </div>
+
+      <!-- ── Insights ─────────────────────────────────────────────────────
+           The CUSTOMER's Identity Security Insights site, read through this POV's tenant
+           (/api/pov/managed/<id>/insights/*). Read-only: nothing here changes a finding.
+           The component is its own x-data so the page script stays one file; the id is
+           passed in because a method cannot be sure which scope `this` reads. -->
+      <div x-show="tab === 'insights'" x-data="povInsightsPanel(env.id)"
+           x-effect="if (tab === 'insights') open()"
+           @pov-refresh.window="if ($event.detail.tab === 'insights') $event.detail.jobs.push(refresh())" class="space-y-4">
+        <div x-show="!env.insights_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+          This POV has no Identity Security Insights tenant. Register one under BeyondTrust
+          tenants (its Pathfinder site ID and a Personal Access Token), then choose it on the
+          Setup tab.
+        </div>
+
+        <div x-show="env.insights_tenant_id" class="space-y-4">
+          <p class="text-sm text-gray-500">
+            What Insights reports about <strong>this customer's</strong> identities, read from their
+            own site. A privilege score is 0 to 10; <em>true</em> counts what an identity can reach
+            through other identities and groups, <em>direct</em> only what it is granted itself.
+          </p>
+
+          <div class="border-b border-gray-200 flex flex-wrap gap-1" role="tablist" aria-label="Insights data">
+            <template x-for="t in views" :key="t.key">
+              <button type="button" role="tab" @click="pick(t.key)"
+                      :class="view === t.key
+                                ? 'border-blue-600 text-blue-700'
+                                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'"
+                      class="px-3 py-2 -mb-px border-b-2 text-sm font-medium"
+                      x-text="t.label"></button>
+            </template>
+          </div>
+
+          <div x-show="loading" class="text-sm text-gray-500">Loading…</div>
+          <div x-show="!loading && error" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" x-text="error"></div>
+          <div x-show="!loading && !error && !items.length" x-cloak
+               class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+            Nothing to show.
+          </div>
+
+          <div x-show="!loading && !error && items.length" x-cloak class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <tbody class="divide-y divide-gray-100">
+                <template x-for="row in items" :key="row.id">
+                  <tr class="hover:bg-gray-50 align-top">
+                    <td class="px-4 py-2 text-gray-800">
+                      <div x-text="headline(row)"></div>
+                      <div class="text-xs text-gray-400 font-mono" x-text="row.id"></div>
+                    </td>
+                    <td class="px-4 py-2 text-gray-600" x-text="detail(row)"></td>
+                    <td class="px-4 py-2 text-right">
+                      <button x-show="view !== 'identities'" @click="explain(row)"
+                              class="text-blue-600 hover:text-blue-800 text-sm">Explain</button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+
+          <div x-show="!loading && !error && items.length" x-cloak class="flex items-center justify-between text-sm text-gray-500">
+            <span x-text="total == null ? (items.length + ' shown') : (items.length + ' shown of ' + total)"></span>
+            <button x-show="nextToken" @click="next()" class="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 px-3 py-1 rounded-lg">Next page</button>
+          </div>
+        </div>
+
+        <div x-show="exp.open" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-black bg-opacity-40 px-4"
+             @keydown.escape.window="closeExplain()">
+          <div class="bg-white rounded-xl shadow-xl w-full max-w-2xl max-h-screen overflow-y-auto p-6">
+            <div class="flex items-start justify-between mb-3">
+              <h2 class="text-lg font-semibold text-gray-800">AI explanation</h2>
+              <button @click="closeExplain()" class="text-gray-400 hover:text-gray-600 text-xl leading-none" aria-label="Close">&times;</button>
+            </div>
+            <p class="text-xs text-gray-400 font-mono mb-3" x-text="exp.id"></p>
+            <div x-show="exp.error" class="mb-3 bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="exp.error"></div>
+            <div class="text-sm text-gray-800 whitespace-pre-wrap" x-text="exp.text"></div>
+            <p x-show="exp.streaming" class="text-xs text-gray-400 mt-3">Generating…</p>
+            <p x-show="exp.cut" class="text-xs text-amber-700 mt-3">The explanation was cut short (token limit).</p>
+            <p class="text-[11px] text-gray-400 mt-4">AI-generated, and it spends this customer's Insights AI budget.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── EPM for Windows ──────────────────────────────────────────────
+           The CUSTOMER's EPM for Windows instance, through this POV's tenant
+           (/api/pov/managed/<id>/epmw/overview). Read-only: it lists the computers and
+           policies and changes nothing. The API account's secret stays on the server. -->
+      <div x-show="tab === 'epmw'" x-data="povEpmwPanel(env.id)"
+           x-effect="if (tab === 'epmw') open()"
+           @pov-refresh.window="if ($event.detail.tab === 'epmw') $event.detail.jobs.push(refresh())" class="space-y-4">
+        <div x-show="!env.epmw_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+          This POV has no EPM for Windows tenant. Register one under BeyondTrust tenants (its
+          instance URL and an API account's client ID and secret), then choose it on the Setup tab.
+        </div>
+
+        <div x-show="env.epmw_tenant_id" class="space-y-4">
+          <p class="text-sm text-gray-500">
+            The Endpoint Privilege Management for Windows computers and policies of
+            <strong>this customer's</strong> own instance. Nothing here changes them.
+            <span x-show="version" x-cloak>Instance version <span x-text="version"></span>.</span>
+          </p>
+          <div x-show="loading" class="text-sm text-gray-500">Loading…</div>
+          <div x-show="!loading && error" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" x-text="error"></div>
+
+          <div x-show="!loading && !error" x-cloak class="space-y-4">
+            <template x-for="g in groups" :key="g.key">
+              <div class="space-y-2">
+                <div class="text-sm font-medium text-gray-800" x-text="g.label + ' (' + g.rows.length + ')'"></div>
+                <div x-show="!g.rows.length" class="bg-white rounded-xl border border-gray-200 px-4 py-4 text-sm text-gray-500"
+                     x-text="'No ' + g.label.toLowerCase() + ' on this instance.'"></div>
+                <div x-show="g.rows.length" class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+                  <table class="min-w-full text-sm">
+                    <thead class="bg-gray-50 text-left text-xs text-gray-500">
+                      <tr><template x-for="c in g.columns" :key="c"><th class="px-3 py-2 font-medium" x-text="c"></th></template></tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100">
+                      <template x-for="(row, i) in g.rows" :key="i">
+                        <tr><template x-for="c in g.columns" :key="c"><td class="px-3 py-2 text-gray-700" x-text="row[c] ?? ''"></td></template></tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </template>
+            <p x-show="truncated" x-cloak class="text-xs text-gray-500">Showing the first rows only.</p>
+          </div>
+
+          <!-- Events: what the endpoints did recently. Read-only; the shown columns are a
+               server-side projection of the instance's event objects. -->
+          <div class="bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-4 space-y-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="text-sm font-medium text-gray-800">Recent events</div>
+              <select x-model.number="eventHours" @change="loadEvents()" class="border border-gray-300 rounded-lg px-2 py-1 text-xs">
+                <option :value="1">last hour</option>
+                <option :value="24">last 24 hours</option>
+                <option :value="168">last 7 days</option>
+              </select>
+              <button type="button" @click="loadEvents()" :disabled="eventsLoading"
+                      class="px-2 py-1 rounded-lg border border-gray-300 text-xs text-gray-700 disabled:opacity-50">Refresh</button>
+            </div>
+            <div x-show="eventsError" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="eventsError"></div>
+            <p x-show="!eventsError && !eventsLoading && !events.length" x-cloak class="text-xs text-gray-500">
+              No events in this window.
+            </p>
+            <div x-show="events.length" x-cloak class="overflow-x-auto">
+              <table class="min-w-full text-sm">
+                <thead class="bg-gray-50 text-left text-xs text-gray-500">
+                  <tr><template x-for="c in eventColumns" :key="c"><th class="px-3 py-2 font-medium" x-text="c"></th></template></tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                  <template x-for="(row, i) in events" :key="i">
+                    <tr><template x-for="c in eventColumns" :key="c"><td class="px-3 py-2 text-gray-700" x-text="row[c] || ''"></td></template></tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+            <p x-show="eventTotal > events.length" x-cloak class="text-xs text-gray-500"
+               x-text="'Showing the first ' + events.length + ' of ' + eventTotal + '.'"></p>
+          </div>
+
+          <!-- The policy write. One confirmed action: the policy is the tenant's, the groups
+               are chosen from lists the server built (the computer groups only the
+               assignable ones), and the server refuses a request that was not confirmed. -->
+          <div class="bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-4 space-y-3">
+            <div class="text-sm font-medium text-gray-800">Add an application to the policy</div>
+            <p x-show="!targets.enabled" x-cloak class="text-xs text-gray-500">
+              Off. Set the tenant's <strong>policy ID</strong> and <strong>assignable computer
+              group IDs</strong> under BeyondTrust tenants to turn this on.
+            </p>
+            <div x-show="targets.enabled" x-cloak class="space-y-3">
+              <p class="text-xs text-gray-500">
+                This changes what <strong>this customer's endpoints</strong> are allowed to run:
+                it edits the policy and then assigns the new revision to the computer group.
+              </p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select x-model="appForm.application_group_id" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                  <option value="">Application group…</option>
+                  <template x-for="g in targets.application_groups" :key="g.id">
+                    <option :value="g.id" x-text="g.name || g.id"></option>
+                  </template>
+                </select>
+                <select x-model="appForm.computer_group_id" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                  <option value="">Computer group to assign to…</option>
+                  <template x-for="g in targets.computer_groups" :key="g.id">
+                    <option :value="g.id" x-text="g.name || g.id"></option>
+                  </template>
+                </select>
+                <select x-model="appForm.type" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                  <option value="">Application type…</option>
+                  <template x-for="t in appTypes" :key="t"><option :value="t" x-text="t"></option></template>
+                </select>
+                <input type="text" x-model="appForm.description" placeholder="Description" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <input type="text" x-model="appForm.file_name" placeholder="File name (e.g. putty.exe)" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
+                <input type="text" x-model="appForm.sha256" placeholder="SHA-256" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
+                <input type="text" x-model="appForm.publisher" placeholder="Publisher" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <input type="text" x-model="appForm.product_name" placeholder="Product name" maxlength="256"
+                       class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+              </div>
+              <label class="flex items-start gap-2 text-sm text-gray-700">
+                <input type="checkbox" x-model="appForm.confirm" class="mt-1 rounded border-gray-300">
+                <span>I confirm: add this application to <strong x-text="groupName(targets.application_groups, appForm.application_group_id) || 'the chosen application group'"></strong>
+                  and assign the new policy revision to <strong x-text="groupName(targets.computer_groups, appForm.computer_group_id) || 'the chosen computer group'"></strong>.</span>
+              </label>
+              <button type="button" @click="addApplication()"
+                      :disabled="!appForm.confirm || !appForm.application_group_id || !appForm.computer_group_id || !appForm.type || adding"
+                      class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-50">
+                <span x-text="adding ? 'Applying…' : 'Add and assign'"></span>
+              </button>
+              <div x-show="appError" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="appError"></div>
+              <div x-show="appDone" x-cloak class="bg-green-50 border border-green-200 text-green-800 rounded-lg px-3 py-2 text-sm" x-text="appDone"></div>
+            </div>
+          </div>
+
+          <!-- Install. The MSI is one the SE uploaded to Storage (the EPM API cannot hand it
+               out); the enrollment arguments, with the installation key, are built on the
+               server when the control-node agent fetches the run and are never in this page. -->
+          <div class="bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-4 space-y-3">
+            <div class="text-sm font-medium text-gray-800">Install the agent on a Windows guest</div>
+            <p class="text-xs text-gray-500">
+              Installs the EPM for Windows agent you uploaded and enrolls it in <strong>this
+              customer's</strong> instance, using the tenant's installation key and IDs. The
+              guest must be on the POV's guest-step list.
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <select x-model="installVm" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <option value="">Choose a Windows guest…</option>
+                <template x-for="v in (env.vms || []).filter(x => x.os_family === 'windows')" :key="v.id">
+                  <option :value="v.name" x-text="v.name"></option>
+                </template>
+              </select>
+              <select x-model="installAsset" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <option value="">Choose the agent .msi…</option>
+                <template x-for="a in msiAssets" :key="a">
+                  <option :value="a" x-text="a"></option>
+                </template>
+              </select>
+              <button type="button" @click="install()" :disabled="!installVm || !installAsset || installing"
+                      class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-50">
+                <span x-text="installing ? 'Queuing…' : 'Install'"></span>
+              </button>
+            </div>
+            <p x-show="!msiAssets.length" x-cloak class="text-xs text-gray-500">
+              No .msi in Storage yet. Download the agent installer from the customer's EPM
+              console and upload it on the Storage page.
+            </p>
+            <div x-show="installError" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="installError"></div>
+            <div x-show="installJob" x-cloak class="text-sm text-gray-600">
+              Queued as job <a :href="'/jobs/' + installJob" class="text-blue-600 underline font-mono" x-text="installJob"></a>.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Endpoint ─────────────────────────────────────────────────────
+           The CUSTOMER's EPM for Linux site, through this POV's tenant
+           (/api/pov/managed/<id>/epml/packages). Read-only: it lists the agent packages
+           the site has built, and activates the agent on a guest. It never builds or downloads
+           a package, and the activation token is minted on the server per run: it is never
+           in this page. -->
+      <div x-show="tab === 'endpoint'" x-data="povEpmlPanel(env.id)"
+           x-effect="if (tab === 'endpoint') open()"
+           @pov-refresh.window="if ($event.detail.tab === 'endpoint') $event.detail.jobs.push(refresh())" class="space-y-4">
+        <div x-show="!env.epml_tenant_id" class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+          This POV has no EPM for Linux tenant. Register one under BeyondTrust tenants (its
+          Pathfinder site ID and a Personal Access Token), then choose it on the Setup tab.
+        </div>
+
+        <div x-show="env.epml_tenant_id" class="space-y-4">
+          <p class="text-sm text-gray-500">
+            The Endpoint Privilege Management for Linux agent packages <strong>this customer's</strong>
+            site has built. Nothing here builds a package.
+          </p>
+          <div x-show="loading" class="text-sm text-gray-500">Loading…</div>
+          <div x-show="!loading && error" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" x-text="error"></div>
+          <div x-show="!loading && !error && building" x-cloak class="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg px-4 py-3 text-sm">
+            A package build is in progress on this site.
+          </div>
+          <div x-show="!loading && !error && !packages.length" x-cloak
+               class="bg-white rounded-xl border border-gray-200 px-4 py-6 text-sm text-gray-500">
+            This site has no agent packages built yet.
+          </div>
+          <!-- Activation. The token is minted on the server at the moment the control-node
+               agent fetches the run, and bound to the guest's play: this page only names the
+               guest. The agent package must already be on it. -->
+          <div class="bg-white rounded-xl shadow-sm border border-gray-200 px-4 py-4 space-y-3">
+            <div class="text-sm font-medium text-gray-800">Activate the agent on a guest</div>
+            <p class="text-xs text-gray-500">
+              Registers the EPM for Linux agent on a Linux guest with this customer's site. The
+              guest must be on the POV's guest-step list.
+            </p>
+            <label class="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" x-model="install" class="rounded border-gray-300">
+              Install the package from this site first, if the guest does not have it
+            </label>
+            <div class="flex flex-wrap items-center gap-2">
+              <select x-model="vmName" class="border border-gray-300 rounded-lg px-3 py-1.5 text-sm">
+                <option value="">Choose a Linux guest…</option>
+                <template x-for="v in (env.vms || []).filter(x => x.os_family === 'linux')" :key="v.id">
+                  <option :value="v.name" x-text="v.name"></option>
+                </template>
+              </select>
+              <button type="button" @click="activate()" :disabled="!vmName || activating"
+                      class="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm disabled:opacity-50">
+                <span x-text="activating ? 'Queuing…' : 'Activate'"></span>
+              </button>
+            </div>
+            <div x-show="activateError" x-cloak class="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm" x-text="activateError"></div>
+            <div x-show="activateJob" x-cloak class="text-sm text-gray-600">
+              Queued as job <a :href="'/jobs/' + activateJob" class="text-blue-600 underline font-mono" x-text="activateJob"></a>.
+            </div>
+          </div>
+          <div x-show="!loading && !error && packages.length" x-cloak class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <thead class="bg-gray-50 text-xs text-gray-500 uppercase">
+                <tr>
+                  <th class="px-4 py-2 text-left">Package</th>
+                  <th class="px-4 py-2 text-left">Version</th>
+                  <th class="px-4 py-2 text-left">Arch</th>
+                  <th class="px-4 py-2 text-left">Built</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <template x-for="p in packages" :key="p.file">
+                  <tr class="hover:bg-gray-50">
+                    <td class="px-4 py-2 font-mono text-gray-800" x-text="p.file"></td>
+                    <td class="px-4 py-2 text-gray-600" x-text="(p.version || '—') + (p.release ? '-' + p.release : '')"></td>
+                    <td class="px-4 py-2 text-gray-600" x-text="p.arch || '—'"></td>
+                    <td class="px-4 py-2 text-gray-600" x-text="p.created || '—'"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <!-- ── Access ───────────────────────────────────────────────────── -->
@@ -1470,5 +1973,268 @@
 // Server data the page script needs. The script itself is static/js/pov_detail.js.
 window.__povUseCasePresets = {{ pov_use_case_presets | tojson }};
 </script>
+<script src="{{ static_url('js/schedule_dialog.js') }}"></script>
 <script src="{{ static_url('js/pov_detail.js') }}"></script>
+
+<script>
+// The Insights tab's own component (see the panel above). Every call carries the bearer
+// token through window.API or an explicit Authorization header: this dashboard sets no
+// auth cookie, so a bare fetch() is anonymous.
+function povInsightsPanel(envId) {
+  return {
+    views: [
+      { key: 'identities', label: 'Identities' },
+      { key: 'recommendations', label: 'Recommendations' },
+      { key: 'detections', label: 'Detections' },
+      { key: 'paths', label: 'Paths to privilege' },
+    ],
+    view: 'identities',
+    items: [], total: null, nextToken: '', loading: false, error: '', _loaded: false,
+    exp: { open: false, id: '', text: '', error: '', streaming: false, cut: false },
+    _ctl: null,
+
+    open() {
+      if (this._loaded) return;
+      this._loaded = true;
+      this.fetchPage('');
+    },
+    pick(key) { this.view = key; this.fetchPage(''); },
+    query(token) {
+      const p = new URLSearchParams();
+      p.append('page_size', '25');
+      p.append('include_total_size', 'true');
+      if (token) p.append('page_token', token);
+      return p.toString();
+    },
+    async fetchPage(token) {
+      this.loading = true; this.error = '';
+      try {
+        const r = (await API.get('/api/pov/managed/' + encodeURIComponent(envId) + '/insights/'
+                                 + this.view + '?' + this.query(token))) || {};
+        this.items = r.items || [];
+        this.nextToken = r.next_page_token || '';
+        this.total = r.total_size == null ? null : r.total_size;
+      } catch (e) {
+        this.items = []; this.nextToken = ''; this.total = null; this.error = e.message;
+      } finally { this.loading = false; }
+    },
+    next() { return this.fetchPage(this.nextToken); },
+    // The page's Refresh button: the current view, from the first page again.
+    refresh() { return this.fetchPage(''); },
+
+    headline(r) {
+      if (this.view === 'identities') return r.full_name || r.primary_email || r.hostname || r.application_name || r.id;
+      if (this.view === 'paths') return [r.provider, r.type].filter(Boolean).join(' · ') || r.id;
+      return r.description || 'No description';
+    },
+    score(n, cat) { return (n == null ? '—' : n) + (cat ? ' (' + cat + ')' : ''); },
+    detail(r) {
+      if (this.view === 'identities') {
+        return 'true ' + this.score(r.true_privilege, r.true_privilege_category)
+             + ' · direct ' + this.score(r.direct_privilege, r.direct_privilege_category);
+      }
+      if (this.view === 'paths') {
+        const f = [];
+        if (r.lateral_movement) f.push('lateral movement');
+        if (r.privilege_escalation) f.push('escalation');
+        if (r.cross_provider) f.push('cross-provider');
+        const g = r.subgraph || {};
+        return 'privilege ' + this.score(r.privilege, r.privilege_category)
+             + (f.length ? ' · ' + f.join(', ') : '')
+             + ' · ' + (g.nodes || []).length + ' nodes, ' + (g.edges || []).length + ' edges';
+      }
+      return (r.status || '').replace(/_/g, ' ')
+           + (r.max_true_privilege == null ? '' : ' · max true privilege ' + r.max_true_privilege);
+    },
+
+    async explain(row) {
+      const kind = this.view === 'recommendations' ? 'recommendation_id'
+                 : this.view === 'detections' ? 'detection_id' : 'path_id';
+      if (this._ctl) this._ctl.abort();
+      this._ctl = new AbortController();
+      this.exp = { open: true, id: row.id, text: '', error: '', streaming: true, cut: false };
+      // NDJSON over a POST: API.request reads one JSON body, so this goes round it and
+      // carries the Authorization header itself.
+      const url = '/api/pov/managed/' + encodeURIComponent(envId) + '/insights/explain';
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json',
+                     'Authorization': 'Bearer ' + Alpine.store('auth').token },
+          body: JSON.stringify({ [kind]: row.id }),
+          signal: this._ctl.signal,
+        });
+        if (resp.status === 401) { Alpine.store('auth').logout(); return; }
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+          throw new Error(typeof err.detail === 'string' ? err.detail : 'HTTP ' + resp.status);
+        }
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) this.onEvent(line);
+          }
+        }
+        if (buf.trim()) this.onEvent(buf.trim());
+      } catch (e) {
+        if (e.name !== 'AbortError') this.exp.error = e.message;
+      } finally { this.exp.streaming = false; }
+    },
+    onEvent(line) {
+      let ev;
+      try { ev = JSON.parse(line); } catch (e) { return; }
+      if (ev.type === 'text') this.exp.text += ev.text || '';
+      else if (ev.type === 'end') this.exp.cut = ev.stop_reason === 'max_tokens';
+      else if (ev.type === 'error') this.exp.error = (ev.error && ev.error.message) || 'The explanation failed.';
+    },
+    closeExplain() { if (this._ctl) this._ctl.abort(); this.exp.open = false; },
+  };
+}
+</script>
+<script>
+// The Endpoint tab's own component. API.get carries the bearer token: this dashboard sets
+// no auth cookie, so a bare fetch() would be anonymous.
+function povEpmlPanel(envId) {
+  return {
+    packages: [], building: false, loading: false, error: '', _loaded: false,
+    vmName: '', install: false, activating: false, activateError: '', activateJob: '',
+    open() {
+      if (this._loaded) return;
+      this._loaded = true;
+      this.load();
+    },
+    refresh() { return this.load(); },
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        const r = (await API.get('/api/pov/managed/' + encodeURIComponent(envId) + '/epml/packages')) || {};
+        this.packages = r.packages || [];
+        this.building = r.building === true;
+      } catch (e) {
+        this.packages = []; this.building = false; this.error = e.message;
+      } finally { this.loading = false; }
+    },
+    async activate() {
+      if (!this.vmName || this.activating) return;
+      this.activating = true; this.activateError = ''; this.activateJob = '';
+      try {
+        const r = (await API.post('/api/pov/managed/' + encodeURIComponent(envId) + '/epml/activate',
+                                  { vm_name: this.vmName, install: this.install })) || {};
+        this.activateJob = r.job_id || '';
+      } catch (e) {
+        this.activateError = e.message;
+      } finally { this.activating = false; }
+    },
+  };
+}
+</script>
+<script>
+// The EPM-W tab's own component. API.get carries the bearer token: this dashboard sets
+// no auth cookie, so a bare fetch() would be anonymous.
+function povEpmwPanel(envId) {
+  const columnsOf = rows => Array.from(new Set(rows.flatMap(r => Object.keys(r))));
+  return {
+    version: '', computers: [], policies: [], limit: 0, loading: false, error: '', _loaded: false,
+    events: [], eventTotal: 0, eventHours: 24, eventsLoading: false, eventsError: '',
+    eventColumns: ['time', 'computer', 'event', 'action', 'application', 'user', 'workstyle'],
+    targets: { enabled: false, application_groups: [], computer_groups: [] },
+    appTypes: ['exe', 'msi', 'ps1', 'bat', 'com', 'cpl', 'msc', 'reg', 'rpsc', 'rpss', 'unex', 'wsh'],
+    appForm: { application_group_id: '', computer_group_id: '', type: '', description: '', file_name: '',
+               sha256: '', publisher: '', product_name: '', command_line: '', confirm: false },
+    adding: false, appError: '', appDone: '',
+    msiAssets: [], installVm: '', installAsset: '', installing: false, installError: '', installJob: '',
+    open() {
+      if (this._loaded) return;
+      this._loaded = true;
+      this.load();
+      this.loadAssets();
+      this.loadTargets();
+      this.loadEvents();
+    },
+    async loadEvents() {
+      this.eventsLoading = true; this.eventsError = '';
+      try {
+        const r = (await API.get('/api/pov/managed/' + encodeURIComponent(envId)
+                                 + '/epmw/events?hours=' + encodeURIComponent(this.eventHours))) || {};
+        this.events = r.events || [];
+        this.eventTotal = r.total || 0;
+      } catch (e) {
+        this.events = []; this.eventTotal = 0; this.eventsError = e.message;
+      } finally { this.eventsLoading = false; }
+    },
+    groupName(list, id) {
+      const g = (list || []).find(x => x.id === id);
+      return g ? (g.name || g.id) : '';
+    },
+    async loadTargets() {
+      try {
+        this.targets = (await API.get('/api/pov/managed/' + encodeURIComponent(envId) + '/epmw/policy-targets'))
+          || this.targets;
+      } catch (e) { this.targets = { enabled: false, application_groups: [], computer_groups: [] }; }
+    },
+    async addApplication() {
+      if (!this.appForm.confirm || this.adding) return;
+      this.adding = true; this.appError = ''; this.appDone = '';
+      try {
+        const r = (await API.post('/api/pov/managed/' + encodeURIComponent(envId) + '/epmw/applications',
+                                  this.appForm)) || {};
+        this.appDone = 'Added, and revision ' + (r.revision_id || '') + ' assigned.';
+        this.appForm.confirm = false;
+      } catch (e) {
+        this.appError = e.message;
+      } finally { this.adding = false; }
+    },
+    async loadAssets() {
+      try {
+        const r = (await API.get('/api/config-mgmt/assets')) || {};
+        const rows = r.assets || r || [];
+        this.msiAssets = (Array.isArray(rows) ? rows : [])
+          .map(a => (typeof a === 'string' ? a : (a.name || a.key || '')))
+          .filter(n => /\.msi$/i.test(n));
+      } catch (e) { this.msiAssets = []; }
+    },
+    async install() {
+      if (!this.installVm || !this.installAsset || this.installing) return;
+      this.installing = true; this.installError = ''; this.installJob = '';
+      try {
+        const r = (await API.post('/api/pov/managed/' + encodeURIComponent(envId) + '/epmw/install',
+                                  { vm_name: this.installVm, asset: this.installAsset })) || {};
+        this.installJob = r.job_id || '';
+      } catch (e) {
+        this.installError = e.message;
+      } finally { this.installing = false; }
+    },
+    get groups() {
+      return [
+        { key: 'computers', label: 'Computers', rows: this.computers, columns: columnsOf(this.computers) },
+        { key: 'policies', label: 'Policies', rows: this.policies, columns: columnsOf(this.policies) },
+      ];
+    },
+    get truncated() {
+      return this.limit > 0 && (this.computers.length >= this.limit || this.policies.length >= this.limit);
+    },
+    refresh() { return Promise.all([this.load(), this.loadTargets()]); },
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        const r = (await API.get('/api/pov/managed/' + encodeURIComponent(envId) + '/epmw/overview')) || {};
+        this.version = r.version || '';
+        this.computers = r.computers || [];
+        this.policies = r.policies || [];
+        this.limit = r.limit || 0;
+      } catch (e) {
+        this.computers = []; this.policies = []; this.error = e.message;
+      } finally { this.loading = false; }
+    },
+  };
+}
+</script>
 {% endblock %}

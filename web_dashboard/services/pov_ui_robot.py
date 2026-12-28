@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from ..database import EphemeralState, Job, PovEnvironment, RemoteAgent
 from ..utils.clock import utcnow
 from . import (agent_service, agent_ui_robot_meta, bt_tenant_service, config_service,
-               job_service, pov_gateway)
+               job_service, pov_gateway, service_accounts)
 
 logger = logging.getLogger(__name__)
 
@@ -38,31 +38,51 @@ class UiRobotError(Exception):
 
 
 # Binds a sealed bundle to this purpose (agent_sealing AAD): a bundle sealed for the robot
-# cannot be opened as a Gateway key, or the reverse. Must match runners/agent/agent.py.
+# cannot be opened as a Gateway key, or the reverse. Must match runners/agent/dashboard_agent/__init__.py.
 SEAL_REF = "pov-ui-robot-bundle"
 
-_KEY_FMT = "pov/{env_id}/ui_robot/{field}"
+_KEY_FMT = "pov/ui_robot/{field}"          # where the POV page first stored it; still read
+_SETTINGS_FMT = "pov_ui_robot_{field}"    # the Settings panel's keys (see PovUiRobotFeatureConfig)
 
-# Every login field the robot can be given. The route accepts exactly these.
-# `ps_api_key` and `ps_runas_user` are what PRA's Password Safe integration form asks for;
-# they are separate fields rather than read off the tenant because the tenant's secret is
-# what the dashboard itself authenticates with, and a robot login should be its own grant.
-CREDENTIAL_FIELDS = ("ps_user", "ps_password", "ps_totp_secret",
-                     "pra_user", "pra_password", "pra_totp_secret",
-                     "ps_api_key", "ps_runas_user")
+# The robot signs in as ONE Pathfinder account, stored once by an administrator and shared by
+# every POV: it is an administrator of the POV tenants, and the same login opens both
+# Password Safe and PRA, which pick their tenant by hostname. A presenter never sees or enters
+# it. The route that stores it accepts exactly these fields.
+CREDENTIAL_FIELDS = ("robot_user", "robot_password", "robot_totp_secret")
 
-# What each task cannot run without. TOTP secrets are optional: an account without MFA has none.
+# What each task cannot run without. The TOTP secret is optional: an account without MFA has none.
+_DASHBOARD_URL_KEY = "pov_ui_robot_dashboard_url"
+
+
+def robot_dashboard_url() -> str:
+    """Where the robot calls the dashboard's API (installer upload, key staging); blank if unset."""
+    return (config_service.get(_DASHBOARD_URL_KEY) or "").strip().rstrip("/")
+
+
 _REQUIRED = {
-    "installer": ("ps_user", "ps_password"),
-    "integration": ("pra_user", "pra_password", "ps_api_key", "ps_runas_user"),
+    "installer": ("robot_user", "robot_password"),
+    "integration": ("robot_user", "robot_password"),
+    "brokers": ("robot_user", "robot_password"),
 }
 
 
-def _key(env_id: str, field: str) -> str:
-    return _KEY_FMT.format(env_id=env_id, field=field)
+def _key(field: str) -> str:
+    """Where a field lives now: ``pov_ui_robot_user`` etc., the Settings panel's config keys."""
+    return _SETTINGS_FMT.format(field=field.removeprefix("robot_"))
 
 
-def set_credentials(env: PovEnvironment, values: dict) -> list[str]:
+def _legacy_key(field: str) -> str:
+    return _KEY_FMT.format(field=field)
+
+
+def _get(field: str) -> str:
+    """The stored value, or what a secret reference resolves to. Falls back to the key the
+    robot account was first stored under (written by the POV page before the Settings panel
+    existed), so an account already stored keeps working."""
+    return config_service.get(_key(field)) or config_service.get(_legacy_key(field)) or ""
+
+
+def set_credentials(values: dict) -> list[str]:
     """Store the fields given. A key absent from ``values`` is left alone; a blank value
     clears it. Returns the fields that were written. Unknown keys are refused, not dropped."""
     unknown = sorted(set(values) - set(CREDENTIAL_FIELDS))
@@ -71,22 +91,24 @@ def set_credentials(env: PovEnvironment, values: dict) -> list[str]:
                            f"(known: {', '.join(CREDENTIAL_FIELDS)})")
     written = []
     for field, value in values.items():
-        config_service.set(_key(env.id, field), str(value or "").strip())
+        config_service.set(_key(field), str(value or "").strip())
+        config_service.delete(_legacy_key(field))   # one home, so a stale copy cannot outlive an edit
         written.append(field)
     return written
 
 
-def credential_state(env: PovEnvironment) -> dict:
+def credential_state() -> dict:
     """Which fields are stored, never their values."""
-    return {f: bool(config_service.get(_key(env.id, f))) for f in CREDENTIAL_FIELDS}
+    return {f: bool(_get(f)) for f in CREDENTIAL_FIELDS}
 
 
-def clear_credentials(env: PovEnvironment) -> None:
+def clear_credentials() -> None:
+    """Remove the shared account. Never called on a POV's teardown: it is not the POV's."""
     for field in CREDENTIAL_FIELDS:
         try:
-            config_service.delete(_key(env.id, field))
-        except Exception:  # noqa: BLE001 — teardown must not fail on a key already gone
-            logger.debug("POV %s: no %s to clear", env.id, field)
+            config_service.delete(_key(field))
+        except Exception:  # noqa: BLE001 — a key already gone is the goal
+            logger.debug("no %s to clear", field)
 
 
 def _ui_url(base_url: str) -> str:
@@ -163,7 +185,7 @@ def describe(db: Session, env: PovEnvironment, *, running=_UNSET) -> dict:
     still run per row: the list's setup line shows the step's Blocked reason.
     """
     out = {"ui_robot_wanted": wanted(db, env), "ui_robot_job_id": "", "ui_robot_task": "",
-           "ui_robot_stored": credential_state(env),
+           "ui_robot_stored": credential_state(),
            "ui_robot_installer_block": "", "ui_robot_integration_block": ""}
     if not out["ui_robot_wanted"]:
         return out
@@ -207,18 +229,23 @@ def preflight(db: Session, env: PovEnvironment, task: str) -> RemoteAgent:
     ps = _tenant(db, env, "password_safe")
     if not _ui_url(ps.base_url):
         raise UiRobotError(f"Password Safe tenant {ps.name!r} has no URL. Nothing was queued.")
-    if task == "integration":
+    if task in ("installer", "integration", "brokers"):  # all sign in through the PRA tenant
         pra = _tenant(db, env, "pra")
         if not _ui_url(pra.base_url):
             raise UiRobotError(f"PRA tenant {pra.name!r} has no URL. Nothing was queued.")
 
-    stored = credential_state(env)
+    stored = credential_state()
     missing = [f for f in _REQUIRED[task] if not stored[f]]
     if missing:
         raise UiRobotError(
-            f"this POV has no stored robot login for: {', '.join(missing)}. Add them on the "
-            f"POV (PUT /api/pov/managed/{env.id}/ui-robot/credentials); they are write-only. "
-            f"Nothing was queued.")
+            f"the shared robot account has no stored value for: {', '.join(missing)}. An "
+            f"administrator sets it once in Settings > POV UI robot account (a value or a "
+            f"secret reference); it is write-only. Nothing was queued.")
+    if task == "installer" and not robot_dashboard_url().lower().startswith(("http://", "https://")):
+        raise UiRobotError(
+            "the robot has no dashboard URL to upload the installer through. Set Settings > "
+            "POV UI robot account > Dashboard URL for the robot to the address you open this "
+            "dashboard at (not the agent host). Nothing was queued.")
     return agent
 
 
@@ -284,6 +311,63 @@ def _release(db: Session, key: str) -> None:
                        key, int(_CLAIM_TTL.total_seconds()))
 
 
+# The robot calls the dashboard's API (installer upload, key staging) as this service account.
+# Its SPIFFE identity is the control node's own, which the dashboard refuses to bind a client to
+# (an agent's ID is reserved), so each job gets a client of its own with a short-lived secret.
+ROBOT_SERVICE_ACCOUNT = "pov-ui-robot"   # prefix: one account per POV, "pov-ui-robot-<POV id prefix>"
+# Only what the two calls need. `pov_own` (explicit form), not `pov`: it reaches only POVs the
+# account owns, and ownership is the account's POV picker, which holds this one POV. Re-pinned on
+# every job, so a hand edit cannot widen it. `storage` is not POV-scoped anywhere in the dashboard.
+ROBOT_PERMISSIONS = {"storage": ["read", "write"], "pov_own": ["read", "write"]}
+ROBOT_SECRET_LIFETIME = timedelta(hours=2)
+_ROBOT_CLIENT_PREFIX = "POV UI robot job "
+
+
+def robot_account_name(env: PovEnvironment) -> str:
+    return f"{ROBOT_SERVICE_ACCOUNT}-{env.id[:8]}"
+
+
+def mint_job_client(db: Session, job: Job, env: PovEnvironment) -> tuple[str, str]:
+    """A fresh OAuth client for this job: ``(client_id, secret)``.
+
+    The service account behind it belongs to this one POV: it holds ``pov_own`` and its POV
+    picker names only ``env``, so every other POV answers it 404.
+
+    The secret is shown once, here, and expires after ``ROBOT_SECRET_LIFETIME``. Clients whose
+    secret has already expired are revoked first, so they do not pile up.
+    """
+    from ..database import OAuthClient, User
+
+    name = robot_account_name(env)
+    user = db.query(User).filter(User.username == name).first()
+    if user is None:
+        user = service_accounts.create_service_account(
+            db, username=name, full_name=f"POV UI robot ({env.name})",
+            permissions=dict(ROBOT_PERMISSIONS))
+    else:
+        problem = service_accounts.service_account_problem(user)
+        if problem:
+            raise UiRobotError(f"the robot's service account cannot be used: {problem} "
+                               f"Nothing was queued.")
+        user.permissions_dict = dict(ROBOT_PERMISSIONS)
+    user.pov_env_ids_list = [env.id]
+    now = utcnow()
+    for old in (db.query(OAuthClient)
+                .filter(OAuthClient.user_id == user.id, OAuthClient.is_active == True)  # noqa: E712
+                .all()):
+        if old.secret_expires_at is not None and old.secret_expires_at < now:
+            old.is_active = False
+    try:
+        client, secret = service_accounts.create_client(
+            db, user, name=f"{_ROBOT_CLIENT_PREFIX}{job.id}", secret_days=1,
+            token_ttl_seconds=3600, created_by="pov_ui_robot")
+    except service_accounts.ServiceAccountError as exc:
+        raise UiRobotError(f"could not mint the robot's dashboard credential: {exc}") from exc
+    client.secret_expires_at = now + ROBOT_SECRET_LIFETIME
+    db.commit()
+    return client.client_id, secret
+
+
 def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, list[str]]:
     """The robot's logins and endpoints for ``job``, derived from the job row alone.
 
@@ -300,35 +384,59 @@ def bundle_for_job(db: Session, job: Job, dashboard_url: str) -> tuple[dict, lis
         raise UiRobotError("the POV environment this job belongs to is gone")
     task = agent_ui_robot_meta.normalize(meta)["task"]
 
-    stored = {f: config_service.get(_key(env.id, f)) or "" for f in CREDENTIAL_FIELDS}
+    stored = {f: _get(f) for f in CREDENTIAL_FIELDS}
     missing = [f for f in _REQUIRED[task] if not stored[f]]
     if missing:
         raise UiRobotError(
-            f"this POV has no stored robot login for: {', '.join(missing)}.")
+            f"the shared robot account has no stored value for: {', '.join(missing)}.")
 
     ps = _tenant(db, env, "password_safe")
     bundle = {
         "ROBOT_TASK": task,
-        "DASHBOARD_URL": dashboard_url.rstrip("/"),
+        # The installer task calls the dashboard's own API, which the agent host does not serve,
+        # so it gets the configured UI/API address; the audience is only the fallback.
+        "DASHBOARD_URL": (robot_dashboard_url() if task == "installer" else "")
+                         or dashboard_url.rstrip("/"),
         "POV_ENV_ID": env.id,
         "PS_URL": _ui_url(ps.base_url),
     }
+    pra = _tenant(db, env, "pra")
     if task == "installer":
+        client_id, client_secret = mint_job_client(db, job, env)
         bundle.update({
-            "PS_USER": stored["ps_user"],
-            "PS_PASSWORD": stored["ps_password"],
-            "PS_TOTP_SECRET": stored["ps_totp_secret"],
+            "DASHBOARD_CLIENT_ID": client_id,
+            "DASHBOARD_CLIENT_SECRET": client_secret,
         })
-    if task == "integration":
-        pra = _tenant(db, env, "pra")
+        # Pathfinder signs in once; the session carries into Password Safe.
         bundle.update({
             "PRA_URL": _ui_url(pra.base_url),
-            "PRA_USER": stored["pra_user"],
-            "PRA_PASSWORD": stored["pra_password"],
-            "PRA_TOTP_SECRET": stored["pra_totp_secret"],
-            "PS_API_KEY": stored["ps_api_key"],
-            "PS_RUNAS_USER": stored["ps_runas_user"],
+            "PRA_USER": stored["robot_user"],
+            "PRA_PASSWORD": stored["robot_password"],
+            "PRA_TOTP_SECRET": stored["robot_totp_secret"],
+        })
+    if task == "brokers":
+        # Read-only: the sign-in and the tenant address, nothing else. No dashboard client,
+        # because nothing is uploaded or staged.
+        bundle.update({
+            "PRA_URL": _ui_url(pra.base_url),
+            "PRA_USER": stored["robot_user"],
+            "PRA_PASSWORD": stored["robot_password"],
+            "PRA_TOTP_SECRET": stored["robot_totp_secret"],
+        })
+    if task == "integration":
+        bundle.update({
+            "PRA_URL": _ui_url(pra.base_url),
+            "PRA_USER": stored["robot_user"],
+            "PRA_PASSWORD": stored["robot_password"],
+            "PRA_TOTP_SECRET": stored["robot_totp_secret"],
+            # No Password Safe credential travels. The robot makes its own (the registrations
+            # playwright-app / playwright-key and the Application User) and reads PRA's
+            # addresses from Password Safe's audit trail. The Application User is added to the
+            # group that grants authorization, which is named after the tenant.
+            "PS_GROUP": ps.name,
         })
     scrub = [v for k, v in stored.items()
-             if v and ("password" in k or "totp" in k or "api_key" in k)]
+             if v and ("password" in k or "totp" in k or "secret" in k)]
+    if bundle.get("DASHBOARD_CLIENT_SECRET"):
+        scrub.append(bundle["DASHBOARD_CLIENT_SECRET"])
     return bundle, scrub

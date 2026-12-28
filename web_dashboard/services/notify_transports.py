@@ -190,8 +190,12 @@ def sign(secret: str, timestamp: str, raw: bytes) -> str:
 
 
 def headers_for(fmt: str, payload: dict, raw: bytes, *, secret: str,
-                event_type: str, delivery_id: str) -> dict:
+                event_type: str, delivery_id: str, bearer: str = "") -> dict:
     hdrs = {"Content-Type": "application/json"}
+    # Entra bearer auth is independent of the format: a Teams Workflow set to "Any user
+    # in my tenant" needs it exactly as a custom receiver that validates Entra tokens does.
+    if bearer:
+        hdrs["Authorization"] = f"Bearer {bearer}"
     if fmt != "custom":
         return hdrs
     ts = str(int(time.time()))
@@ -226,7 +230,7 @@ def check_response(fmt: str, status_code: int, text: str) -> None:
 
 async def post(url: str, fmt: str, payload: dict, *, secret: str = "",
                event_type: str = "", delivery_id: str = "",
-               timeout: int = 10) -> int:
+               timeout: int = 10, bearer: str = "") -> int:
     """POST one payload and return the HTTP status code.
 
     Raises :class:`NotifyError` (or :class:`RateLimited`) on anything that isn't a
@@ -242,7 +246,7 @@ async def post(url: str, fmt: str, payload: dict, *, secret: str = "",
         raise NotifyError(str(exc)) from exc
     raw = serialize(payload)
     hdrs = headers_for(fmt, payload, raw, secret=secret,
-                       event_type=event_type, delivery_id=delivery_id)
+                       event_type=event_type, delivery_id=delivery_id, bearer=bearer)
     try:
         async with httpx.AsyncClient(timeout=float(timeout), verify=_verify(),
                                      trust_env=True, follow_redirects=False) as client:

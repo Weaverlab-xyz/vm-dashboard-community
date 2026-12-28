@@ -39,6 +39,21 @@ local admin group, and a record of what ran.
 
 **Guide:** [EPM for Linux](../../../beyondtrust/epml.md)
 
+### Activate the endpoint agent across a fleet with a fresh token
+
+Roll Endpoint Privilege Management onto a set of hosts in one run. A short-lived installation
+token is minted when the run starts, handed to the playbook and scrubbed from the output, so
+nothing expired is baked into an image and nothing usable is left in the job record.
+
+**Guide:** [EPM for Linux](../../../beyondtrust/epml.md#getting-an-installation-token)
+
+### Serve the endpoint agent from your own storage
+
+Pull the current agent packages from BeyondTrust into your own asset store with one call, so
+hosts that cannot reach the internet still install the version you approved.
+
+**Guide:** [EPM for Linux](../../../beyondtrust/epml.md#syncing-packages-to-asset-storage)
+
 ### Support a user on a virtual desktop, recorded
 
 Stand up a virtual desktop and join the user's session to help them, with the session recorded
@@ -54,6 +69,15 @@ into one compromised endpoint rather than all of them.
 
 **Guide:** [Password Safe](../../../beyondtrust/password-safe.md)
 
+### Local administrator on a Windows server, for an hour
+
+Request local administrator or RDP on a domain-joined server through Entitle's Active Directory
+integration, which applies it with Group Policy and takes it back when the grant ends. No
+standing admin group on the server. The integration and its computer-access option are made in
+Entitle; the dashboard links the directory.
+
+**Guide:** [Local administrator on a Windows server through Entitle](../../../beyondtrust/entitle/windows-local-admin.md)
+
 ### Power a workstation on and off without RDP
 
 Start, stop and reboot a machine through the agent — an operator who can manage the endpoint
@@ -68,11 +92,30 @@ broker.
 
 **Guide:** [Privileged Remote Access](../../../beyondtrust/privileged-remote-access.md)
 
+### See the Windows endpoint estate and what the agent just did
+
+Open **Preview → EPM for Windows**. The **Computers** and **Policies** tabs list what the
+configured instance holds, and **Events** shows what its agents recently allowed or stopped,
+with the application, user and Workstyle behind each. Nothing is changed. Start the local-admin
+conversation from real endpoints rather than a slide.
+
+**Guide:** [EPM for Windows (preview)](../../../preview/epmw.md)
+
+### Put the endpoint agent on a Windows machine, enrolled
+
+Open **Preview → EPM for Windows → Install agent**, choose a synced Windows VM and the agent
+`.msi` from Storage, and queue the install. The installation key is applied when the job
+dispatches and never appears in the browser, the job or its output; the machine shows under
+**Computers** once it enrolls. Needs the enrollment values in the feature's settings, and
+**Configuration Management** enabled.
+
+**Guide:** [EPM for Windows (preview)](../../../preview/epmw.md)
+
 ## What to enable
 
 **Endpoint Privilege Management for Linux**, **Privileged Remote Access** and **Virtual
-desktops**. Add **Password Safe** for the local-admin rotation card and **Remote agents** for
-the power-control card.
+desktops**. **EPM for Windows** (Preview features) adds the Windows estate and agent-install cards. **Configuration Management** is also needed for the fleet-activation card. Add **Password Safe** for the local-admin rotation card, **Remote agents** for
+the power-control card, and **Directories** and **Entitle** for the Windows local-administrator card.
 
 The workstation and virtual-desktop features are estate-owned, so this focus is
 thinner on a [POV instance](../../pov/README.md) — though the EPM and PRA halves are

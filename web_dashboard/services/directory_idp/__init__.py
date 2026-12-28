@@ -1,4 +1,5 @@
-"""Cloud identity providers as managed directories: Entra ID, Okta, PingOne.
+"""Cloud identity providers as managed directories: Entra ID, Okta, PingOne, Google
+Workspace, Keycloak, and AWS IAM Identity Center (read-only).
 
 The domain directories (AD, LDAP) are changed by Ansible through an agent; these are
 SaaS APIs the dashboard calls itself, so they get a small provider registry instead of
@@ -12,7 +13,9 @@ Credentials follow the directories rule: nothing on the row but a pointer.
   through ``config_service.resolve_reference``;
 * ``psmanaged:{system_id, account_id}`` through a Password Safe request, the same
   contract as ``directory_service.directory_connection_vars``;
-* nothing, for Entra's ``dashboard_azure`` mode.
+* nothing, for Entra's ``dashboard_azure``, Google Workspace's ``dashboard_gcp`` and
+  IAM Identity Center's ``dashboard_aws`` modes, which use the dashboard's own cloud
+  identity.
 
 **Header cache.** Browsing is many small calls, and without a cache each would open a
 Password Safe request or hit the token endpoint. The header (an OAuth bearer, or an Okta
@@ -27,20 +30,25 @@ import logging
 import time
 from typing import Optional
 
-from . import base, entra, okta, pingone
+from . import aws_identity_center, base, entra, google_workspace, keycloak, okta, pingone
 from .base import IdPConnection, IdPError
 
 logger = logging.getLogger(__name__)
 
-PROVIDERS = {"entra_id": entra, "okta": okta, "pingone": pingone}
+PROVIDERS = {"entra_id": entra, "okta": okta, "pingone": pingone,
+             "google_workspace": google_workspace, "keycloak": keycloak,
+             "aws_identity_center": aws_identity_center}
 
 AUTH_MODES = {
     "entra_id": ("client_secret", "dashboard_azure"),
     "okta": ("ssws", "private_key_jwt"),
     "pingone": ("client_secret",),
+    "google_workspace": ("service_account_delegated", "dashboard_gcp"),
+    "keycloak": ("client_secret",),
+    "aws_identity_center": ("dashboard_aws",),
 }
 # Auth modes that need no credential reference at all.
-NO_SECRET_MODES = ("dashboard_azure",)
+NO_SECRET_MODES = ("dashboard_azure", "dashboard_gcp", "dashboard_aws")
 
 # Non-secret per-provider extras allowed in `options`. Closed and pinned by a test: the
 # blob sits on a row next to a credential pointer, and an open key set is how a secret
@@ -49,6 +57,9 @@ OPTION_KEYS = {
     "entra_id": (),
     "okta": ("key_id",),
     "pingone": ("token_endpoint_auth",),
+    "google_workspace": ("service_account",),
+    "keycloak": (),
+    "aws_identity_center": (),
 }
 
 PSMANAGED_PREFIX = "psmanaged:"
@@ -65,7 +76,9 @@ def vault_prefixes() -> tuple:
 
 
 def credential_kind(ref: str, auth_mode: str = "") -> str:
-    """``vault`` | ``psmanaged`` | ``dashboard_azure`` | "" — for display; never the ref."""
+    """``vault`` | ``psmanaged`` | ``dashboard_azure`` | ``dashboard_gcp`` |
+    ``dashboard_aws`` | "" — for
+    display; never the ref."""
     if auth_mode in NO_SECRET_MODES:
         return auth_mode
     ref = ref or ""

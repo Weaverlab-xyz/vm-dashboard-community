@@ -68,6 +68,7 @@ FROZEN = (
     "OAuthClient",
     "OAuthGroupMapping",
     "PersonalAccessToken",
+    "PipelineRole",
     "PovAccessor",
     "PovBlueprint",
     "PovCloudTemplate",

@@ -30,22 +30,19 @@ No network and no container: the module is loaded directly with a temporary stat
 
 Runs under pytest, or standalone:  python tests/test_agent_local_seal.py
 """
-import importlib.util
 import io
 import os
 import sys
 import tempfile
+from _agent_src import load_agent  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_PATH = os.path.join(_ROOT, "runners", "agent", "agent.py")
 _STATE = tempfile.mkdtemp(prefix="agent-seal-state-")
 
 try:
     import yaml
     os.environ["AGENT_STATE_DIR"] = _STATE
-    _spec = importlib.util.spec_from_file_location("agent_runner_seal", _PATH)
-    agent = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(agent)
+    agent = load_agent("agent_runner_seal")
 except Exception as exc:  # noqa: BLE001
     print(f"SKIP: {exc}")
     sys.exit(0)

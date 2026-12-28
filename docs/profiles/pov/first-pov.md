@@ -39,6 +39,8 @@ Password Safe Cloud tenant and Entitle tenant — not at your own. They are regi
 the **Tenants** tab, before the POV that uses them is built. You can build a POV and choose
 "later" for a product whose appliance is still being provisioned; the steps for that product sit
 grey in the ladder until a tenant is named, and the step text says so rather than failing.
+A POV can also carry the customer's own Identity Security Insights, EPM for Linux and EPM for
+Windows tenants; they are optional, and each adds a tab and cards for that product.
 
 **A blueprint.** A saved recipe carrying the template, project, control-node VM and idle timer.
 You supply only the name and the tenants. If none fits, **Build by hand** opens the full form.
@@ -65,6 +67,11 @@ out a step that depends on an unfinished one — naming the step to finish first
 itself while a step is running. Each row carries a **Guide →** link to the page explaining that
 step, which is the fastest way out of this page and into the detail.
 
+The **Refresh** button at the right of the tab bar re-reads whichever tab you are on, so you can
+pick up a change made elsewhere (a teammate, a job that finished) without reloading the page. It
+reads stored state only: the live Password Safe reads on the Readiness tab stay behind their own
+buttons, and Refresh never clears a form you are typing in.
+
 Only a real dependency locks a step. **Only "Environment running" holds up the customer share
 link** — the Resource Broker, the Entitle agent and the Password Safe link are optional halves,
 and a correctly scoped evaluation finishes without them.
@@ -76,19 +83,44 @@ and a correctly scoped evaluation finishes without them.
 | 3 | Every guest's OS known | The dashboard knows what each guest runs, so the wire-up builds the right kind of session. | no |
 | 4 | Control node agent enrolled | The agent inside the environment that every later install is leased by. | no |
 | 5 | PRA Gateway | The outbound-dialling Gateway that brokers sessions into the environment. | no |
-| 6 | Resource Broker installer fetched | The installer and its key, pulled out of Password Safe for the next step. | no |
-| 7 | Resource Broker | Lets Password Safe reach the guests to rotate and inject credentials. | no |
-| 8 | Entitle agent | Runs in the environment so Entitle can grant just-in-time access. | no |
-| 9 | VMs wired into PRA / PS / Entitle | Jump items, vaulted accounts and JIT grants, per guest. | no |
-| 10 | Password Safe credentials in PRA | PRA can inject this POV's vaulted accounts into its jump items. | no |
-| 11 | OT HMI access through Entitle | Only on a POV carrying an OT simulator guest. | no |
-| 12 | Customer share link | The password-protected link you give the customer. | — |
+| 6 | Password Safe tenant set up | Creates what the API allows in the tenant: the functional accounts and user groups. Ticks those items off in the Readiness tab's readiness list. | no |
+| 7 | Resource Broker installer fetched | The installer and its key, pulled out of Password Safe for the next step. | no |
+| 8 | Resource Broker | Lets Password Safe reach the guests to rotate and inject credentials. | no |
+| 9 | Entitle agent | Runs in the environment so Entitle can grant just-in-time access. | no |
+| 10 | VMs wired into PRA / PS / Entitle | Jump items, vaulted accounts and JIT grants, per guest. | no |
+| 11 | Domain for this POV | **Optional.** Builds a small domain controller on a cloud POV, or registers the domain a lab POV already has, as a Password Safe directory. | no |
+| 12 | Domain accounts in Password Safe | **Optional.** Creates the named domain accounts, vaults them and links them to the Windows servers. | no |
+| 13 | Password Safe credentials in PRA | PRA can inject this POV's vaulted accounts into its jump items. | no |
+| 14 | OT HMI access through Entitle | Only on a POV carrying an OT simulator guest. | no |
+| 15 | Customer share link | The password-protected link you give the customer. | — |
+
+Steps 11 and 12 are **optional**. They skip themselves when the POV has no Windows guest, when
+Password Safe was not chosen, or on a cloud template with no domain controller role. A POV that
+simply does not need a domain can press **Not needed** on either row; the step greys out, stops
+counting toward the ladder and the readiness list, and **Needed after all** brings it back.
+Nothing is deleted either way.
 
 A step reading **Not part of this POV** in grey is not a problem: the products you did not tick,
 and the steps a platform cannot do, settle that way and count as finished.
 
-Two of the twelve are judged on an artifact rather than on a job finishing, and both are worth
+Two of the fifteen are judged on an artifact rather than on a job finishing, and both are worth
 knowing before they bite — see [What "done" means here](#what-done-means-here).
+
+### Steps 7 and 13 are done by the UI robot
+
+Two steps cannot be done through an API: fetching the Resource Broker installer and its key out of
+Password Safe (step 7), and creating PRA's Password Safe integration (step 13). A browser robot on
+the control node does both, signed in as **one shared account**.
+
+You never type that account. A dashboard administrator sets it once in **Settings → POV UI robot
+account**, together with **Dashboard URL for the robot**: the dashboard's UI address, not the agent
+host. If either is blank, the step is refused and the message names the field, so the fix is a
+question for your administrator rather than something to retry.
+
+Step 6 is judged on the installer and its key being stored, not on the robot job going green. Step
+10 has a **Create integration** button on the **Readiness** tab; what it builds, and the checklist for
+doing it by hand instead, are in [Password Safe credentials in PRA](ps-runbook.md#password-safe-credentials-in-pra).
+Builders of the robot itself want [the UI robot design note](design/ui-robot.md).
 
 ### Choose the use cases
 
@@ -146,6 +178,12 @@ Book a **warm-up** rather than pressing Start when the customer joins — a susp
 several minutes to resume. The booking fires at most once and is only as precise as the reconcile
 pass, so a 20-minute lead really means 10 to 20. It also books a ready check for five minutes
 before the demo, so the badge you open the POV to is current. See
+[Warming a POV up for a demo](lifecycle.md#warming-a-pov-up-for-a-demo).
+
+You can also power one guest on its own. The **VMs** tab carries the whole-POV **Start** and
+**Suspend**, and each guest row has its own in the **Power** column. One power job runs per POV at a
+time, so a button waits for the one in flight. After a whole-environment change the guest rows are
+re-read, so none keeps reading `running` under a suspended POV. See
 [Warming a POV up for a demo](lifecycle.md#warming-a-pov-up-for-a-demo).
 
 The **Ready for demo** check on the Overview tab is the one that answers "will this work in ten

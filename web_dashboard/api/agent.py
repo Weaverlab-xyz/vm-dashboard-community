@@ -406,7 +406,7 @@ async def signed_agent(request: Request, db: Session = Depends(get_db)) -> Remot
             body=await request.body(), ip=_client_ip(request))
     except AgentThrottled as exc:
         # 429, never 401: the agent reads a 401 as "I was revoked" and stops for good
-        # (see `lease` in runners/agent/agent.py), where a 429 makes it back off and
+        # (see `lease` in runners/agent/dashboard_agent/__init__.py), where a 429 makes it back off and
         # come back. Getting this wrong would turn a load spike into a dead fleet.
         raise _throttled(exc)
     except AgentError as exc:
@@ -536,6 +536,8 @@ def lease_job(request: Request, body: LeaseRequest = LeaseRequest(),
         "agent_id": agent.id,
         "audience": _resolve_audience(request),
         "payload": _envelope_payload(claim["job_type"], claim["meta"]),
+        # Signed with the rest, so nothing in between can hide that v2 is on offer.
+        "seal_versions": list(agent_sealing.SEAL_VERSIONS),
     }
     agent_service.audit(db, agent, "agent.lease", ip=_client_ip(request),
                         details={"job_id": claim["id"], "job_type": claim["job_type"]})
@@ -708,11 +710,20 @@ def _require_attested_for_release(agent: RemoteAgent) -> None:
                 "on the agent host (password_sealed or password_file in connections.yaml)."))
 
 
+# Operator policy, same panel: release those credentials only under a post-quantum seal
+# (agent_sealing v2), so an agent older than 2.19 is refused instead of served with v1.
+REQUIRE_PQ_FOR_SECRETS = "dashboard_secrets_require_pq"
+
+
+def _require_pq() -> bool:
+    return config_service.get_bool(REQUIRE_PQ_FOR_SECRETS)
+
+
 class SecretRequest(BaseModel):
     """What the agent must say to be handed a credential.
 
     ``connection_ref`` is checked against the job's *own* metadata rather than trusted, and
-    ``reply_key`` is the ephemeral X25519 public half the response is sealed to. Both are
+    ``reply_key`` is the ephemeral public half the response is sealed to. Both are
     covered by the request signature — ``canonical_request`` hashes the body — so neither
     can be substituted in flight by whatever sits between the agent and here.
     """
@@ -774,7 +785,7 @@ async def job_secret(job_id: str, body: SecretRequest, request: Request,
     # answering a request that could never be sealed would let a caller burn checkouts and
     # rotations on that account at will.
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -840,7 +851,7 @@ def _share_secret(db: Session, agent: RemoteAgent, job: Job, body: SecretRequest
             detail="That share is not the one this job was queued for.")
     # Before the password is read, matching the hypervisor path.
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -874,7 +885,7 @@ def _share_secret(db: Session, agent: RemoteAgent, job: Job, body: SecretRequest
 class RunnerCredentialRequest(BaseModel):
     """What an ECS / Cloud Run Ansible runner task sends to collect its run's credential
     (services/runner_credential): the run's one-use token, a proof of the task's own cloud
-    identity bound to that token, and the X25519 key to seal the answer to."""
+    identity bound to that token and key, and the key to seal the answer to."""
     token: str = ""
     proof: dict = {}
     reply_key: str = ""
@@ -888,7 +899,8 @@ def runner_credential(body: RunnerCredentialRequest, request: Request,
     Unsigned — the caller is not an enrolled agent — and that is fine, because nothing
     here is bearer: the token is single-use and burnt before anything else happens, the
     task must prove with its OWN cloud identity that it is the configured runner (STS for
-    ECS, a Google-signed ID token for Cloud Run), and that proof carries the token's hash.
+    ECS, a Google-signed ID token for Cloud Run), and that proof carries a hash
+    of the token and the reply key, so neither can be swapped in flight.
     An unknown token is refused on one indexed lookup, before any call to STS or Google,
     so this route cannot be used to make the dashboard send requests at will.
     """
@@ -906,6 +918,43 @@ def runner_credential(body: RunnerCredentialRequest, request: Request,
                                    "identity": meta["identity"]},
                           ip_address=_client_ip(request))
     return JSONResponse(content={"sealed": envelope},
+                        headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+class TenantRobotResultRequest(BaseModel):
+    """What the tenant robot posts once, with its single-use token. Only the two credentials it
+    made: the tenant's name, URLs and run-as user come from the token's binding, so nothing the
+    robot (or anyone holding the token) sends can choose what gets registered."""
+    token: str = ""
+    pra: dict = {}
+    ps: dict = {}
+
+
+@router.post("/tenant-robot/result")
+async def tenant_robot_result(body: TenantRobotResultRequest, request: Request,
+                              db: Session = Depends(get_db)):
+    """Register the PRA and Password Safe tenants a one-shot tenant robot has just made.
+
+    Unsigned: the caller is a container the dashboard launched, not an enrolled agent. The
+    token is the only credential and it is single-use, short-lived, burnt before anything else
+    happens and bound to the job and the name it was issued for (services/tenant_robot_service).
+    The reply says what was registered and never contains a credential.
+    """
+    from ..services import bt_tenant_service
+    from ..services import tenant_robot_service as trs
+    try:
+        detail = await trs.register_result(db, token=body.token, pra=body.pra, ps=body.ps)
+    except trs.TokenRefused as exc:
+        job_service.log_audit(db, "tenant_robot", "agent.tenant_robot_refused",
+                              details={"reason": str(exc)}, ip_address=_client_ip(request))
+        raise HTTPException(status_code=403, detail=str(exc))
+    except (trs.TenantRobotError, bt_tenant_service.BTTenantError) as exc:
+        job_service.log_audit(db, "tenant_robot", "agent.tenant_robot_refused",
+                              details={"reason": str(exc)}, ip_address=_client_ip(request))
+        raise HTTPException(status_code=409, detail=str(exc))
+    job_service.log_audit(db, "tenant_robot", "agent.tenant_robot_result",
+                          details={"detail": detail}, ip_address=_client_ip(request))
+    return JSONResponse(content={"detail": detail},
                         headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
@@ -962,7 +1011,7 @@ def job_gateway_key(job_id: str, body: GatewayKeyRequest, request: Request,
     # never be sealed is work done for nothing, and on the Password Safe path it burns a
     # real checkout.
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -1026,7 +1075,7 @@ async def job_k8s_bundle(job_id: str, body: BundleRequest, request: Request,
         raise HTTPException(status_code=409,
                             detail="This job type does not use a Kubernetes bundle.")
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -1069,7 +1118,7 @@ async def job_ui_robot_bundle(job_id: str, body: BundleRequest, request: Request
         raise HTTPException(status_code=409,
                             detail="This job type does not use a UI robot bundle.")
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -1140,7 +1189,7 @@ async def job_ansible_bundle(job_id: str, body: BundleRequest, request: Request,
     # first: building it can open a real Password Safe request, so answering a call that
     # could never be sealed would let a caller burn checkouts and rotations at will.
     try:
-        agent_sealing.check_reply_key(body.reply_key)
+        agent_sealing.check_reply_key(body.reply_key, require_pq=_require_pq())
     except agent_sealing.SealError as exc:
         raise HTTPException(
             status_code=400,
@@ -1287,6 +1336,9 @@ def _agent_row(agent: RemoteAgent, running: int = 0) -> dict:
         "description": agent.description or "",
         "status": agent_service.status_of(agent),
         "agent_version": agent.agent_version or "",
+        # Derived from the version, which the agent reports: a description, not a control.
+        # dashboard_secrets_require_pq is what refuses an older one.
+        "pq_sealing": agent_service.supports_pq_sealing(agent),
         "policy_hash": agent.policy_hash or "",
         "enrolled_at": agent.enrolled_at,
         "last_seen_at": agent.last_seen_at,
@@ -1516,6 +1568,7 @@ def list_agents(current_user: User = Depends(require_explicit_permission("agents
             "spire_attest_enabled": config_service.get_bool("spire_attest_enabled"),
             "dashboard_secrets_require_spire": config_service.get_bool(
                 REQUIRE_SPIRE_FOR_SECRETS),
+            "dashboard_secrets_require_pq": _require_pq(),
             "spire_min_agent_version": dashboard_spire.MIN_AGENT_VERSION,
             # For the "update available" badge: the newest release recorded, if any.
             "newest_release": _newest_release(db),

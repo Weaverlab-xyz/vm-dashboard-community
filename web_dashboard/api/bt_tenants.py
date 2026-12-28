@@ -6,6 +6,8 @@
   POST   /api/pov/tenants/{id}/default   — make it the default for its kind
   POST   /api/pov/tenants/{id}/verify    — check the credential against the product
   DELETE /api/pov/tenants/{id}           — remove it, unless a live POV points at it
+  GET    /api/pov/tenants/robot          — whether "Create with robot" works now, and if not why
+  POST   /api/pov/tenants/robot          — queue a one-shot tenant robot (PRA + Password Safe)
 
 Mounted **under the /api/pov prefix and behind the same feature gate**, which is a
 decision rather than a filing convenience. The registry exists because a POV instance has
@@ -25,7 +27,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import User, get_db
-from ..services import bt_tenant_service, bt_tenant_verify
+from ..services import bt_tenant_service, bt_tenant_verify, tenant_robot_service
 from .auth import get_current_user, require_explicit_permission, require_permission
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,8 @@ class TenantCreate(BaseModel):
     # choice decides where a customer's credential lives.
     secret: str = ""
     secret_ref: str = ""
+    # EPM for Windows only: the agent enrollment key. Encrypted at rest, never returned.
+    install_key: str = ""
     options: dict = {}
     is_default: bool = False
 
@@ -65,6 +69,7 @@ class TenantUpdate(BaseModel):
     client_id: str | None = None
     secret: str | None = None
     secret_ref: str | None = None
+    install_key: str | None = None
     options: dict | None = None
     is_active: bool | None = None
     is_default: bool | None = None
@@ -122,7 +127,11 @@ def list_tenants(kind: str = "", db: Session = Depends(get_db),
              "default_base_url": bt_tenant_service.default_base_url(k),
              "known_regions": (list(bt_tenant_service.KNOWN_ENTITLE_REGIONS)
                                if k == "entitle" else []),
-             "verifiable": k in bt_tenant_service.VERIFIABLE_KINDS}
+             "verifiable": k in bt_tenant_service.VERIFIABLE_KINDS,
+             # Whether a POV can HOLD a tenant of this kind. A kind that can only be
+             # registered and verified (EPM for Windows, until its POV column lands) must
+             # not appear as a product in the POV pickers, where choosing it would do nothing.
+             "pov_product": k in bt_tenant_service.TENANT_COLUMNS}
             for k in bt_tenant_service.VALID_KINDS
         ],
     }
@@ -136,10 +145,42 @@ def create_tenant(payload: TenantCreate, db: Session = Depends(get_db),
             db, kind=payload.kind, name=payload.name, base_url=payload.base_url,
             client_id=payload.client_id, secret=payload.secret,
             secret_ref=payload.secret_ref, options=payload.options,
-            is_default=payload.is_default,
+            is_default=payload.is_default, install_key=payload.install_key,
             created_by=getattr(current_user, "username", ""))}
     except bt_tenant_service.BTTenantError as exc:
         raise _refuse(exc) from exc
+
+
+class TenantRobotRun(BaseModel):
+    name: str
+    ps_url: str
+    pra_url: str
+
+
+@router.get("/robot")
+def tenant_robot_state(db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_user)):
+    """Whether the robot button works, and if not why. Declared before ``/{tenant_id}`` routes
+    so ``robot`` is never read as a tenant id. No value, only whether."""
+    state = tenant_robot_service.describe(db)
+    running = tenant_robot_service.active_job(db)
+    return {**state, "job_id": running.id if running else "",
+            "job_tenant": ((running.metadata_dict or {}).get("tenant_name", "")
+                           if running else "")}
+
+
+@router.post("/robot", status_code=202)
+def tenant_robot_run(payload: TenantRobotRun, db: Session = Depends(get_db),
+                     current_user: User = Depends(
+                         require_explicit_permission("pov_templates", "write"))):
+    """Queue the tenant robot. The robot makes the credentials; this only names the tenant."""
+    try:
+        job = tenant_robot_service.queue(
+            db, name=payload.name, ps_url=payload.ps_url, pra_url=payload.pra_url,
+            created_by=getattr(current_user, "username", ""))
+    except tenant_robot_service.TenantRobotError as exc:
+        raise _refuse(exc) from exc
+    return {"job_id": job.id, "status": job.status}
 
 
 @router.patch("/{tenant_id}")

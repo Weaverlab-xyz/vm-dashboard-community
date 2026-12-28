@@ -211,7 +211,7 @@
     <div x-show="quickBlueprintRow" class="border border-gray-200 rounded-lg p-3 bg-gray-50 space-y-3">
       <div class="flex flex-wrap items-center gap-4 text-sm text-gray-700">
         <span class="text-xs text-gray-500">Tests:</span>
-        <template x-for="k in tenantKinds" :key="'quick-scope-' + k.kind">
+        <template x-for="k in povKinds" :key="'quick-scope-' + k.kind">
           <label class="inline-flex items-center gap-1.5">
             <input type="checkbox" :checked="quick.products.includes(k.kind)"
                    @change="toggleQuickProduct(k.kind)">
@@ -297,7 +297,7 @@
       </div>
       <div class="flex flex-wrap items-center gap-4 mt-2 text-sm text-gray-700">
         <span class="text-xs text-gray-500">or choose:</span>
-        <template x-for="k in tenantKinds" :key="'scope-' + k.kind">
+        <template x-for="k in povKinds" :key="'scope-' + k.kind">
           <label class="inline-flex items-center gap-1.5">
             <input type="checkbox" :checked="useCaseProductChosen(k.kind, true)"
                    @change="toggleUseCaseProduct(k.kind)">
@@ -372,7 +372,7 @@
           several Linux guests, or when auto-detect refuses — it says which.
         </p>
       </div>
-      <template x-for="k in tenantKinds" :key="'pick-' + k.kind">
+      <template x-for="k in povKinds" :key="'pick-' + k.kind">
         <div x-show="useCaseProductChosen(k.kind)">
           <label class="block text-sm font-medium text-gray-700 mb-1" x-text="k.label + ' tenant'"></label>
           <select x-model="form[k.kind + '_field']"
@@ -716,7 +716,7 @@
               </td>
               <td class="px-4 py-2">
                 <div x-show="editingTenants !== e.id" class="space-y-0.5">
-                  <template x-for="k in tenantKinds" :key="e.id + '-' + k.kind">
+                  <template x-for="k in povKinds" :key="e.id + '-' + k.kind">
                     <p class="text-xs whitespace-nowrap"
                        :class="tenantName(e, k.kind) ? 'text-gray-600' : 'text-gray-300'">
                       <span class="text-gray-400" x-text="k.short + ':'"></span>
@@ -748,7 +748,7 @@
                           class="text-xs text-blue-600 underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed">edit</button>
                 </div>
                 <div x-show="editingTenants === e.id" class="space-y-1">
-                  <template x-for="k in tenantKinds" :key="e.id + '-edit-' + k.kind">
+                  <template x-for="k in povKinds" :key="e.id + '-edit-' + k.kind">
                     <select x-model="tenantEdit[k.kind + '_field']"
                             class="w-full border border-gray-300 rounded px-1 py-0.5 text-xs">
                       <option value="" x-text="k.short + ': none'"></option>
@@ -1172,7 +1172,7 @@
           <div>
             <label class="block text-xs font-medium text-gray-700 mb-1">URL / hostname</label>
             <input type="text" x-model="tenantForm.base_url"
-                   :placeholder="defaultBaseUrl(tenantForm.kind) || 'tenant.beyondtrustcloud.com'"
+                   :placeholder="defaultBaseUrl(tenantForm.kind) || (tenantForm.kind === 'epmw' ? 'acme-services.pm.beyondtrustcloud.com' : 'tenant.beyondtrustcloud.com')"
                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
             <!-- The appliance hostname IS the customer for PRA and Password Safe, so
                  there is nothing to say about it. Entitle's is neither per-customer nor
@@ -1193,14 +1193,15 @@
               </p>
             </template>
           </div>
-          <div x-show="tenantForm.kind !== 'entitle'">
-            <label class="block text-xs font-medium text-gray-700 mb-1">OAuth client id</label>
+          <div x-show="tenantForm.kind !== 'entitle' && tenantForm.kind !== 'insights' && tenantForm.kind !== 'epml'">
+            <label class="block text-xs font-medium text-gray-700 mb-1"
+                   x-text="tenantForm.kind === 'epmw' ? 'API account client id' : 'OAuth client id'"></label>
             <input type="text" x-model="tenantForm.client_id"
                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
           </div>
           <div>
             <label class="block text-xs font-medium text-gray-700 mb-1"
-                   x-text="tenantForm.kind === 'entitle' ? 'API token' : 'Client secret'"></label>
+                   x-text="tenantForm.kind === 'entitle' ? 'API token' : ((tenantForm.kind === 'insights' || tenantForm.kind === 'epml') ? 'Personal Access Token' : (tenantForm.kind === 'epmw' ? 'API account client secret' : 'Client secret'))"></label>
             <input type="password" x-model="tenantForm.secret" autocomplete="new-password"
                    :placeholder="editingTenantId && (tenantOriginal || {}).has_secret
                                  ? 'Leave blank to keep the stored one' : ''"
@@ -1211,6 +1212,16 @@
             <input type="text" x-model="tenantForm.secret_ref" placeholder="aws_sm://path"
                    class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
             <p class="text-xs text-gray-400 mt-1">One or the other, never both.</p>
+          </div>
+          <!-- EPM for Windows only: the agent enrollment key. A second credential, encrypted
+               at rest and never shown again; blank keeps the stored one. -->
+          <div x-show="tenantForm.kind === 'epmw'">
+            <label class="block text-xs font-medium text-gray-700 mb-1">Installation key (agent installer)</label>
+            <input type="password" x-model="tenantForm.install_key" autocomplete="new-password"
+                   :placeholder="editingTenantId && (tenantOriginal || {}).has_install_key
+                                 ? 'Leave blank to keep the stored one' : ''"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+            <p class="text-xs text-gray-400 mt-1">Only needed to install an agent. Long-lived: treat it like a password.</p>
           </div>
           <template x-for="key in optionKeysFor(tenantForm.kind)" :key="'opt-' + key">
             <div>
@@ -1237,6 +1248,48 @@
           </button>
           <button x-show="editingTenantId" @click="cancelEditTenant()"
                   class="px-4 py-2 rounded-lg text-sm text-gray-600 hover:text-gray-900">Cancel</button>
+        </div>
+      </div>
+
+      <!-- The robot makes the credentials the form above asks for. Not while editing a row. -->
+      <div x-show="!editingTenantId" class="border border-gray-200 rounded-lg p-4 space-y-3 mt-3">
+        <div>
+          <h3 class="text-sm font-medium text-gray-900">Or have the robot create a tenant</h3>
+          <p class="text-xs text-gray-500 mt-1">
+            Instead of building the credentials by hand in two consoles, the robot starts a
+            single-purpose browser container, signs in as the shared robot account and makes the
+            PRA API account and the Password Safe group, API registration and Application User,
+            then registers both tenants here. The container is deleted when it finishes.
+          </p>
+        </div>
+        <p x-show="tenantRobot.block" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1"
+           x-text="tenantRobot.block"></p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Name</label>
+            <input type="text" x-model="tenantRobot.form.name" placeholder="poc-014" autocomplete="off"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+            <p class="text-xs text-gray-400 mt-1">A label. Not a company name.</p>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Password Safe URL / hostname</label>
+            <input type="text" x-model="tenantRobot.form.ps_url" placeholder="tenant.ps.beyondtrustcloud.com" autocomplete="off"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">PRA URL / hostname</label>
+            <input type="text" x-model="tenantRobot.form.pra_url" placeholder="tenant.beyondtrustcloud.com" autocomplete="off"
+                   class="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono">
+          </div>
+        </div>
+        <div class="flex items-center gap-3">
+          <button @click="runTenantRobot()"
+                  :disabled="!tenantRobot.available || tenantRobot.busy || !tenantRobot.form.name || !tenantRobot.form.ps_url || !tenantRobot.form.pra_url"
+                  class="px-4 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed">
+            <span x-text="tenantRobot.busy ? 'Robot running…' : 'Create with robot'"></span>
+          </button>
+          <span x-show="tenantRobot.status" class="text-xs text-gray-600" x-text="tenantRobot.status"></span>
+          <a x-show="tenantRobot.jobId" :href="'/jobs/' + tenantRobot.jobId" class="text-xs text-blue-600 hover:underline">Live output</a>
         </div>
       </div>
     </div>
@@ -1317,5 +1370,6 @@
 // Server data the page script needs. The script itself is static/js/pov_index.js.
 window.__povUseCasePresets = {{ pov_use_case_presets | tojson }};
 </script>
+<script src="{{ static_url('js/schedule_dialog.js') }}"></script>
 <script src="{{ static_url('js/pov_index.js') }}"></script>
 {% endblock %}

@@ -18,10 +18,10 @@ import importlib.util
 import os
 import re
 import sys
+from _agent_src import agent_source, agent_tree  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _META = os.path.join(_ROOT, "web_dashboard", "services", "agent_hypervisor_meta.py")
-_AGENT = os.path.join(_ROOT, "runners", "agent", "agent.py")
 
 _spec = importlib.util.spec_from_file_location("agent_hypervisor_meta", _META)
 ahm = importlib.util.module_from_spec(_spec)
@@ -263,8 +263,7 @@ def test_the_page_is_bounded():
 # ── The agent handler cannot be pointed anywhere ───────────────────────────────
 
 def _agent_function(name: str):
-    with open(_AGENT, encoding="utf-8") as fh:
-        tree = ast.parse(fh.read())
+    tree = agent_tree()
     return next(n for n in ast.walk(tree)
                 if isinstance(n, ast.FunctionDef) and n.name == name)
 
@@ -277,8 +276,7 @@ def _payload_readers():
     on the entry point alone would still pass while a host field was read two frames
     down. Discovered exactly that way — the refactor silently narrowed this test.
     """
-    with open(_AGENT, encoding="utf-8") as fh:
-        tree = ast.parse(fh.read())
+    tree = agent_tree()
     wanted = re.compile(r"^(run_hypervisor|_run_verb|_sync_|_power_|_snapshot_)")
     return [n for n in ast.walk(tree)
             if isinstance(n, ast.FunctionDef) and wanted.match(n.name)]
@@ -325,8 +323,7 @@ def _payload_keys(node):
 def test_the_agent_dispatches_verbs_from_a_closed_dict():
     """Same argument as the handler table one level up: `getattr(self, verb)` would
     make every method on the module reachable by name."""
-    with open(_AGENT, encoding="utf-8") as fh:
-        source = fh.read()
+    source = agent_source()
     assert "_SYNC = {" in source and "_POWER_IMPL = {" in source
     node = _agent_function("run_hypervisor")
     for child in ast.walk(node):

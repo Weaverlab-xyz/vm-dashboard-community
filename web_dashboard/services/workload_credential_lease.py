@@ -1,6 +1,7 @@
 """Durable, cross-process store for provider-issued credential leases.
 
-``workload_credentials_service`` mints credentials; this module decides *whether we are
+``workload_credentials_service`` mints credentials (or, per cloud, HashiCorp Vault's AWS or
+Azure secrets engine through ``vault_service``: see :func:`issuer_for`); this module decides *whether we are
 allowed to mint again* and *what to hand out when the answer is no*. Deliberately the same
 shape as ``cost_cache`` — read that module's docstring first, because the two share three
 invariants and diverge in two ways that matter.
@@ -163,25 +164,47 @@ def _cfg_bool(key: str) -> bool:
         return False
 
 
-def dynamic_enabled(cloud: str) -> bool:
-    """Whether `cloud` should take its credentials from Workload Credentials.
+ISSUER_WLC = "wlc"
+ISSUER_VAULT = "vault"
 
-    Both the integration's own flag and the per-cloud flag must be on. Two gates rather than
-    one so enabling the feature to browse secrets cannot silently reroute a cloud's
-    credentials as a side effect.
+
+def issuer_for(cloud: str) -> str:
+    """Who issues ``cloud``'s leases: ``wlc``, ``vault``, or "" for neither.
+
+    Workload Credentials: its integration flag and the per-cloud flag, two gates so that
+    enabling the feature to browse secrets cannot silently reroute a cloud's credentials.
+    Vault: its preview flag and ``vault_<cloud>_dynamic_enabled``, the same two gates.
+    Workload Credentials wins when both are on, so ticking Vault cannot take over a cloud
+    that already works; the Vault panel refuses that combination when it is saved.
     """
     if cloud not in CLOUDS:
-        return False
-    return _cfg_bool("workload_credentials_enabled") and _cfg_bool(f"wlc_{cloud}_enabled")
+        return ""
+    if _cfg_bool("workload_credentials_enabled") and _cfg_bool(f"wlc_{cloud}_enabled"):
+        return ISSUER_WLC
+    try:
+        from . import vault_service
+        if vault_service.dynamic_enabled(cloud):
+            return ISSUER_VAULT
+    except Exception as exc:  # noqa: BLE001 -- same fail-safe as _cfg: off, never an error
+        logger.debug("WC lease: Vault issuer check for %s unavailable: %s", cloud, exc)
+    return ""
+
+
+def dynamic_enabled(cloud: str) -> bool:
+    """Whether `cloud` should take its credentials from a lease rather than a stored key."""
+    return bool(issuer_for(cloud))
 
 
 def dynamic_name_for(cloud: str, purpose: str) -> str:
-    """The configured dynamic-secret name, or "" when none is set.
+    """The configured dynamic-secret name (a Vault role, on Vault), or "" when none is set.
 
     A blank readonly name falls back to the provisioning secret rather than failing: the
     read-only split is an optional refinement, and an operator who has not created the
     second secret should still get a working dashboard.
     """
+    if issuer_for(cloud) == ISSUER_VAULT:
+        from . import vault_service
+        return vault_service.dynamic_role(cloud, purpose)
     if purpose == PURPOSE_READONLY:
         return (_cfg(f"wlc_{cloud}_readonly_secret_name")
                 or _cfg(f"wlc_{cloud}_secret_name"))
@@ -204,7 +227,10 @@ def everyday_from_federation(cloud: str) -> bool:
 
 
 def has_distinct_readonly(cloud: str) -> bool:
-    """Whether `cloud` has a read-only dynamic secret of its own."""
+    """Whether `cloud` has a read-only dynamic secret (or Vault role) of its own."""
+    if issuer_for(cloud) == ISSUER_VAULT:
+        from . import vault_service
+        return vault_service.has_readonly_role(cloud)
     return bool(_cfg(f"wlc_{cloud}_readonly_secret_name"))
 
 
@@ -221,7 +247,7 @@ def purposes_for(cloud: str) -> tuple:
     is invisible: two rows appear, both refresh forever, and the only symptom is the
     invoice.
     """
-    if not dynamic_enabled(cloud) or not _cfg(f"wlc_{cloud}_secret_name"):
+    if not dynamic_enabled(cloud) or not dynamic_name_for(cloud, PURPOSE_PROVISION):
         return ()
     if everyday_from_federation(cloud):
         # The everyday purpose is federated, so a readonly secret, if named, is unused.
@@ -287,7 +313,7 @@ def _effective_purpose(cloud: str, purpose: str) -> str:
 
 
 def folder_for(cloud: str) -> str:
-    return _cfg(f"wlc_{cloud}_folder")
+    return "" if issuer_for(cloud) == ISSUER_VAULT else _cfg(f"wlc_{cloud}_folder")
 
 
 def source_for(cloud: str) -> str:
@@ -611,6 +637,10 @@ def credentials(cloud: str, purpose: str = "", *,
 
     name = dynamic_name_for(cloud, purpose)
     if not name:
+        if issuer_for(cloud) == ISSUER_VAULT:
+            raise LeaseUnavailable(
+                f"{cloud} is set to use HashiCorp Vault but no role is configured "
+                f"(vault_{cloud}_role)")
         raise LeaseUnavailable(
             f"{cloud} is set to use Workload Credentials but no dynamic secret name is "
             f"configured (wlc_{cloud}_secret_name)")
@@ -716,10 +746,28 @@ def refresh(cloud: str, purpose: str = PURPOSE_PROVISION, *, force: bool = False
         return False
 
 
+def _issue(cloud: str, name: str, folder: str) -> dict:
+    """One billable issue from whichever issuer ``cloud`` is on."""
+    if issuer_for(cloud) == ISSUER_VAULT:
+        from . import vault_service
+        return vault_service.issue(cloud, name)
+    from . import workload_credentials_service as wlc
+    return wlc.generate(name, folder=folder)
+
+
+def _revoke(lease_id: str) -> None:
+    """Release a lease at the issuer that issued it, which the id's prefix says; not the
+    cloud's current issuer, which may have changed since."""
+    from . import vault_service
+    if lease_id.startswith(vault_service.LEASE_PREFIX):
+        vault_service.revoke_lease(lease_id)
+        return
+    from . import workload_credentials_service as wlc
+    wlc.revoke_lease(lease_id)
+
+
 def _serve_or_mint(cloud: str, purpose: str, name: str, *, force: bool) -> dict:
     """The claim / mint / record cycle. Raises LeaseUnavailable when it cannot produce one."""
-    from . import workload_credentials_service as wlc
-
     claimed, snap = _claim(cloud, purpose, force=force)
 
     if not claimed:
@@ -739,12 +787,13 @@ def _serve_or_mint(cloud: str, purpose: str, name: str, *, force: bool) -> dict:
 
     folder = folder_for(cloud)
     try:
-        result = wlc.generate(name, folder=folder)
+        result = _issue(cloud, name, folder)
     except Exception as exc:  # noqa: BLE001 — every failure gets recorded and re-raised
         _record_failure(cloud, purpose, str(exc))
+        what = (f"Vault role {name}" if issuer_for(cloud) == ISSUER_VAULT
+                else f"dynamic secret {folder + '/' if folder else ''}{name}")
         raise LeaseUnavailable(
-            f"could not mint a {cloud} credential from dynamic secret "
-            f"{folder + '/' if folder else ''}{name}: {exc}") from exc
+            f"could not mint a {cloud} credential from {what}: {exc}") from exc
 
     stored = _record_success(cloud, purpose, result)
     _memo_put(cloud, purpose, result["values"], result["expires_at"])
@@ -754,7 +803,7 @@ def _serve_or_mint(cloud: str, purpose: str, name: str, *, force: bool) -> dict:
     # passwords accumulate on the target app registration until it hits its cap.
     if stored["previous_lease_id"]:
         try:
-            wlc.revoke_lease(stored["previous_lease_id"])
+            _revoke(stored["previous_lease_id"])
         except Exception as exc:  # noqa: BLE001 — cleanup, not correctness
             logger.warning("WC: could not release the previous %s/%s lease: %s",
                            cloud, purpose, exc)
@@ -984,7 +1033,7 @@ def _memo_expiry(cloud: str, purpose: str, values: dict):
 def azure_credentials(purpose: str = "", *, min_remaining_pct: int = 0):
     """The Azure service-principal quad, or None when Azure is not on the dynamic tier.
 
-    Workload Credentials mints a password onto an app registration. It has no idea which
+    Workload Credentials (or Vault) mints a password onto an app registration. It has no idea which
     **subscription** the dashboard targets, so unlike the AWS lease — which is
     self-contained — this one is incomplete on its own and the subscription still comes
     from configuration. Miss that and you get a client that authenticates successfully
@@ -995,8 +1044,10 @@ def azure_credentials(purpose: str = "", *, min_remaining_pct: int = 0):
         return None
     subscription_id = _cfg("azure_subscription_id")
     if not subscription_id:
+        who = ("HashiCorp Vault" if issuer_for("azure") == ISSUER_VAULT
+               else "Workload Credentials")
         raise LeaseUnavailable(
-            "Azure is set to use Workload Credentials, but azure_subscription_id is not "
+            f"Azure is set to use {who}, but azure_subscription_id is not "
             "configured — a minted credential has no subscription to act on")
     return {
         "client_id":       values["client_id"],
@@ -1037,6 +1088,7 @@ def status(cloud: str, purpose: str = PURPOSE_PROVISION) -> dict:
         "cloud": cloud,
         "purpose": purpose,
         "source": source_for(cloud),
+        "issuer": issuer_for(cloud),
         "has_credential": bool(snap and snap["payload"]),
         "usable": _usable(snap, now),
         "expires_at": snap["expires_at"].isoformat() + "Z" if snap and snap["expires_at"] else None,

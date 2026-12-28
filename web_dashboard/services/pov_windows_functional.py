@@ -98,6 +98,24 @@ def windows_guests(db: Session, env: PovEnvironment) -> list:
             and (r.platform_vm_id or "")]
 
 
+def is_domain_controller(vm: PovEnvironmentVM) -> bool:
+    """Whether this guest is (or will be) the POV's domain controller.
+
+    Promotion deletes a server's local accounts, so the functional account cannot live on
+    one, and its Administrator becomes the domain's. The DC is therefore never prepared
+    here, never onboarded as a local-account managed system, and never rotated: it is
+    reached as the domain admin ``services/pov_domain`` builds. It STAYS in
+    :func:`windows_guests`, because that list is also the control node's address grant,
+    and the plays that promote it and make its accounts must be able to reach it.
+    """
+    return (vm.cell_role or "") == "domain-controller"
+
+
+def prepare_guests(db: Session, env: PovEnvironment) -> list:
+    """The Windows guests that get the local account: every one but the domain controller."""
+    return [r for r in windows_guests(db, env) if not is_domain_controller(r)]
+
+
 def windows_targets(db: Session, env: PovEnvironment) -> list[str]:
     """Every Windows guest's address, for the control node's WinRM grant.
 
@@ -272,7 +290,7 @@ async def ensure_prepared(db: Session, env: PovEnvironment, *, log=None,
             log(line)
 
     problems, jobs = {}, {}
-    for vm in windows_guests(db, env):
+    for vm in prepare_guests(db, env):
         if prepared(env, vm):
             continue
         try:

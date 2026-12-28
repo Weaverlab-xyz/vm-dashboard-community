@@ -58,7 +58,7 @@ VALID_VERBS = READ_VERBS + WRITE_VERBS
 # discovery scan that completes green while the VM never moves. The three:
 #
 #   1. here — the allowlist, and PAGE_OPS below;
-#   2. runners/agent/agent.py — `_POWER`, and `_power_vsphere`'s own table;
+#   2. runners/agent/dashboard_agent/__init__.py — `_POWER`, and `_power_vsphere`'s own table;
 #   3. runners/hypervisor/run.py — `VALID_VERBS` and `_PS_POWER`, for Hyper-V/ESXi.
 #
 # Version skew across those three is safe in the one direction it actually occurs: an

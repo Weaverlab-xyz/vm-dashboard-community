@@ -560,25 +560,29 @@ and network scoping**.
 > foundation the centralised audit pane sits on.
 
 - **What community does:** hash-chained, tamper-evident audit log
-  (detects alteration/truncation) via `audit_chain`.
-- **What SaaS adds:** continuous **export to a customer-owned WORM bucket
-  / SIEM** so the trail is externally durable evidence, not only locally
+  (detects alteration/truncation) via `audit_chain`, and forwarding of
+  selected audit entries to a SIEM through an outbound webhook
+  (`audit.event`).
+- **What SaaS adds:** continuous **export to a customer-owned WORM bucket**
+  (and managed SIEM export, beyond the community webhook) so the trail is externally durable evidence, not only locally
   verifiable — plus the multi-tenant scoping and the centralised audit
   pane that aggregates it.
-- **Status:** Shipped in community (hash-chained log); SaaS adds WORM/SIEM
-  export + the aggregating pane.
+- **Status:** Shipped in community (hash-chained log, SIEM webhook); SaaS adds
+  WORM export + the aggregating pane.
 - **Dev-testable?** Yes. Hash-chaining is local; external WORM / SIEM
   export needs a target.
 
 ### Compliance evidence reporting
 
-- **What community does:** nothing — operators assemble audit evidence
-  by hand.
+- **What community does:** one narrow report. A POV's **access evidence
+  report** (who had access, approved by whom, doing what; JSON, CSV or
+  Markdown) assembles the audit log with that POV's access rows. Anything
+  beyond a POV, such as SOC 2 or CIS evidence, operators assemble by hand.
 - **What SaaS adds:** auto-generated, auditor-ready evidence per tenant
   (SOC 2 / CIS / change-history) built from the tamper-evident audit
   log + compliance-as-code results.
-- **Status:** In design. *(Backlog — sketched 2026-05-30; not yet
-  specified.)* Depends on the tamper-evident audit trail +
+- **Status:** In design for the SaaS part; the community POV report is
+  shipped. *(Backlog — sketched 2026-05-30; not yet specified.)* Depends on the tamper-evident audit trail +
   compliance-as-code, so it lands after both.
 - **Dev-testable?** Yes, once the underlying feeds exist.
 

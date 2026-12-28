@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+{% block title %}IAM Identity Center{% endblock %}
+
+{# AWS IAM Identity Center (preview). Read-only: backed by /api/identity-center, which is
+   administrator-only and gated on identity_center_enabled. Lists permission sets, the account
+   assignments that give a user or group one in an account, and the identity store's users and
+   groups. There is no action on this page and none in the API. An empty instance list is never
+   shown as "none": the API says why nothing is visible (state "elsewhere"). Design:
+   docs/design/identity-and-platform-gaps.md §3.5. Every call goes through window.API. #}
+
+{% block content %}
+<div class="max-w-6xl mx-auto py-8 px-4" x-data="identityCenterPage()">
+
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3 sm:mb-1">
+    <h1 class="text-2xl font-bold text-gray-800">IAM Identity Center</h1>
+    <button @click="load()" :disabled="loading"
+            class="self-start bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-sm font-medium px-3 py-1.5 rounded-lg disabled:opacity-50">
+      <span x-text="loading ? 'Loading…' : 'Reload'"></span>
+    </button>
+  </div>
+  <p class="text-sm text-gray-500 mb-6">
+    Who can sign in to which AWS account, and with which permission set. Read-only: this page
+    never creates or changes an assignment.
+    <span x-show="data.region" x-cloak x-text="'Region: ' + data.region + '.'"></span>
+  </p>
+
+  <p x-show="loading && !loaded" class="text-sm text-gray-500">Loading…</p>
+
+  <div x-show="loaded && data.state === 'elsewhere'" x-cloak
+       class="mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium">Not visible from here.</span>
+    <span x-text="data.detail"></span>
+    <span class="block mt-1 text-xs">This is not "no Identity Center": AWS answers an empty list outside the management account and region.</span>
+  </div>
+  <div x-show="loaded && data.state === 'no_permission'" x-cloak
+       class="mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium">Not permitted.</span>
+    <span x-text="data.detail"></span>
+  </div>
+  <div x-show="loaded && (data.state === 'error' || error)" x-cloak
+       class="mb-6 bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+    <span class="font-medium">Read failed.</span>
+    <span x-text="error || data.detail"></span>
+  </div>
+  <div x-show="loaded && data.state === 'ok' && data.truncated" x-cloak
+       class="mb-6 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 text-sm">
+    The read was capped, so this is not every permission set, assignment or principal.
+  </div>
+
+  <template x-if="loaded && data.state === 'ok'">
+    <div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
+        <template x-for="k in ['instances', 'permission_sets', 'assignments', 'users', 'groups']" :key="k">
+          <div class="bg-white border border-gray-200 rounded-lg px-4 py-3">
+            <div class="text-xs text-gray-500" x-text="countLabel(k)"></div>
+            <div class="text-xl font-semibold text-gray-800" x-text="data.counts[k]"></div>
+          </div>
+        </template>
+      </div>
+
+      <template x-for="inst in data.instances" :key="inst.arn">
+        <div class="mb-8">
+          <h2 class="text-sm font-semibold text-gray-800 mb-1" x-text="inst.name || inst.arn"></h2>
+          <p class="text-xs text-gray-500 mb-3 font-mono break-all"
+             x-text="inst.arn + (inst.owner_account ? ' · owner ' + inst.owner_account : '') + ' · ' + inst.identity_store_id"></p>
+
+          <section class="bg-white border border-gray-200 rounded-lg mb-6">
+            <div class="px-4 py-3 border-b border-gray-100">
+              <h3 class="text-sm font-semibold text-gray-800">Permission sets</h3>
+            </div>
+            <p x-show="!inst.permission_sets.length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+            <div x-show="inst.permission_sets.length" class="overflow-x-auto">
+              <table class="min-w-full text-sm">
+                <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                  <tr>
+                    <th class="text-left px-4 py-2">Name</th>
+                    <th class="text-left px-4 py-2">Accounts</th>
+                    <th class="text-left px-4 py-2">Managed policies</th>
+                    <th class="text-left px-4 py-2">Session</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="ps in inst.permission_sets" :key="ps.arn">
+                    <tr class="border-t border-gray-100 align-top">
+                      <td class="px-4 py-2 text-gray-800">
+                        <span x-text="ps.name"></span>
+                        <span x-show="ps.admin" class="ml-1 inline-block text-[11px] font-medium bg-red-50 text-red-700 border border-red-200 rounded px-1.5">Admin</span>
+                        <span x-show="ps.description" class="block text-xs text-gray-500" x-text="ps.description"></span>
+                      </td>
+                      <td class="px-4 py-2 text-gray-700" x-text="ps.accounts ?? 0"></td>
+                      <td class="px-4 py-2 text-xs text-gray-600" x-text="ps.managed_policies.join(', ') || '—'"></td>
+                      <td class="px-4 py-2 text-xs text-gray-600 font-mono" x-text="ps.session_duration || '—'"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="bg-white border border-gray-200 rounded-lg mb-6">
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-b border-gray-100">
+              <h3 class="text-sm font-semibold text-gray-800">Account assignments</h3>
+              <div class="flex items-center gap-3">
+                <label class="flex items-center gap-1 text-xs text-gray-600">
+                  <input type="checkbox" x-model="adminOnly" class="rounded border-gray-300 text-blue-600">
+                  Admin only
+                </label>
+                <input type="text" x-model="filter" placeholder="Filter"
+                       class="border border-gray-300 rounded-lg px-2 py-1 text-xs">
+              </div>
+            </div>
+            <p x-show="!assignments(inst).length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+            <div x-show="assignments(inst).length" class="overflow-x-auto">
+              <table class="min-w-full text-sm">
+                <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
+                  <tr>
+                    <th class="text-left px-4 py-2">Account</th>
+                    <th class="text-left px-4 py-2">Permission set</th>
+                    <th class="text-left px-4 py-2">Principal</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="a in assignments(inst)" :key="a.account + a.permission_set_arn + a.principal_id">
+                    <tr class="border-t border-gray-100">
+                      <td class="px-4 py-2 font-mono text-xs text-gray-700" x-text="a.account"></td>
+                      <td class="px-4 py-2 text-gray-800">
+                        <span x-text="a.permission_set"></span>
+                        <span x-show="a.admin" class="ml-1 inline-block text-[11px] font-medium bg-red-50 text-red-700 border border-red-200 rounded px-1.5">Admin</span>
+                      </td>
+                      <td class="px-4 py-2 text-gray-700">
+                        <span class="text-xs text-gray-500" x-text="a.principal_type === 'GROUP' ? 'Group' : 'User'"></span>
+                        <span x-text="a.principal"></span>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <section class="bg-white border border-gray-200 rounded-lg">
+              <div class="px-4 py-3 border-b border-gray-100">
+                <h3 class="text-sm font-semibold text-gray-800" x-text="'Users (' + inst.users.length + ')'"></h3>
+              </div>
+              <ul class="max-h-72 overflow-y-auto divide-y divide-gray-100 text-sm">
+                <template x-for="u in inst.users" :key="u.id">
+                  <li class="px-4 py-2">
+                    <span class="text-gray-800" x-text="u.user_name"></span>
+                    <span class="block text-xs text-gray-500" x-text="[u.display_name, u.email].filter(Boolean).join(' · ')"></span>
+                  </li>
+                </template>
+              </ul>
+            </section>
+            <section class="bg-white border border-gray-200 rounded-lg">
+              <div class="px-4 py-3 border-b border-gray-100">
+                <h3 class="text-sm font-semibold text-gray-800" x-text="'Groups (' + inst.groups.length + ')'"></h3>
+              </div>
+              <ul class="max-h-72 overflow-y-auto divide-y divide-gray-100 text-sm">
+                <template x-for="g in inst.groups" :key="g.id">
+                  <li class="px-4 py-2">
+                    <span class="text-gray-800" x-text="g.display_name"></span>
+                    <span x-show="g.description" class="block text-xs text-gray-500" x-text="g.description"></span>
+                  </li>
+                </template>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>
+
+<script>
+function identityCenterPage() {
+  return {
+    loading: false, loaded: false, error: '', filter: '', adminOnly: false,
+    data: { state: '', detail: '', region: '', instances: [], truncated: false,
+            counts: { instances: 0, permission_sets: 0, assignments: 0, users: 0, groups: 0 } },
+
+    init() { this.load(); },
+
+    async load() {
+      this.loading = true; this.error = '';
+      try {
+        this.data = (await API.get('/api/identity-center')) || this.data;
+      } catch (e) {
+        // A transport failure is its own answer, never an empty organisation.
+        this.error = e.message || 'The request failed.';
+      }
+      this.loading = false; this.loaded = true;
+    },
+
+    assignments(inst) {
+      const q = this.filter.trim().toLowerCase();
+      return inst.assignments.filter(a =>
+        (!this.adminOnly || a.admin) &&
+        (!q || [a.account, a.permission_set, a.principal].some(v => String(v).toLowerCase().includes(q))));
+    },
+
+    countLabel(k) {
+      return { instances: 'Instances', permission_sets: 'Permission sets',
+               assignments: 'Assignments', users: 'Users', groups: 'Groups' }[k] || k;
+    },
+  };
+}
+</script>
+{% endblock %}

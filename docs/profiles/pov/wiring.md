@@ -12,16 +12,75 @@ wire.**
 Up to three artifacts per VM, and they are **independent**:
 
 * a **PRA jump item** in the customer's own appliance, tagged `POV`. Linux guests get a
-  Shell Jump on 22; Windows guests a Remote RDP jump on 3389, with a Vault account for
-  credential injection when the lab platform has a login for that VM;
+  Shell Jump on 22; Windows guests a Remote RDP jump on 3389. No credential is vaulted in
+  PRA itself: Password Safe is the only vault, and PRA's Password Safe integration offers
+  the vendor account on the jump item (below);
 * a **Password Safe managed system + managed account**, reached *through* the Resource
-  Broker;
+  Broker, plus a second, **vendor** account on the same system (below);
 * an **Entitle SSH ephemeral-accounts integration**, for Linux guests.
 
 A POV with no Password Safe or Entitle tenant gets the first and skips the rest with a line
 in the job log. That is not a degraded outcome — a POV wired into PRA is already useful,
 and failing the jump items over a half-configured tenant elsewhere would be the wrong
 trade.
+
+### The vendor account: vaulted in Password Safe, injected by PRA
+
+For a POV with a Password Safe tenant, the wire-up gives **every Linux and Windows guest a
+dedicated local account named `povvendor`** and vaults it in Password Safe beside the guest's
+admin. A third-party vendor reaches the guest through PRA and the credential is **injected**,
+never shown.
+
+1. A built-in play creates the account from the POV's control node: over WinRM on Windows
+   (local Administrators) and over SSH on Linux (a `sudo` drop-in). One password per POV,
+   generated once and kept encrypted; the job row carries only the variable's name.
+2. The account is added as a **second managed account on the guest's existing managed
+   system**, auto-managed, so the system's functional account rotates it like the admin.
+3. In **Password Safe credentials in PRA**, **Check** matches PRA's Password Safe accounts on
+   the system name **and** the `povvendor` username, and **Link** grants only those to the
+   vendor group's policy (inject only, never checkout) and to each guest's jump item.
+
+The guest's **admin account is never linked** — it stays for the presenter. Without a Password
+Safe tenant the step is skipped and no vendor account is made. Press **Rebuild control node**
+after adding a Password Safe tenant to a running POV so the control node's policy covers the
+guests (SSH for Linux, WinRM for Windows). A guest whose account could not be created is
+skipped with its reason in the job log, and the **Password Safe credentials in PRA** step stays
+blocked until at least one vendor account is vaulted.
+
+The setup needs the guest login the control node already uses (the lab platform's stored
+credential, or the one typed on the VM). On Linux that login must be root or have
+passwordless sudo.
+
+### Domain accounts: vaulted in Password Safe and linked to the Windows servers
+
+When the POV has a domain controller, **Domain accounts in Password Safe** (on the POV page)
+puts domain accounts into Password Safe's directory and links them to the Windows guests. It
+is a button, not part of Wire up: it needs the domain's directory set up in Password Safe
+first (the directory step under **Set up missing items**), and the domain name and controller
+are typed once on the POV. On a cloud POV with a domain-controller guest, **Build the
+domain** creates the domain and its directory first and fills this in
+([a domain for a cloud POV](public-cloud.md#a-domain-for-a-cloud-pov)).
+
+- **Made for you.** `povadvendor`, an ordinary domain user, is created on the controller,
+  made a local administrator on every member server and linked to each of them.
+  `povdomadmin`, a Domain Admin, is linked to the controller only. One generated password each,
+  kept encrypted; the job row carries only the variable names.
+- **Accounts you name.** One per line, `account | server, server | admin`. They must already
+  exist in the domain: the dashboard never creates, resets or deletes one. Each is vaulted and
+  linked to only the servers named. The optional `admin` adds it to those servers' local
+  Administrators; it is refused for the controller, where it would make the account a domain
+  administrator. Servers must be this POV's Windows guests, at most 20 accounts.
+
+**Create, vault and link** is re-runnable and only does what is missing. A server that is not
+yet a Password Safe managed system, or a link Password Safe refuses, is named in the job log
+and the rest carry on. Teardown deletes the Password Safe accounts; the controller, and with it
+the domain, goes with the POV.
+
+**In PRA.** **Check** and **Link** under *Password Safe credentials in PRA* count `povadvendor`
+and the accounts you listed, matched by name and offered on the jump item of each server they
+are linked to; the vendor group's policy gets each one once, inject only. `povdomadmin` is
+never linked into PRA: like a guest's own admin it stays presenter-only. Run **Create, vault
+and link** first, then run PRA's discovery import again so PRA lists the new accounts.
 
 ### Which Gateway they route through
 
@@ -119,7 +178,7 @@ Two things come from the tenant rather than from Settings, because they are name
 
 | | |
 |---|---|
-| **Workgroup** | Where the managed system lands |
+| **Workgroup** | Where the managed system lands. Left blank, it resolves to `Default Workgroup` when the wire-up reads it, so a blank value no longer refuses the wire-up. The stored value stays blank, and a workgroup you set explicitly wins |
 | **Functional account (Linux / Windows)** | Split by guest OS because Password Safe derives the managed system's **platform** from the functional account. One account cannot serve both |
 
 A guest whose OS has no functional account configured is skipped with that reason — a POV
