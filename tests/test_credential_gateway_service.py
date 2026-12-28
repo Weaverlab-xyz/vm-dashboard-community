@@ -32,6 +32,7 @@ from web_dashboard.services import config_service  # noqa: E402
 from web_dashboard.services import credential_gateway_service as svc  # noqa: E402
 
 _TF = os.path.join(_ROOT, "terraform", "credential_gateway", "azure_container_app", "main.tf")
+_TF_AWS = os.path.join(_ROOT, "terraform", "credential_gateway", "aws_ecs_fargate", "main.tf")
 _TF_GCP = os.path.join(_ROOT, "terraform", "credential_gateway", "gcp_cloud_run", "main.tf")
 
 _WLC_TOKEN = "wlc-pat-0123456789abcdef0123456789"
@@ -505,6 +506,74 @@ def test_the_cloud_run_module_has_a_template_dir_and_unknown_clouds_fall_back_to
         assert svc.deploy_cloud() == "azure"
     with _Config(credential_gateway_cloud="gcp"):
         assert svc.deploy_cloud() == "gcp"
+
+
+def test_ecs_variables_are_declared_and_the_certificate_is_required():
+    with open(_TF_AWS, encoding="utf-8") as fh:
+        tf = fh.read()
+    declared = set(re.findall(r'^variable\s+"([^"]+)"', tf, re.M))
+    with _Config(credential_gateway_registry_user="octocat",
+                 credential_gateway_registry_token="ghp_" + "x" * 30,
+                 credential_gateway_aws_certificate_arn="arn:aws:acm:us-east-2:1:certificate/x",
+                 credential_gateway_aws_subnet_ids="subnet-a, subnet-b",
+                 credential_gateway_aws_vpc_id="vpc-1", aws_region="us-east-2"):
+        sent = svc.tf_variables(_Row(cloud="aws", region="us-east-2"))
+    assert set(sent) <= declared, f"module does not declare: {sorted(set(sent) - declared)}"
+    assert sent["subnet_ids"] == ["subnet-a", "subnet-b"] and "proxy_config" in sent
+    assert re.search(r'variable "certificate_arn"\s*\{[^}]*\}', tf, re.S)
+    assert not re.search(r'variable "certificate_arn"\s*\{[^}]*default', tf, re.S)
+    assert re.search(r'variable "proxy_external"\s*\{[^}]*default\s*=\s*false', tf, re.S)
+
+
+def test_an_ecs_deploy_needs_a_certificate_and_a_whole_network_choice():
+    saved = svc.terraform_available
+    svc.terraform_available = lambda: True
+    try:
+        with _Config(credential_gateway_cloud="aws", aws_region="us-east-2"):
+            assert "certificate" in svc.deploy_ineligible_reason(_Db())
+        with _Config(credential_gateway_cloud="aws", aws_region="us-east-2",
+                     credential_gateway_aws_certificate_arn="arn:x",
+                     credential_gateway_aws_vpc_id="vpc-1"):
+            assert "together" in svc.deploy_ineligible_reason(_Db())
+    finally:
+        svc.terraform_available = saved
+
+
+def test_ecs_has_the_proxy_so_every_integration_is_offered_there():
+    row = _Row(cloud="aws")
+    assert svc.has_proxy(row)
+    with _Config(credential_gateway_allowed_cidrs="203.0.113.0/24"):
+        svc.connect_ansible(_Db(), row, app_id="ansible", safe="P", obj="o", secret_path="a/b")
+    assert os.path.isfile(os.path.join(svc.template_dir("aws"), "main.tf"))
+
+
+def test_autoscaling_bounds_reach_every_module_and_never_allow_zero():
+    for cloud, lo, hi in (("azure", "min_replicas", "max_replicas"),
+                          ("aws", "min_replicas", "max_replicas"),
+                          ("gcp", "min_instances", "max_instances")):
+        with _Config(credential_gateway_min_replicas="2", credential_gateway_max_replicas="5",
+                     azure_subscription_id="s", gcp_project_id="p", gcp_region="r",
+                     aws_region="us-east-2"):
+            sent = svc.tf_variables(_Row(cloud=cloud))
+        assert (sent[lo], sent[hi]) == (2, 5), cloud
+    with _Config(credential_gateway_min_replicas="0", credential_gateway_max_replicas="3"):
+        assert svc._min_replicas() == 1                  # zero is not a floor
+    with _Config(credential_gateway_min_replicas="9", credential_gateway_max_replicas="3"):
+        assert svc._min_replicas() == 3                  # a swapped pair cannot invert the range
+        assert yaml.safe_load(svc.render_config(_Row(), "ccp", {"name": "gw"}))["fleet_size"] == 3
+
+
+def test_ecs_scales_on_cpu_and_keeps_its_count_across_applies():
+    with open(_TF_AWS, encoding="utf-8") as fh:
+        tf = fh.read()
+    assert "aws_appautoscaling_target" in tf and "ECSServiceAverageCPUUtilization" in tf
+    assert re.search(r"ignore_changes\s*=\s*\[desired_count\]", tf)
+    with _Config(credential_gateway_scale_cpu_target="500", aws_region="us-east-2"):
+        assert svc.tf_variables(_Row(cloud="aws"))["cpu_target"] == 90     # clamped to the module's range
+    with _Config(credential_gateway_scale_concurrency="40", gcp_project_id="p", gcp_region="r"):
+        assert svc.tf_variables(_Row(cloud="gcp"))["concurrency"] == 40
+    with open(_TF_GCP, encoding="utf-8") as fh:
+        assert "min_instances must be at least 1" in fh.read()
 
 
 if __name__ == "__main__":

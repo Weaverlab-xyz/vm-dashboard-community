@@ -1,4 +1,4 @@
-"""Deploy and run the managed Credential Gateway on Azure Container Apps or Cloud Run.
+"""Deploy and run the managed Credential Gateway on Azure Container Apps, ECS or Cloud Run.
 
 The Credential Gateway (github.com/Weaverlab-xyz/Credential-Gateway) is a CCP-compatible
 API plus an injecting forward proxy that lets pipelines and automation USE a credential
@@ -64,6 +64,7 @@ _TF_ROOT = os.path.join(
 _TEMPLATE_DIRS = {
     "azure": os.path.join(_TF_ROOT, "azure_container_app"),
     "gcp": os.path.join(_TF_ROOT, "gcp_cloud_run"),
+    "aws": os.path.join(_TF_ROOT, "aws_ecs_fargate"),
 }
 _TEMPLATE_DIR = _TEMPLATE_DIRS["azure"]            # the default; see template_dir()
 
@@ -73,7 +74,7 @@ _TEMPLATE_DIR = _TEMPLATE_DIRS["azure"]            # the default; see template_d
 # Cloud Run also has no per-service source-IP allow-list, so an AppID caller (whose only
 # network control IS that allow-list) is refused too.
 CCP_ONLY_CLOUDS = frozenset({"gcp"})
-CLOUDS = ("azure", "gcp")
+CLOUDS = ("azure", "gcp", "aws")
 _DEPLOYMENTS_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "terraform", "deployments")
@@ -126,6 +127,10 @@ def _gcp_project() -> str:
 
 def _gcp_region() -> str:
     return _cfg("credential_gateway_gcp_region") or _cfg("gcp_region")
+
+
+def _aws_region() -> str:
+    return _cfg("credential_gateway_aws_region") or _cfg("aws_region")
 
 
 def _deploy_dir(job_id: str) -> str:
@@ -344,7 +349,7 @@ def render_config(row: CredentialGateway, role: str, provider: dict) -> str:
         "log_format": "json",
         "watch_config": "10s",
         "shutdown_delay": "5s",
-        "fleet_size": _int_cfg("credential_gateway_max_replicas", 2),
+        "fleet_size": _max_replicas(),
         "connectors_dir": MOUNT,
         "ops": {"listen": ":8081"},
     }
@@ -390,6 +395,16 @@ def render_files(row: CredentialGateway) -> dict:
     }
 
 
+def _max_replicas() -> int:
+    return _int_cfg("credential_gateway_max_replicas", 2)
+
+
+def _min_replicas() -> int:
+    """The autoscaling floor: at least 1 (the gateway must not scale to zero) and never
+    above the ceiling, so a swapped pair cannot render an invalid range."""
+    return min(_int_cfg("credential_gateway_min_replicas", 1), _max_replicas())
+
+
 def _csv(raw: str) -> list:
     return [p.strip() for p in (raw or "").split(",") if p.strip()]
 
@@ -399,6 +414,8 @@ def tf_variables(row: CredentialGateway) -> dict:
     rendered = render_files(row)
     if (row.cloud or "azure") == "gcp":
         return _gcp_variables(row, rendered)
+    if row.cloud == "aws":
+        return _aws_variables(row, rendered)
     resource_group = (_cfg("credential_gateway_resource_group")
                       or _cfg("azure_resource_group"))
     location = _cfg("credential_gateway_location") or _cfg("azure_location")
@@ -411,10 +428,39 @@ def tf_variables(row: CredentialGateway) -> dict:
         "proxy_config": rendered["proxy_config"],
         "common_files": rendered["common_files"],
         "secret_env": rendered["secret_env"],
-        "max_replicas": _int_cfg("credential_gateway_max_replicas", 2),
+        "min_replicas": _min_replicas(),
+        "max_replicas": _max_replicas(),
         "ccp_allowed_cidrs": _csv(_cfg("credential_gateway_allowed_cidrs")),
         "proxy_external": config_service.get_bool(
             "credential_gateway_proxy_external", settings.credential_gateway_proxy_external),
+    }
+    user = _cfg("credential_gateway_registry_user")
+    if user:
+        variables["registry_username"] = user
+        variables["registry_password"] = (
+            config_service.get_fresh("credential_gateway_registry_token") or "")
+    return variables
+
+
+def _aws_variables(row: CredentialGateway, rendered: dict) -> dict:
+    """ECS Fargate's variable set: both services, behind an ALB (CCP) and an NLB (proxy)."""
+    variables = {
+        "region": row.region or _aws_region(),
+        "name": row.name,
+        "image": image_ref(),
+        "ccp_config": rendered["ccp_config"],
+        "proxy_config": rendered["proxy_config"],
+        "common_files": rendered["common_files"],
+        "secret_env": rendered["secret_env"],
+        "min_replicas": _min_replicas(),
+        "max_replicas": _max_replicas(),
+        "cpu_target": min(max(_int_cfg("credential_gateway_scale_cpu_target", 60), 10), 90),
+        "certificate_arn": _cfg("credential_gateway_aws_certificate_arn"),
+        "ccp_allowed_cidrs": _csv(_cfg("credential_gateway_allowed_cidrs")),
+        "proxy_external": config_service.get_bool(
+            "credential_gateway_proxy_external", settings.credential_gateway_proxy_external),
+        "vpc_id": _cfg("credential_gateway_aws_vpc_id"),
+        "subnet_ids": _csv(_cfg("credential_gateway_aws_subnet_ids")),
     }
     user = _cfg("credential_gateway_registry_user")
     if user:
@@ -434,7 +480,9 @@ def _gcp_variables(row: CredentialGateway, rendered: dict) -> dict:
         "ccp_config": rendered["ccp_config"],
         "common_files": rendered["common_files"],
         "secret_env": rendered["secret_env"],
-        "max_instances": _int_cfg("credential_gateway_max_replicas", 2),
+        "min_instances": _min_replicas(),
+        "max_instances": _max_replicas(),
+        "concurrency": _int_cfg("credential_gateway_scale_concurrency", 80),
     }
     user = _cfg("credential_gateway_registry_user")
     if user:
@@ -461,6 +509,15 @@ def deploy_ineligible_reason(db: Session) -> Optional[str]:
             return ("Cloud Run has no per-service source-IP allow-list, so "
                     "credential_gateway_allowed_cidrs cannot be honoured there — clear it, or "
                     "deploy on Azure Container Apps")
+    elif deploy_cloud() == "aws":
+        if not _aws_region():
+            return "no AWS region configured — set it in Settings → AWS or on the Credential Gateway panel"
+        if not _cfg("credential_gateway_aws_certificate_arn"):
+            return ("an ACM certificate ARN is required for the CCP load balancer: caller "
+                    "tokens must not cross the network in clear")
+        if bool(_csv(_cfg("credential_gateway_aws_subnet_ids"))) != bool(
+                _cfg("credential_gateway_aws_vpc_id")):
+            return "set the VPC and its subnets together, or leave both blank for the default VPC"
     else:
         if not _cfg("azure_subscription_id"):
             return "no Azure subscription configured — set it in Settings → Azure"
@@ -484,10 +541,10 @@ def start_deploy(db: Session, *, created_by: str = "") -> dict:
     row = current(db)            # a failed one is retried in place, state and all
     if row is None:
         cloud = deploy_cloud()
+        region = {"gcp": _gcp_region, "aws": _aws_region}.get(
+            cloud, lambda: _cfg("credential_gateway_location") or _cfg("azure_location"))()
         row = CredentialGateway(
-            name=DEFAULT_NAME, cloud=cloud,
-            region=(_gcp_region() if cloud == "gcp"
-                    else _cfg("credential_gateway_location") or _cfg("azure_location")),
+            name=DEFAULT_NAME, cloud=cloud, region=region,
             status="deploying", spec=json.dumps({"callers": [], "connectors": []}),
             created_by=created_by)
         db.add(row)

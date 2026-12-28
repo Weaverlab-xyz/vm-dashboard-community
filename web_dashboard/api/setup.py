@@ -2296,9 +2296,16 @@ class CredentialGatewayFeatureConfig(BaseModel):
     credential_gateway_cloud: str = "azure"
     credential_gateway_gcp_project: str = ""
     credential_gateway_gcp_region: str = ""
+    credential_gateway_aws_region: str = ""
+    credential_gateway_aws_certificate_arn: str = ""
+    credential_gateway_aws_vpc_id: str = ""
+    credential_gateway_aws_subnet_ids: str = ""
     credential_gateway_resource_group: str = ""
     credential_gateway_location: str = ""
+    credential_gateway_min_replicas: int = 1
     credential_gateway_max_replicas: int = 2
+    credential_gateway_scale_cpu_target: int = 60
+    credential_gateway_scale_concurrency: int = 80
     credential_gateway_allowed_cidrs: str = ""
     credential_gateway_proxy_external: bool = False
     credential_gateway_provider_type: str = "workloadcreds"

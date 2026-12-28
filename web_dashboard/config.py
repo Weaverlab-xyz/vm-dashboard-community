@@ -897,12 +897,19 @@ class Settings(BaseSettings):
     credential_gateway_image_repo: str = "ghcr.io/weaverlab-xyz/credential-gateway"
     credential_gateway_registry_user: str = ""         # blank = the image is public
     credential_gateway_registry_token: str = ""        # ghcr pull token (secret)
-    credential_gateway_cloud: str = "azure"            # azure | gcp (gcp = Cloud Run, CCP API only)
+    credential_gateway_cloud: str = "azure"            # azure | gcp | aws (gcp = Cloud Run, CCP API only)
     credential_gateway_gcp_project: str = ""           # blank -> gcp_project_id
     credential_gateway_gcp_region: str = ""            # blank -> gcp_region
+    credential_gateway_aws_region: str = ""            # blank -> aws_region
+    credential_gateway_aws_certificate_arn: str = ""   # ACM cert for the CCP load balancer (required on aws)
+    credential_gateway_aws_vpc_id: str = ""            # blank -> the default VPC
+    credential_gateway_aws_subnet_ids: str = ""        # CSV; blank -> the default VPC's subnets
     credential_gateway_resource_group: str = ""        # blank -> azure_resource_group
     credential_gateway_location: str = ""              # blank -> azure_location
-    credential_gateway_max_replicas: int = 2           # also written to fleet_size
+    credential_gateway_min_replicas: int = 1           # autoscaling floor (never below 1)
+    credential_gateway_max_replicas: int = 2           # autoscaling ceiling; also written to fleet_size
+    credential_gateway_scale_cpu_target: int = 60      # ECS: average CPU % the autoscaler holds
+    credential_gateway_scale_concurrency: int = 80     # Cloud Run: requests per instance before it adds one
     credential_gateway_allowed_cidrs: str = ""         # CSV ingress allow-list for the CCP app
     credential_gateway_proxy_external: bool = False    # expose the TCP proxy outside the environment
     credential_gateway_provider_type: str = "workloadcreds"  # workloadcreds | passwordsafe

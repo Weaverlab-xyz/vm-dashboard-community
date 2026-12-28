@@ -49,6 +49,31 @@ Then open **Cloud services → Credential Gateway** (the `/credential-gateway` p
 **Deploy gateway**. The page
 says exactly why a deploy is blocked when it is.
 
+## ECS Fargate
+
+Set **Deploy to** to **AWS ECS Fargate** to deploy there. Unlike Cloud Run it carries both
+front ends, so every integration is available, including the proxy ones and Ansible.
+
+| Service | Fronted by | What it is |
+|---|---|---|
+| `ccgw-ccp` | an Application Load Balancer, HTTPS 443 | the CCP API; TLS ends at the load balancer |
+| `ccgw-proxy` | a Network Load Balancer, TCP 3128 | the injecting proxy, **internal** unless you set the proxy-external option, which you should not |
+
+- **A certificate is required.** The panel takes an ACM certificate ARN and refuses a deploy
+  without one, so caller tokens never cross the network in clear. The page shows the load
+  balancer's DNS name; point a name your certificate covers at it, or callers will fail TLS
+  verification.
+- **The allow-list works here**: it becomes the load balancer's security-group rule, which is
+  what lets an AppID caller (Ansible) be restricted to a network.
+- **Config as files.** ECS cannot mount a secret as a file, so each file is a key of a
+  Secrets Manager secret that a short-lived init container writes into a volume the gateway
+  then reads. The values never appear in the task definition.
+- **Network.** Leave the VPC and subnets blank for the region's default VPC, or set both.
+  Tasks get a public address by default because they must reach `ghcr.io` and Secrets
+  Manager; behind a NAT the module variable `assign_public_ip` turns that off.
+
+Like the others, it has not been deployed live.
+
 ## Cloud Run
 
 Set **Deploy to** on the panel to **Google Cloud Run** to deploy there instead. It is chosen
@@ -76,6 +101,25 @@ only from Artifact Registry, so the module creates a remote repository that prox
 identity needs permission to create those, to enable the Cloud Run, Secret Manager and
 Artifact Registry APIs, and to set an IAM binding on the service. Like the rest of this
 gateway it has not been deployed live.
+
+## Scaling
+
+Set a minimum and a maximum replica count on the panel. The gateway never runs fewer than one
+replica: it watches its configuration and writes its audit trail between requests, so scaling
+to zero would drop both. The maximum is also written to the gateway's `fleet_size`, so its
+per-Safe rate budget is split across the replicas it can reach.
+
+- **Azure Container Apps** scales between the two on its default HTTP rule.
+- **Cloud Run** scales between the two on request load and CPU on its own. The only other
+  knob is **concurrency**, the requests one instance serves before another is added.
+- **ECS Fargate** uses target tracking on average CPU for both services, held at the **CPU
+  target** you set (60% by default). It scales out after a minute and in after five, because
+  a replaced task drops its in-flight connections. The first use creates the Application Auto
+  Scaling service-linked role, which needs `iam:CreateServiceLinkedRole` once per account. A
+  re-apply never resets a scaled-out service to its minimum.
+
+Replicas share nothing, so each keeps its own cache. The approvals and role store are in
+memory per replica too, which is why the dashboard does not enable any feature that needs them.
 
 ## Callers
 
