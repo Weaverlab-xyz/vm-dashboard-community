@@ -349,7 +349,7 @@ def render_config(row: CredentialGateway, role: str, provider: dict) -> str:
         "log_format": "json",
         "watch_config": "10s",
         "shutdown_delay": "5s",
-        "fleet_size": _int_cfg("credential_gateway_max_replicas", 2),
+        "fleet_size": _max_replicas(),
         "connectors_dir": MOUNT,
         "ops": {"listen": ":8081"},
     }
@@ -395,6 +395,16 @@ def render_files(row: CredentialGateway) -> dict:
     }
 
 
+def _max_replicas() -> int:
+    return _int_cfg("credential_gateway_max_replicas", 2)
+
+
+def _min_replicas() -> int:
+    """The autoscaling floor: at least 1 (the gateway must not scale to zero) and never
+    above the ceiling, so a swapped pair cannot render an invalid range."""
+    return min(_int_cfg("credential_gateway_min_replicas", 1), _max_replicas())
+
+
 def _csv(raw: str) -> list:
     return [p.strip() for p in (raw or "").split(",") if p.strip()]
 
@@ -418,7 +428,8 @@ def tf_variables(row: CredentialGateway) -> dict:
         "proxy_config": rendered["proxy_config"],
         "common_files": rendered["common_files"],
         "secret_env": rendered["secret_env"],
-        "max_replicas": _int_cfg("credential_gateway_max_replicas", 2),
+        "min_replicas": _min_replicas(),
+        "max_replicas": _max_replicas(),
         "ccp_allowed_cidrs": _csv(_cfg("credential_gateway_allowed_cidrs")),
         "proxy_external": config_service.get_bool(
             "credential_gateway_proxy_external", settings.credential_gateway_proxy_external),
@@ -441,7 +452,9 @@ def _aws_variables(row: CredentialGateway, rendered: dict) -> dict:
         "proxy_config": rendered["proxy_config"],
         "common_files": rendered["common_files"],
         "secret_env": rendered["secret_env"],
-        "replicas": _int_cfg("credential_gateway_max_replicas", 2),
+        "min_replicas": _min_replicas(),
+        "max_replicas": _max_replicas(),
+        "cpu_target": min(max(_int_cfg("credential_gateway_scale_cpu_target", 60), 10), 90),
         "certificate_arn": _cfg("credential_gateway_aws_certificate_arn"),
         "ccp_allowed_cidrs": _csv(_cfg("credential_gateway_allowed_cidrs")),
         "proxy_external": config_service.get_bool(
@@ -467,7 +480,9 @@ def _gcp_variables(row: CredentialGateway, rendered: dict) -> dict:
         "ccp_config": rendered["ccp_config"],
         "common_files": rendered["common_files"],
         "secret_env": rendered["secret_env"],
-        "max_instances": _int_cfg("credential_gateway_max_replicas", 2),
+        "min_instances": _min_replicas(),
+        "max_instances": _max_replicas(),
+        "concurrency": _int_cfg("credential_gateway_scale_concurrency", 80),
     }
     user = _cfg("credential_gateway_registry_user")
     if user:

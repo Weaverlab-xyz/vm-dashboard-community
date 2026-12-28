@@ -102,6 +102,25 @@ identity needs permission to create those, to enable the Cloud Run, Secret Manag
 Artifact Registry APIs, and to set an IAM binding on the service. Like the rest of this
 gateway it has not been deployed live.
 
+## Scaling
+
+Set a minimum and a maximum replica count on the panel. The gateway never runs fewer than one
+replica: it watches its configuration and writes its audit trail between requests, so scaling
+to zero would drop both. The maximum is also written to the gateway's `fleet_size`, so its
+per-Safe rate budget is split across the replicas it can reach.
+
+- **Azure Container Apps** scales between the two on its default HTTP rule.
+- **Cloud Run** scales between the two on request load and CPU on its own. The only other
+  knob is **concurrency**, the requests one instance serves before another is added.
+- **ECS Fargate** uses target tracking on average CPU for both services, held at the **CPU
+  target** you set (60% by default). It scales out after a minute and in after five, because
+  a replaced task drops its in-flight connections. The first use creates the Application Auto
+  Scaling service-linked role, which needs `iam:CreateServiceLinkedRole` once per account. A
+  re-apply never resets a scaled-out service to its minimum.
+
+Replicas share nothing, so each keeps its own cache. The approvals and role store are in
+memory per replica too, which is why the dashboard does not enable any feature that needs them.
+
 ## Callers
 
 A caller is a pipeline or script allowed to ask the gateway for a credential. Adding one

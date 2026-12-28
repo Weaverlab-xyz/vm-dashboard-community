@@ -87,14 +87,28 @@ variable "secret_env" {
   description = "ENV_NAME -> name of a common_files entry to expose as that variable"
 }
 
+# Cloud Run autoscales between these on request load and CPU on its own; there is no policy
+# to configure beyond the bounds. The floor is 1 (not 0) because the gateway watches its
+# config and writes its audit trail outside any request, and a cold start would drop both.
 variable "min_instances" {
   type    = number
   default = 1
+  validation {
+    condition     = var.min_instances >= 1
+    error_message = "min_instances must be at least 1; scale-to-zero would stop the gateway's audit and config watch."
+  }
 }
 
 variable "max_instances" {
-  type    = number
-  default = 2
+  type        = number
+  default     = 2
+  description = "Also written to the gateway's fleet_size by the dashboard"
+}
+
+variable "concurrency" {
+  type        = number
+  default     = 80
+  description = "Requests one instance serves at once before Cloud Run adds another. Lower scales out sooner."
 }
 
 variable "allow_unauthenticated" {
@@ -220,6 +234,8 @@ resource "google_cloud_run_v2_service" "ccp" {
       min_instance_count = var.min_instances
       max_instance_count = var.max_instances
     }
+
+    max_instance_request_concurrency = var.concurrency
 
     volumes {
       name = "cfg"

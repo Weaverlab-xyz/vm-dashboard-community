@@ -547,6 +547,35 @@ def test_ecs_has_the_proxy_so_every_integration_is_offered_there():
     assert os.path.isfile(os.path.join(svc.template_dir("aws"), "main.tf"))
 
 
+def test_autoscaling_bounds_reach_every_module_and_never_allow_zero():
+    for cloud, lo, hi in (("azure", "min_replicas", "max_replicas"),
+                          ("aws", "min_replicas", "max_replicas"),
+                          ("gcp", "min_instances", "max_instances")):
+        with _Config(credential_gateway_min_replicas="2", credential_gateway_max_replicas="5",
+                     azure_subscription_id="s", gcp_project_id="p", gcp_region="r",
+                     aws_region="us-east-2"):
+            sent = svc.tf_variables(_Row(cloud=cloud))
+        assert (sent[lo], sent[hi]) == (2, 5), cloud
+    with _Config(credential_gateway_min_replicas="0", credential_gateway_max_replicas="3"):
+        assert svc._min_replicas() == 1                  # zero is not a floor
+    with _Config(credential_gateway_min_replicas="9", credential_gateway_max_replicas="3"):
+        assert svc._min_replicas() == 3                  # a swapped pair cannot invert the range
+        assert yaml.safe_load(svc.render_config(_Row(), "ccp", {"name": "gw"}))["fleet_size"] == 3
+
+
+def test_ecs_scales_on_cpu_and_keeps_its_count_across_applies():
+    with open(_TF_AWS, encoding="utf-8") as fh:
+        tf = fh.read()
+    assert "aws_appautoscaling_target" in tf and "ECSServiceAverageCPUUtilization" in tf
+    assert re.search(r"ignore_changes\s*=\s*\[desired_count\]", tf)
+    with _Config(credential_gateway_scale_cpu_target="500", aws_region="us-east-2"):
+        assert svc.tf_variables(_Row(cloud="aws"))["cpu_target"] == 90     # clamped to the module's range
+    with _Config(credential_gateway_scale_concurrency="40", gcp_project_id="p", gcp_region="r"):
+        assert svc.tf_variables(_Row(cloud="gcp"))["concurrency"] == 40
+    with open(_TF_GCP, encoding="utf-8") as fh:
+        assert "min_instances must be at least 1" in fh.read()
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

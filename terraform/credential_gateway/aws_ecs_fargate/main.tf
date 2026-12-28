@@ -90,9 +90,26 @@ variable "secret_env" {
   description = "ENV_NAME -> name of a common_files entry to expose as that variable"
 }
 
-variable "replicas" {
-  type    = number
-  default = 2
+variable "min_replicas" {
+  type        = number
+  default     = 1
+  description = "Fewest tasks per service. Autoscaling never goes below this."
+}
+
+variable "max_replicas" {
+  type        = number
+  default     = 2
+  description = "Most tasks per service. The dashboard also writes this to the gateway's fleet_size."
+}
+
+variable "cpu_target" {
+  type        = number
+  default     = 60
+  description = "Average CPU percentage the autoscaler holds each service at"
+  validation {
+    condition     = var.cpu_target >= 10 && var.cpu_target <= 90
+    error_message = "cpu_target must be between 10 and 90."
+  }
 }
 
 variable "certificate_arn" {
@@ -471,9 +488,15 @@ resource "aws_ecs_service" "app" {
   name            = "${var.name}-${each.key}"
   cluster         = aws_ecs_cluster.this.id
   task_definition = aws_ecs_task_definition.app[each.key].arn
-  desired_count   = var.replicas
+  desired_count   = var.min_replicas
   launch_type     = "FARGATE"
   tags            = var.tags
+
+  # The autoscaler owns the count once the service exists; without this every re-apply
+  # (a caller or connector changed) would reset a scaled-out service to its minimum.
+  lifecycle {
+    ignore_changes = [desired_count]
+  }
 
   network_configuration {
     subnets          = local.subnet_ids
@@ -488,6 +511,37 @@ resource "aws_ecs_service" "app" {
   }
 
   depends_on = [aws_lb_listener.ccp, aws_lb_listener.proxy, aws_iam_role_policy.read_secrets]
+}
+
+# Target tracking on average CPU, for both services (the proxy sits behind a network load
+# balancer, which has no request metric). Scale out fast, scale in slowly: a task that is
+# replaced drops its in-flight connections. The first use creates the Application Auto
+# Scaling service-linked role, which needs iam:CreateServiceLinkedRole once per account.
+resource "aws_appautoscaling_target" "app" {
+  for_each           = local.apps
+  service_namespace  = "ecs"
+  scalable_dimension = "ecs:service:DesiredCount"
+  resource_id        = "service/${aws_ecs_cluster.this.name}/${aws_ecs_service.app[each.key].name}"
+  min_capacity       = var.min_replicas
+  max_capacity       = var.max_replicas
+}
+
+resource "aws_appautoscaling_policy" "cpu" {
+  for_each           = local.apps
+  name               = "${var.name}-${each.key}-cpu"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.app[each.key].service_namespace
+  scalable_dimension = aws_appautoscaling_target.app[each.key].scalable_dimension
+  resource_id        = aws_appautoscaling_target.app[each.key].resource_id
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = var.cpu_target
+    scale_out_cooldown = 60
+    scale_in_cooldown  = 300
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+  }
 }
 
 output "resource_id" {
