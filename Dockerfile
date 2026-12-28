@@ -16,9 +16,9 @@
 # Only the client half is used here — this image never runs a server. Statically linked,
 # so it runs on the slim base unchanged. Same pinned digest as docker-compose.spire.yml
 # and the sidecar image; tests/test_spire_overlay.py keeps all three in step.
-FROM ghcr.io/spiffe/spire-server:1.16.0@sha256:ff546f4c62dafc479a0cd79eae9a7b6df2975754d75efd31706098e0d7548837 AS spire
+FROM ghcr.io/spiffe/spire-server:1.17.0@sha256:1bce841998c45ed3a826056f4d388aa3efa51bd199a5ccf783d337c75ffa2778 AS spire
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS base
 
 ARG PACKER_VERSION=1.16.2
 # https://releases.hashicorp.com/packer/1.16.2/packer_1.16.2_SHA256SUMS
