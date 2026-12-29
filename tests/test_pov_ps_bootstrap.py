@@ -223,7 +223,8 @@ def test_ensure_user_group_creates_and_refuses():
 
 
 def test_ensure_directory_exists_creates_and_refuses():
-    wg = {"Workgroups": [{"Name": "POV", "ID": 5}]}
+    wg = {"Workgroups": [{"Name": "POV", "ID": 5}],
+          "Platforms": [{"Name": "Active Directory", "PlatformID": 25}]}
     client = _install(FakeClient(flat={**wg, "Directories": [{"DomainName": "a.test",
                                                               "DirectoryID": 9}]}))
     out = _run(ps_api_service.ensure_directory(
@@ -235,6 +236,8 @@ def test_ensure_directory_exists_creates_and_refuses():
     assert out["created"] is True
     (path, body), = [(p, j) for p, j in client.posts if p.endswith("/Directories")]
     assert path == "Workgroups/5/Directories" and body["Port"] == 636 and body["UseSSL"]
+    # Both required by the API; without PlatformID the tenant answers "Platform not found: 0".
+    assert body["PlatformID"] == 25 and body["NetBiosName"] == "B"
     _install(FakeClient(flat={**wg, "Directories": []},
                         status={"Workgroups/5/Directories": 400}))
     for domain in ("c.test", ""):
