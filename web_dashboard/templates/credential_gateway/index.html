@@ -166,6 +166,13 @@
               <input type="text" x-model="form.account" class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono"></div>
           </div>
         </template>
+        <template x-if="current().rotates">
+          <label class="sm:col-span-2 flex items-start gap-2 text-sm text-gray-700">
+            <input type="checkbox" x-model="form.refresh_on_401" class="mt-1">
+            <span>Pick up a rotated token automatically
+              <span class="block text-[11px] text-gray-400">When the server answers 401, the gateway re-reads the vault and retries once, only if the value changed. The request must be replayable (no body, or under 64 KiB), and a connector refreshes at most every 30 seconds. On Password Safe a refresh can check out a fresh release of the account. Needs gateway 26.2.0 or later.</span></span>
+          </label>
+        </template>
         <div>
           <label class="block text-xs text-gray-500 mb-1">Caller name</label>
           <input type="text" x-model="form.caller_name" class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
@@ -196,10 +203,10 @@ function credentialGatewayPage() {
     integration: 'terraform-cloud',
     form: { caller_name: 'terraform' },
     integrations: [
-      { id: 'terraform-cloud', title: 'Terraform Cloud', caller: 'terraform', what: 'the Terraform API token',
+      { id: 'terraform-cloud', title: 'Terraform Cloud', caller: 'terraform', what: 'the Terraform API token', rotates: true,
         summary: 'Automation calling the HCP Terraform or Terraform Enterprise API through the proxy gets the token added on the way out. API-token injection only: not a Terraform provider and not dynamic credentials.',
         fields: [{ key: 'host', label: 'Host (blank = app.terraform.io; your own for Terraform Enterprise)', ph: 'app.terraform.io', wide: true }] },
-      { id: 'github', title: 'GitHub API', caller: 'github', what: 'the GitHub token',
+      { id: 'github', title: 'GitHub API', caller: 'github', what: 'the GitHub token', rotates: true,
         summary: 'Automation that opens PRs against your infrastructure repositories calls api.github.com through the proxy with no token of its own. Use a fine-grained token.',
         fields: [] },
       { id: 'github-actions', title: 'GitHub Actions', caller: 'github-actions', what: 'the credential',
@@ -219,7 +226,7 @@ function credentialGatewayPage() {
           { key: 'service_account', label: 'Service account (optional)', ph: 'api' },
           { key: 'safe', label: 'Safe', ph: 'Prod' },
           { key: 'object', label: 'Object', ph: 'db-reader' }] },
-      { id: 'mcp-gateway', title: 'MCP Gateway', caller: 'mcp-agent', what: 'the MCP access token',
+      { id: 'mcp-gateway', title: 'MCP Gateway', caller: 'mcp-agent', what: 'the MCP access token', rotates: true,
         summary: 'An MCP client that can only be given a URL and a header reaches an MCP server that accepts only a bearer token. The client uses its own gateway token; the gateway swaps in the server token from the vault and streams the answer back. It carries the traffic and adds the credential: it does not read MCP messages or restrict tools.',
         warn: 'Needs gateway 26.2.0 or later, and adds a third app. Not verified against a real MCP client. One caller per agent keeps access and audit separate.',
         fields: [

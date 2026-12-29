@@ -171,14 +171,15 @@ def schema_for_version(version: str) -> str:
     return f"{int(parts[0])}.{int(parts[1])}"
 
 
-def mcp_schema_problem() -> Optional[str]:
-    """Why the configured image cannot serve the MCP Gateway, or ``None``."""
+def mcp_schema_problem(what: str = "the MCP Gateway") -> Optional[str]:
+    """Why the configured image cannot serve a 26.2 feature (the MCP Gateway, or token
+    refresh on a 401), or ``None``."""
     version = _cfg("credential_gateway_image_version")
     if schema_problem(version):
         return schema_problem(version)
     parts = version.strip().lstrip("v").split(".")
     if (int(parts[0]), int(parts[1])) < MCP_MIN_SCHEMA:
-        return (f"the MCP Gateway needs gateway 26.2.0 or later, and the configured image is "
+        return (f"{what} needs gateway 26.2.0 or later, and the configured image is "
                 f"{version.strip().lstrip('v')} — raise credential_gateway_image_version first")
     return None
 
@@ -275,6 +276,7 @@ def serialize(row: Optional[CredentialGateway]) -> Optional[dict]:
                      for a in spec["accounts"]],
         "connectors": [{"name": c["name"], "host": c["host"], "preset": c.get("preset", ""),
                         "callers": c.get("callers", []),
+                        "refresh_on_401": bool(c.get("refresh_on_401")),
                         "reverse_path": (c.get("reverse") or {}).get("path", "")}
                        for c in spec["connectors"]],
         "deploy_job_id": row.deploy_job_id, "error": row.error or "",
@@ -450,6 +452,10 @@ def render_files(row: CredentialGateway) -> dict:
         files[f"caller-{c['name']}.token"] = token
     for c in spec["connectors"]:
         files[f"conn-{c['name']}.yaml"] = _dump(render_connector(c))
+    if any(c.get("refresh_on_401") for c in spec["connectors"]):
+        problem = mcp_schema_problem("Refreshing a rotated token on a 401")
+        if problem:
+            raise CredentialGatewayError(problem)
     mcp_config = ""
     if any(c.get("reverse") for c in spec["connectors"]):
         problem = mcp_schema_problem() or mcp_problem()
@@ -834,7 +840,8 @@ def terraform_cloud_ref(secret_path: str = "", system: str = "", account: str = 
 
 def connect_terraform_cloud(db: Session, row: CredentialGateway, *, host: str = "",
                             secret_path: str = "", system: str = "", account: str = "",
-                            caller_name: str = "terraform", cidrs=None) -> dict:
+                            caller_name: str = "terraform", cidrs=None,
+                            refresh_on_401: bool = False) -> dict:
     """The one-click Terraform Cloud connector.
 
     Adds (1) a caller for the automation that will call the Terraform API and (2) a
@@ -849,12 +856,18 @@ def connect_terraform_cloud(db: Session, row: CredentialGateway, *, host: str = 
     return _connect_proxy(
         db, row, preset="terraform-cloud", prefix="tfc", host=host or TERRAFORM_CLOUD_HOST,
         ref=terraform_cloud_ref(secret_path, system, account),
-        inject={"type": "bearer"}, caller_name=caller_name, cidrs=cidrs)
+        inject={"type": "bearer"}, caller_name=caller_name, cidrs=cidrs,
+        refresh_on_401=refresh_on_401)
 
 
-def _connect_proxy(db, row, *, preset, prefix, host, ref, inject, caller_name, cidrs) -> dict:
+def _connect_proxy(db, row, *, preset, prefix, host, ref, inject, caller_name, cidrs,
+                   refresh_on_401=False) -> dict:
     """A caller plus one injecting proxy connector. Shared by the proxy-pattern presets."""
     _require_proxy(row, f"The {preset} integration")
+    if refresh_on_401:
+        problem = mcp_schema_problem("Refreshing a rotated token on a 401")
+        if problem:
+            raise CredentialGatewayError(problem)
     target = (host or "").strip().lower()
     if not _HOST_RE.match(target):
         raise CredentialGatewayError(f"{host!r} is not a valid host name")
@@ -868,9 +881,11 @@ def _connect_proxy(db, row, *, preset, prefix, host, ref, inject, caller_name, c
     if not any(c["name"] == clean_caller for c in spec["callers"]):
         minted = add_caller(db, row, name=clean_caller, cidrs=cidrs)
         spec = load_spec(row)
-    spec["connectors"].append({
-        "name": name, "host": target, "preset": preset,
-        "ref": ref, "inject": inject, "callers": [clean_caller]})
+    entry = {"name": name, "host": target, "preset": preset,
+             "ref": ref, "inject": inject, "callers": [clean_caller]}
+    if refresh_on_401:
+        entry["refresh_on_401"] = True
+    spec["connectors"].append(entry)
     _save_spec(db, row, spec)
     return {"connector": name, "host": target, "caller": clean_caller,
             "token": minted["token"] if minted else None}
@@ -940,13 +955,14 @@ OIDC_AUDIENCE = "ccgateway"
 
 def connect_github(db: Session, row: CredentialGateway, *, secret_path: str = "",
                    system: str = "", account: str = "", caller_name: str = "github",
-                   cidrs=None) -> dict:
+                   cidrs=None, refresh_on_401: bool = False) -> dict:
     """GitHub API token injection for api.github.com (bearer). Same shape and same
     limits as the Terraform connector: it injects a stored token; nothing more."""
     return _connect_proxy(
         db, row, preset="github", prefix="gh", host="api.github.com",
         ref=secret_ref(secret_path, system, account, "the GitHub token"),
-        inject={"type": "bearer"}, caller_name=caller_name, cidrs=cidrs)
+        inject={"type": "bearer"}, caller_name=caller_name, cidrs=cidrs,
+        refresh_on_401=refresh_on_401)
 
 
 _REVERSE_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~-]+)+$")
@@ -970,7 +986,9 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
     The gateway carries the traffic and adds the credential. It does not read MCP messages
     or decide which tools an agent may use -- the dashboard makes no claim that it does.
     """
-    problem = mcp_schema_problem() or mcp_problem()
+    problem = (mcp_schema_problem()
+               or (refresh_on_401 and mcp_schema_problem("Refreshing a rotated token on a 401"))
+               or mcp_problem())
     if problem:
         raise CredentialGatewayError(problem)
     target = (host or "").strip().lower()
