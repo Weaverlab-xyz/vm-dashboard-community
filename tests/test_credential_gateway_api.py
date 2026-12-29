@@ -201,7 +201,9 @@ def test_the_integration_list_and_usage_endpoints():
         assert "cyberark.pas.cyberark_credential" in out["snippet"]
         assert api.terraform_cloud_usage(db=None, user=_User())["status"] == "from-docs"
         mcp = api.integration_usage("mcp-gateway", path="/pf", db=None, user=_User())
-        assert mcp["url"].endswith("/pf") and "<caller-token>" in mcp["header"]
+        assert mcp["url"].endswith("/pf") and "<identity-token>" in mcp["header"]   # OIDC is the default
+        shared = api.integration_usage("mcp-gateway", path="/pf", auth="token", db=None, user=_User())
+        assert "<caller-token>" in shared["header"]
 
 
 if __name__ == "__main__":
