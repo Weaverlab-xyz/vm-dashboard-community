@@ -782,6 +782,18 @@ def test_the_oidc_usage_text_recommends_it_and_never_shows_a_token():
     assert "shared secret" in svc.integration_usage(row, "mcp-gateway", auth="token")["note"]
 
 
+def test_the_26_3_image_is_accepted_and_still_renders_the_mcp_listener():
+    assert svc.schema_for_version("26.3.0") == "26.3"
+    assert svc.schema_problem("26.4.0")             # a line this renderer was never taught
+    with _Config(credential_gateway_image_version="26.3.0"):
+        assert svc.mcp_schema_problem() is None
+        row = _mcp_row()
+        svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf", secret_path="a/b",
+                                auth="token")
+        mcp = yaml.safe_load(svc.render_config(row, "mcp", svc.render_provider()[0]))
+    assert mcp["reverse"]["listen"] == ":8443" and "oauth" not in mcp["reverse"]
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
