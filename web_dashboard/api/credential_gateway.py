@@ -66,6 +66,7 @@ class TerraformCloudRequest(BaseModel):
     account: str = ""              # Password Safe: managed account
     caller_name: str = "terraform"
     cidrs: Optional[list[str]] = None
+    refresh_on_401: bool = False   # re-read a rotated token on a 401 (gateway 26.2.0 or later)
 
 
 @router.get("")
@@ -164,7 +165,8 @@ def connect_terraform_cloud(body: TerraformCloudRequest, db: Session = Depends(g
         svc.ensure_mutable(row)
         result = svc.connect_terraform_cloud(
             db, row, host=body.host, secret_path=body.secret_path, system=body.system,
-            account=body.account, caller_name=body.caller_name, cidrs=body.cidrs)
+            account=body.account, caller_name=body.caller_name, cidrs=body.cidrs,
+            refresh_on_401=body.refresh_on_401)
         applied = svc.start_apply(db, row, created_by=user.username)
     except CredentialGatewayError as exc:
         raise _bad(exc)
@@ -194,6 +196,7 @@ class _Ref(BaseModel):
 class GitHubRequest(_Ref):
     caller_name: str = "github"
     cidrs: Optional[list[str]] = None
+    refresh_on_401: bool = False
 
 
 class GitHubActionsRequest(_Ref):
@@ -254,7 +257,7 @@ def connect_github(body: GitHubRequest, db: Session = Depends(get_db),
     _require_enabled()
     return _connect(db, user, svc.connect_github, "github", secret_path=body.secret_path,
                     system=body.system, account=body.account, caller_name=body.caller_name,
-                    cidrs=body.cidrs)
+                    cidrs=body.cidrs, refresh_on_401=body.refresh_on_401)
 
 
 @router.post("/integrations/github-actions")

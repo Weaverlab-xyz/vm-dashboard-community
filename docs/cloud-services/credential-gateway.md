@@ -160,12 +160,30 @@ gives a ready `claude mcp add` line.
   Container Apps ends an HTTP request after about four minutes, so a long stream there is cut
   and the client reconnects (MCP clients resume with `Last-Event-ID`). Cloud Run allows an
   hour, and the ECS load balancer is set to an hour.
-- **Rotating the server's token.** The API accepts `refresh_on_401` on a connector: when the
-  server answers 401 the gateway re-reads the vault and retries once if the value changed.
-  On Password Safe a refresh can check out a fresh release of the account.
+- **Rotating the server's token.** See [Rotated tokens](#rotated-tokens).
 - **Not verified.** It has not been run against a real MCP client or BeyondTrust's Pathfinder
   MCP gateway, whose endpoint is not published; use the host your site shows. How clients
   handle a URL, headers and a 403 differs by product.
+
+## Rotated tokens
+
+A stored token that gets rotated leaves the gateway's cached copy stale, and every call
+fails with a 401 until the cache expires. **Pick up a rotated token automatically** on the
+Terraform Cloud, GitHub API and MCP Gateway cards turns on the gateway's `refresh_on_401`
+for that connector: when the destination answers 401 the gateway drops its cached copy,
+reads the vault again and, **only if the value changed**, sends the request once more. If
+the value is the same, the 401 goes back to the client unchanged, so a token that was simply
+revoked is not retried.
+
+- The request must be replayable: no body, or a body of at most 64 KiB, which the gateway
+  holds in memory for this. A larger body is sent once with no retry.
+- A connector refreshes at most once every 30 seconds, so a revoked token does not send every
+  request to the vault.
+- On Password Safe a refresh can check out a fresh release of the account. Use it where that
+  is acceptable.
+- It is off by default and needs gateway 26.2.0 or later. The dashboard refuses to turn it on
+  for an older image and never renders it for one, because the gateway would refuse to start.
+- The audit record says "credential refreshed after 401".
 
 ## Callers
 

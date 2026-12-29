@@ -168,7 +168,7 @@ def test_each_integration_endpoint_connects_and_queues_an_apply():
         try:
             ref = dict(secret_path="a/b")
             calls = [
-                lambda: api.connect_github(api.GitHubRequest(**ref), db=None, user=_User()),
+                lambda: api.connect_github(api.GitHubRequest(refresh_on_401=True, **ref), db=None, user=_User()),
                 lambda: api.connect_github_actions(
                     api.GitHubActionsRequest(repo="a/b", safe="Prod", object="k", **ref),
                     db=None, user=_User()),

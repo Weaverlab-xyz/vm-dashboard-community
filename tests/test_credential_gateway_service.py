@@ -665,6 +665,26 @@ def test_mcp_is_sent_to_every_module_only_when_a_connector_exists():
         assert {"mcp_enabled", "mcp_config"} <= declared and set(on) <= declared, cloud
 
 
+def test_token_refresh_is_offered_on_the_bearer_connectors_and_needs_26_2():
+    """refresh_on_401 re-reads a rotated token on a 401 and retries once. The gateway added it
+    in 26.2.0 and parses config strictly, so an older image must never be sent it."""
+    with _Config(credential_gateway_image_version="26.1.0"):
+        for fn, kw in ((svc.connect_terraform_cloud, {}), (svc.connect_github, {})):
+            _refused(fn, db=_Db(), row=_Row(), secret_path="a/b", refresh_on_401=True, **kw)
+        row = _Row()
+        svc.connect_github(_Db(), row, secret_path="a/b")               # off: fine on 26.1
+        assert "refresh_on_401" not in svc.render_files(row)["common_files"]["conn-gh-api-github-com.yaml"]
+        spec = svc.load_spec(row)
+        spec["connectors"][0]["refresh_on_401"] = True                  # forced in by an old row
+        row.spec = svc.json.dumps(spec)
+        _refused(svc.render_files, row=row)                             # never rendered for 26.1
+    with _Config(credential_gateway_image_version="26.2.0"):
+        row = _Row()
+        svc.connect_terraform_cloud(_Db(), row, secret_path="a/b", refresh_on_401=True)
+        files = svc.render_files(row)["common_files"]
+        assert yaml.safe_load(files["conn-tfc-app-terraform-io.yaml"])["refresh_on_401"] is True
+
+
 def test_the_mcp_listener_is_only_checked_by_connecting_on_cloud_run():
     """The reverse listener has no /healthz (anything off an exposed path is a 403), so an
     HTTP probe on it would never pass."""
