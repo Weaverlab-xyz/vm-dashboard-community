@@ -587,7 +587,7 @@ def test_the_mcp_gateway_needs_a_26_2_image_and_a_known_schema():
     with _Config(credential_gateway_image_version="26.1.0"):
         assert "26.2.0 or later" in svc.mcp_schema_problem()
         _refused(svc.connect_mcp_gateway, db=_Db(), row=_mcp_row(), host="mcp.example.com",
-                 path="/pathfinder", secret_path="a/b")
+                 path="/pathfinder", secret_path="a/b", auth="token")
     with _Config(credential_gateway_image_version="26.2.0"):
         assert svc.mcp_schema_problem() is None
 
@@ -610,7 +610,8 @@ def test_an_mcp_connector_exposes_a_path_and_the_client_token_is_minted_once():
         row = _mcp_row()
         out = svc.connect_mcp_gateway(_Db(), row, host="MCP.Example.com", path="/pathfinder/",
                                       upstream_path="/mcp/", secret_path="prod/pf/token",
-                                      caller_name="research-agent", refresh_on_401=True)
+                                      caller_name="research-agent", refresh_on_401=True,
+                                      auth="token")
         assert out["path"] == "/pathfinder" and len(out["token"]) >= 20
         files = svc.render_files(row)
         body = yaml.safe_load(files["common_files"][f"conn-{out['connector']}.yaml"])
@@ -619,7 +620,8 @@ def test_an_mcp_connector_exposes_a_path_and_the_client_token_is_minted_once():
         assert body["inject"] == {"type": "bearer"} and body["refresh_on_401"] is True
         assert body["callers"] == ["research-agent"] and files["mcp_config"]
         second = svc.connect_mcp_gateway(_Db(), row, host="mcp2.example.com", path="/other",
-                                         secret_path="a/b", caller_name="research-agent")
+                                         secret_path="a/b", caller_name="research-agent",
+                                         auth="token")
         assert second["token"] is None          # an existing caller is reused, not re-minted
 
 
@@ -628,12 +630,13 @@ def test_mcp_paths_hosts_and_duplicates_are_refused_before_anything_is_written()
         row = _mcp_row()
         for bad in ({"path": "pathfinder"}, {"path": "/a/../b"}, {"path": "/"},
                     {"path": "/ok", "host": "not a host"}, {"path": "/ok", "upstream_path": "/../x"}):
-            kw = {"host": "mcp.example.com", "secret_path": "a/b", **bad}
+            kw = {"host": "mcp.example.com", "secret_path": "a/b", "auth": "token", **bad}
             _refused(svc.connect_mcp_gateway, db=_Db(), row=row, **kw)
         assert svc.load_spec(row)["connectors"] == [] and svc.load_spec(row)["callers"] == []
-        svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf", secret_path="a/b")
+        svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf", secret_path="a/b",
+                                auth="token")
         _refused(svc.connect_mcp_gateway, db=_Db(), row=row, host="x.example.com", path="/pf",
-                 secret_path="a/b", caller_name="other-agent")
+                 secret_path="a/b", caller_name="other-agent", auth="token")
 
 
 def test_bad_mcp_settings_are_caught_here_not_by_a_crash_looping_revision():
@@ -658,7 +661,7 @@ def test_mcp_is_sent_to_every_module_only_when_a_connector_exists():
             row.cloud = cloud
             off = svc.tf_variables(row)
             svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf",
-                                    secret_path="a/b")
+                                    secret_path="a/b", auth="token")
             on = svc.tf_variables(row)
         assert off["mcp_enabled"] is False and off["mcp_config"] == "", cloud
         assert on["mcp_enabled"] is True and "reverse" in on["mcp_config"], cloud
@@ -699,10 +702,84 @@ def test_mcp_usage_and_the_listing_carry_the_url_and_no_token():
     for attr in ("image_version", "schema_version", "deploy_job_id", "error", "created_by"):
         setattr(row, attr, "")
     row.created_at = row.updated_at = None
-    usage = svc.integration_usage(row, "mcp-gateway", path="/pathfinder", caller="research-agent")
+    usage = svc.integration_usage(row, "mcp-gateway", path="/pathfinder", caller="research-agent",
+                                  auth="token")
     assert usage["url"] == "https://ccgw-mcp.example.io/pathfinder" and "<caller-token>" in usage["claude"]
     assert svc.serialize(row)["mcp_url"] == "https://ccgw-mcp.example.io"
     assert "mcp-gateway" in svc.INTEGRATIONS
+
+
+_ISS = "https://login.example.com/tenant/v2.0"
+
+
+def test_oidc_is_the_default_for_an_mcp_server_and_mints_no_secret():
+    with _Config(credential_gateway_image_version="26.2.0"):
+        row = _mcp_row()
+        out = svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf",
+                                      secret_path="a/b", caller_name="agent-1", issuer=_ISS,
+                                      subject="agent-1, agent-2", claim="oid=abc-123")
+        assert out["token"] is None and out["auth"] == "oidc" and out["issuer"] == _ISS
+        caller = next(c for c in svc.load_spec(row)["callers"] if c["name"] == "agent-1")
+        assert caller["auth"] == "jwt"
+        assert caller["jwt"] == {"issuer": _ISS, "audience": "ccgateway",
+                                 "subject": ["agent-1", "agent-2"], "claims": {"oid": "abc-123"}}
+        provider = svc.render_provider()[0]
+        rendered = yaml.safe_load(svc.render_config(row, "mcp", provider))
+        entry = next(c for c in rendered["callers"] if c["name"] == "agent-1")
+        assert entry == {"name": "agent-1", "jwt": caller["jwt"]}   # no token_file: no secret
+        files = svc.render_files(row)
+        assert not any(k.startswith("caller-") for k in files.get("common_files", {})), \
+            "an OIDC caller must not get a token file"
+
+
+def test_an_oidc_caller_must_name_who_and_use_an_exact_https_issuer():
+    with _Config(credential_gateway_image_version="26.2.0"):
+        row = _mcp_row()
+        base = {"host": "mcp.example.com", "path": "/pf", "secret_path": "a/b", "issuer": _ISS,
+                "subject": "agent-1"}
+        for bad in ({"subject": ""},                               # no rule: every identity matches
+                    {"issuer": ""}, {"issuer": "http://login.example.com"},
+                    {"issuer": "https://login.example.com/?x=1"},
+                    {"subject": "*"}, {"subject": "", "subject_prefix": "agent-*"},
+                    {"claim": "oid"}, {"claim": "oid=*"}, {"audience": "a b"},
+                    {"auth": "basic"}):
+            _refused(svc.connect_mcp_gateway, db=_Db(), row=row, **{**base, **bad})
+        assert svc.load_spec(row)["callers"] == [] and svc.load_spec(row)["connectors"] == []
+        # a claim rule alone is a valid way to name who
+        svc.connect_mcp_gateway(_Db(), row, **{**base, "subject": "", "claim": "oid=abc"})
+        # the issuer is stored as typed: a trailing slash is part of the string compared to iss
+        svc.connect_mcp_gateway(_Db(), row, **{**base, "path": "/two", "caller_name": "agent-2",
+                                               "issuer": "https://auth.example.com/"})
+        two = next(c for c in svc.load_spec(row)["callers"] if c["name"] == "agent-2")
+        assert two["jwt"]["issuer"] == "https://auth.example.com/"
+
+
+def test_an_existing_caller_is_reused_only_with_the_same_sign_in():
+    with _Config(credential_gateway_image_version="26.2.0"):
+        row = _mcp_row()
+        kw = {"host": "mcp.example.com", "secret_path": "a/b", "caller_name": "agent-1",
+              "issuer": _ISS, "subject": "agent-1"}
+        svc.connect_mcp_gateway(_Db(), row, path="/one", **kw)
+        svc.connect_mcp_gateway(_Db(), row, path="/two", **{**kw, "host": "mcp2.example.com"})
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=row, path="/three",
+                 **{**kw, "host": "mcp3.example.com", "subject": "someone-else"})
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=row, path="/four",
+                 **{**kw, "host": "mcp4.example.com", "auth": "token"})
+        svc.connect_mcp_gateway(_Db(), row, path="/tok", host="mcp5.example.com",
+                                secret_path="a/b", caller_name="shared", auth="token")
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=row, path="/five",
+                 **{**kw, "host": "mcp6.example.com", "caller_name": "shared"})
+
+
+def test_the_oidc_usage_text_recommends_it_and_never_shows_a_token():
+    row = _mcp_row()
+    row.spec = None
+    usage = svc.integration_usage(row, "mcp-gateway", path="/pf", caller="agent-1",
+                                  issuer=_ISS, audience="api://gw")
+    assert "<identity-token>" in usage["header"] and "GATEWAY_IDENTITY_TOKEN" in usage["claude"]
+    assert "Recommended" in usage["note"] and "api://gw" in usage["note"] and _ISS in usage["note"]
+    assert "<caller-token>" not in usage["claude"]
+    assert "shared secret" in svc.integration_usage(row, "mcp-gateway", auth="token")["note"]
 
 
 if __name__ == "__main__":

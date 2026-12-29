@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import re
+from urllib.parse import urlparse
 import secrets
 import shutil
 from typing import Optional
@@ -966,6 +967,64 @@ def connect_github(db: Session, row: CredentialGateway, *, secret_path: str = ""
 
 
 _REVERSE_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~-]+)+$")
+_AUDIENCE_RE = re.compile(r"^[A-Za-z0-9_.:/@-]{1,200}$")
+_CLAIM_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+MCP_AUTH_MODES = ("oidc", "token")
+
+
+def _split_rules(value, label: str) -> list:
+    """A comma/space separated string (or a list) of exact subject rules, never a wildcard."""
+    if isinstance(value, (list, tuple)):
+        items = [str(v).strip() for v in value]
+    else:
+        items = [p for p in re.split(r"[,\s]+", (value or "").strip()) if p]
+    for item in items:
+        if not item or "*" in item or len(item) > 256:
+            raise CredentialGatewayError(
+                f"{label} {item!r} must be an exact value of at most 256 characters, with no *")
+    return items
+
+
+def oidc_caller_block(issuer: str, audience: str = "", subject="", subject_prefix="",
+                      claim: str = "") -> dict:
+    """The ``jwt:`` block for an identity-token caller, refused unless it pins WHO.
+
+    The gateway refuses a ``jwt`` block with no subject, prefix or claim rule, because every
+    token the issuer signed would then match. The check is repeated here so the mistake shows
+    as a 400 on the form rather than as a gateway that will not start. The issuer is kept
+    EXACTLY as typed: it is compared to the token's ``iss`` as a string, so a trailing slash
+    matters (Auth0 has one, Entra has none).
+    """
+    iss = (issuer or "").strip()
+    parsed = urlparse(iss)
+    if (parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment
+            or re.search(r"\s", iss)):
+        raise CredentialGatewayError(
+            "the issuer must be an https:// URL exactly as it appears in the token's iss claim")
+    aud = (audience or OIDC_AUDIENCE).strip()
+    if not _AUDIENCE_RE.match(aud):
+        raise CredentialGatewayError(
+            f"audience {audience!r} must be 1-200 letters, digits or . _ : / @ -")
+    block: dict = {"issuer": iss, "audience": aud}
+    subjects = _split_rules(subject, "subject")
+    prefixes = _split_rules(subject_prefix, "subject prefix")
+    if subjects:
+        block["subject"] = subjects
+    if prefixes:
+        block["subject_prefix"] = prefixes
+    if (claim or "").strip():
+        name, sep, value = claim.strip().partition("=")
+        name, value = name.strip(), value.strip()
+        if not sep or not _CLAIM_NAME_RE.match(name) or not value or "*" in value or len(value) > 256:
+            raise CredentialGatewayError(
+                "a claim rule is written name=value, with an exact value and no * "
+                "(for example oid=0f3c...)")
+        block["claims"] = {name: value}
+    if not any(k in block for k in ("subject", "subject_prefix", "claims")):
+        raise CredentialGatewayError(
+            "name who may call: give a subject, a subject prefix or a claim rule. An issuer "
+            "with no rule would let every identity it signs use this server's credential")
+    return block
 _UPSTREAM_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~%!$&'()*+,;=:@-]+)*$")
 
 
@@ -976,12 +1035,19 @@ def _has_dot_segment(path: str) -> bool:
 def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path: str,
                         upstream_path: str = "", secret_path: str = "", system: str = "",
                         account: str = "", caller_name: str = "mcp-agent",
-                        refresh_on_401: bool = False, cidrs=None) -> dict:
+                        refresh_on_401: bool = False, cidrs=None, auth: str = "oidc",
+                        issuer: str = "", audience: str = "", subject="",
+                        subject_prefix="", claim: str = "") -> dict:
     """Expose one MCP server on the gateway's reverse-proxy listener.
 
-    The client calls ``<mcp_url><path>`` with ITS OWN gateway token; the gateway checks
+    The client calls ``<mcp_url><path>`` with ITS OWN gateway credential; the gateway checks
     it, replaces it with the upstream's bearer token from the vault, and streams the answer
     back. The upstream host always comes from this connector, never from the client.
+
+    ``auth="oidc"`` (the default, and the recommended one) identifies the client by a
+    short-lived identity token from an OpenID Connect issuer, pinned to a subject or claim:
+    nothing long-lived is minted or shown. ``auth="token"`` mints a shared secret instead,
+    for a client that cannot obtain an identity token.
 
     The gateway carries the traffic and adds the credential. It does not read MCP messages
     or decide which tools an agent may use -- the dashboard makes no claim that it does.
@@ -1005,6 +1071,10 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
             f"upstream path {upstream_path!r} must start with / and be a plain path (for "
             "example /mcp), or be left blank")
     clean_caller = _check_name(caller_name, "caller")
+    if auth not in MCP_AUTH_MODES:
+        raise CredentialGatewayError(f"auth must be one of {', '.join(MCP_AUTH_MODES)}")
+    jwt = (oidc_caller_block(issuer, audience, subject, subject_prefix, claim)
+           if auth == "oidc" else None)
     spec = load_spec(row)
     if any((c.get("reverse") or {}).get("path") == public for c in spec["connectors"]):
         raise CredentialGatewayError(f"the path {public} is already exposed; remove it first")
@@ -1012,8 +1082,22 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
     if any(c["name"] == name for c in spec["connectors"]):
         raise CredentialGatewayError(f"a connector named {name} already exists; remove it first")
     ref = secret_ref(secret_path, system, account, "the MCP access token")
+    existing = next((c for c in spec["callers"] if c["name"] == clean_caller), None)
     minted = None
-    if not any(c["name"] == clean_caller for c in spec["callers"]):
+    if existing is not None:
+        # Reusing a caller must not silently change HOW it is identified: an OIDC request
+        # that finds a shared-token caller (or a different subject rule) would otherwise
+        # expose the server to the wrong identity.
+        same = ((auth == "oidc" and existing.get("auth") == "jwt" and existing.get("jwt") == jwt)
+                or (auth == "token" and existing.get("auth", "token") == "token"))
+        if not same:
+            raise CredentialGatewayError(
+                f"caller {clean_caller!r} already exists with different sign-in settings; "
+                "use another caller name, or remove it first")
+    elif auth == "oidc":
+        _add_secretless_caller(db, row, name=clean_caller, auth="jwt", extra={"jwt": jwt})
+        spec = load_spec(row)
+    else:
         minted = add_caller(db, row, name=clean_caller, cidrs=cidrs)
         spec = load_spec(row)
     entry = {"name": name, "host": target, "preset": "mcp-gateway", "ref": ref,
@@ -1024,7 +1108,8 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
     spec["connectors"].append(entry)
     _save_spec(db, row, spec)
     return {"connector": name, "host": target, "caller": clean_caller, "path": public,
-            "token": minted["token"] if minted else None}
+            "token": minted["token"] if minted else None, "auth": auth,
+            "issuer": jwt["issuer"] if jwt else "", "audience": jwt["audience"] if jwt else ""}
 
 
 def _add_secretless_caller(db, row, *, name, auth, extra) -> str:
@@ -1152,10 +1237,31 @@ def integration_usage(row: CredentialGateway, integration: str, **p) -> dict:
         public = p.get("path") or "/pathfinder"
         url = f"{base}{public}"
         who = p.get("caller") or "mcp-agent"
+        if p.get("auth", "oidc") == "oidc":
+            aud = p.get("audience") or OIDC_AUDIENCE
+            iss = p.get("issuer") or "<issuer>"
+            return {"url": url, "header": "Authorization: Bearer <identity-token>",
+                    "claude": (f"claude mcp add --transport http {who} {url} "
+                               '--header "Authorization: Bearer $GATEWAY_IDENTITY_TOKEN"'),
+                    "note": (f"Recommended. Nothing long-lived is issued: the client gets an "
+                             f"identity token from {iss} whose audience is {aud} and sends it "
+                             "as the bearer token. The gateway checks the signature, issuer, "
+                             "audience, expiry and the subject rule, then replaces it with the "
+                             "MCP server's own token. It is never forwarded. The token is "
+                             "short-lived, so the client must fetch a fresh one before it "
+                             "expires; a header typed once into the client goes stale. The "
+                             "gateway must be able to reach the issuer's discovery document "
+                             "(a private issuer is not supported from this page). It does not "
+                             "read MCP messages or restrict tools. Behind Azure Container Apps "
+                             "a request ends after about four minutes, so a long stream "
+                             "reconnects."),
+                    "status": "from-docs"}
         return {"url": url, "header": "Authorization: Bearer <caller-token>",
                 "claude": (f"claude mcp add --transport http {who} {url} "
                            '--header "Authorization: Bearer <caller-token>"'),
-                "note": ("The token is the one issued to THIS client by the gateway; it is "
+                "note": ("A shared secret: whoever holds this token is this caller until it is "
+                         "rotated, so prefer an OIDC identity where the client can get one. "
+                         "The token is the one issued to THIS client by the gateway; it is "
                          "checked and replaced, never forwarded. The gateway does not read MCP "
                          "messages or restrict tools. Behind Azure Container Apps a request "
                          "ends after about four minutes, so a long stream reconnects."),

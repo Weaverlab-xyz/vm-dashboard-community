@@ -126,7 +126,7 @@ memory per replica too, which is why the dashboard does not enable any feature t
 Gateway 26.2.0 added a **reverse proxy** for clients that cannot be pointed at an HTTP proxy.
 An MCP client is given a server URL and a header, and the server it talks to may accept only
 a bearer token. With the reverse proxy the client calls the gateway's URL with **its own
-gateway token**; the gateway checks who it is, takes the MCP server's token from the vault,
+gateway identity** (an OIDC identity token, by preference); the gateway checks who it is, takes the MCP server's token from the vault,
 adds it, and streams the answer back. The client never holds the server's token.
 
 The gateway carries the traffic and adds the credential. It does not read MCP messages,
@@ -138,12 +138,42 @@ On the Credential Gateway page choose **MCP Gateway**, then give:
 - the MCP server's **host** (`mcp.example.com`),
 - the **public path** on the gateway (`/pathfinder`), and optionally the **server path**
   it maps to (`/mcp`),
-- where the server's token lives in the vault, and a **caller** name.
+- where the server's token lives in the vault, and a **caller** name,
+- **how the client proves who it is** (below).
 
-The dashboard mints that caller's token and shows it once. Use one caller per agent, so
-access and audit stay separate. The client's server URL is then the MCP address the page
-shows plus the public path, with the caller's token as its bearer token. The usage text
-gives a ready `claude mcp add` line.
+Use one caller per agent, so access and audit stay separate. The client's server URL is the
+MCP address the page shows plus the public path, and the usage text gives a ready
+`claude mcp add` line.
+
+**Sign-in: OIDC is the recommended way.** The client presents a short-lived identity token
+from an OpenID Connect issuer (your identity provider, a cloud's workload identity, a SPIFFE
+JWT-SVID service) as its bearer token, in the `Authorization` header.
+
+- The gateway checks the signature, the issuer, the audience (default `ccgateway`) and the
+  expiry, then your rule for **who**: an exact subject, a subject prefix, or a claim such as
+  a stable object id (`oid=...`). The dashboard refuses a caller with no such rule, because
+  an issuer with no rule would let every identity it signs use the MCP server's credential.
+- **Nothing long-lived is issued.** There is no secret to show, store, leak or rotate, and the
+  dashboard writes no token file for the caller. Disabling the caller, or the token expiring,
+  ends its open streams.
+- Type the **issuer exactly as it appears in the token's `iss` claim**. It is compared as a
+  string, so a trailing slash matters (Auth0 has one, Entra does not). On Entra prefer a
+  claim rule on `oid` over the subject: `sub` is different for every application.
+- The token is short-lived, so the client must fetch a fresh one before it expires. A header
+  typed once into a client goes stale; use a client or helper that refreshes it.
+- The gateway has to reach the issuer's discovery document over the internet. A private
+  issuer, or one needing its own CA or key file, is not offered on this page.
+- Reusing a caller name for a second MCP server is allowed only with identical sign-in
+  settings, so one agent can reach several servers without its rule being changed silently.
+
+**Shared token (fallback).** For a client that cannot obtain an identity token, the dashboard
+mints a 256-bit token and shows it once. Whoever holds it is that caller until it is rotated,
+and a leaked token works from anywhere the ingress allows. Use OIDC wherever the client can.
+
+Both forms go in `Authorization: Bearer ...` on the MCP address. This is not the
+`Proxy-Authorization` header the forward proxy reads, and every refusal looks the same (a
+`403`), so a wrong header, an unknown caller and a caller not allowed on that path cannot be
+told apart from the client side; the gateway's audit log names the reason.
 
 - **A third app.** The reverse proxy is plain HTTP behind the platform's TLS, so it gets its
   own app or service (`ccgw-mcp`) on every cloud, created when the first MCP server is exposed
