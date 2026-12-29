@@ -1951,9 +1951,12 @@ async def ensure_directory(*, workgroup: str, domain: str, functional_account_id
                            port: int = 389, use_ssl: bool = False, tenant=None) -> dict:
     """Find a directory managed system for ``domain``, creating it if absent.
 
-    ``POST Workgroups/{id}/Directories``. **Body unverified live** (documented, not yet
-    exercised from here), so a rejection is raised with the tenant's own words and the
-    runbook's step 8 stays the fallback. Returns ``{"id", "domain", "created"}``.
+    ``POST Workgroups/{id}/Directories``. The API requires ``PlatformID`` and, for Active
+    Directory, ``NetBiosName``; leaving the first out is answered 404 "Platform not found: 0".
+    The NetBIOS name is the domain's first label, upper case, cut to fifteen characters,
+    which is what ``pov_domain`` promotes a controller with. A rejection is raised with the
+    tenant's own words and the runbook's step 8 stays the fallback. Returns
+    ``{"id", "domain", "created"}``.
     """
     dom = str(domain or "").strip()
     if not dom:
@@ -1971,8 +1974,11 @@ async def ensure_directory(*, workgroup: str, domain: str, functional_account_id
                     return {"id": d.get("DirectoryID") or d.get("ID"), "domain": dom,
                             "created": False}
             wid = await _workgroup_id(client, workgroup)
+            platform_id = await _platform_id_by_name(client, "Active Directory")
             resp = await client.post(f"Workgroups/{wid}/Directories", json={
+                "PlatformID": platform_id,
                 "DomainName": dom, "ForestName": dom,
+                "NetBiosName": dom.split(".", 1)[0].upper()[:15],
                 "FunctionalAccountID": int(functional_account_id),
                 "Port": int(port), "UseSSL": bool(use_ssl),
                 "Description": "Created by the VM dashboard (runbook step 8)."})
