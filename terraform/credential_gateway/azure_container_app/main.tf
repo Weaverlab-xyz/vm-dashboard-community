@@ -1,11 +1,14 @@
 # Credential Gateway on Azure Container Apps.
 #
-# TWO apps from one image, because Container Apps gives an app ONE primary ingress and
-# the gateway has two front ends with different transports:
+# TWO apps from one image (THREE once an MCP server is exposed), because Container Apps
+# gives an app ONE primary ingress and the gateway has front ends with different transports:
 #   * ccp   -- HTTP ingress -> 8443 (the CCP-compatible API; TLS is terminated by the
 #              platform, so the gateway runs ccp.insecure_http behind it)
 #   * proxy -- TCP ingress  -> 3128 (the injecting forward proxy; raw TCP, NEVER
 #              internet-facing by default: external_enabled is false)
+#   * mcp   -- HTTP ingress -> 8443 (the reverse proxy for MCP clients that can only be
+#              given a URL and a header; only created when mcp_enabled). The platform
+#              ends a request after about four minutes, so a long stream reconnects.
 # Each app mounts its own rendered config (ccgateway.conf) plus the shared connector
 # files and secret files. Every file is a Container Apps secret mounted as a file, which
 # is what the gateway wants: it refuses literal secrets and reads *_file references.
@@ -79,6 +82,19 @@ variable "proxy_config" {
   description = "Rendered ccgateway.conf for the proxy app"
 }
 
+variable "mcp_enabled" {
+  type        = bool
+  default     = false
+  description = "Create the third app that serves the gateway's reverse proxy (gateway 26.2.0 or later)"
+}
+
+variable "mcp_config" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Rendered ccgateway.conf for the MCP app"
+}
+
 variable "common_files" {
   type        = map(string)
   sensitive   = true
@@ -135,10 +151,15 @@ locals {
   env_id     = local.create_env ? azurerm_container_app_environment.env[0].id : var.environment_id
   use_reg    = var.registry_username != ""
 
-  apps = {
-    ccp   = { config = var.ccp_config }
-    proxy = { config = var.proxy_config }
-  }
+  apps = merge(
+    {
+      ccp   = { config = var.ccp_config, port = 8443, transport = "http", external = true, allow = true }
+      proxy = { config = var.proxy_config, port = 3128, transport = "tcp", external = var.proxy_external, allow = false }
+    },
+    var.mcp_enabled ? {
+      mcp = { config = var.mcp_config, port = 8443, transport = "http", external = true, allow = true }
+    } : {},
+  )
 }
 
 resource "azurerm_log_analytics_workspace" "logs" {
@@ -248,14 +269,14 @@ resource "azurerm_container_app" "app" {
   }
 
   ingress {
-    target_port                = each.key == "ccp" ? 8443 : 3128
-    transport                  = each.key == "ccp" ? "http" : "tcp"
-    exposed_port               = each.key == "ccp" ? null : 3128
-    external_enabled           = each.key == "ccp" ? true : var.proxy_external
+    target_port                = each.value.port
+    transport                  = each.value.transport
+    exposed_port               = each.value.transport == "tcp" ? each.value.port : null
+    external_enabled           = each.value.external
     allow_insecure_connections = false
 
     dynamic "ip_security_restriction" {
-      for_each = each.key == "ccp" ? var.ccp_allowed_cidrs : []
+      for_each = each.value.allow ? var.ccp_allowed_cidrs : []
       content {
         name             = "allow-${replace(replace(ip_security_restriction.value, "/", "-"), ".", "-")}"
         action           = "Allow"
@@ -272,6 +293,10 @@ resource "azurerm_container_app" "app" {
 
 output "resource_id" {
   value = azurerm_container_app.app["ccp"].id
+}
+
+output "mcp_url" {
+  value = var.mcp_enabled ? "https://${azurerm_container_app.app["mcp"].ingress[0].fqdn}" : ""
 }
 
 output "proxy_resource_id" {

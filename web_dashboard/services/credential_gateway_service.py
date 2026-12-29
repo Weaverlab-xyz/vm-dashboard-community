@@ -48,7 +48,11 @@ logger = logging.getLogger(__name__)
 # config STRICTLY -- an unknown field stops startup or refuses a reload -- so rendering for
 # a version this code has not been taught is how a deploy ends up crash-looping. Teach the
 # renderer first, then add the generation here; deploy refuses anything else.
-SUPPORTED_SCHEMAS = frozenset({"26.0", "26.1"})
+SUPPORTED_SCHEMAS = frozenset({"26.0", "26.1", "26.2"})
+
+# The reverse-proxy listener (the MCP Gateway) arrived in 26.2. An older image would refuse
+# the `reverse:` block it does not know, so nothing renders one for it.
+MCP_MIN_SCHEMA = (26, 2)
 
 DEFAULT_NAME = "ccgw"           # ccgw-ccp and ccgw-proxy; 32-char Container App name limit
 PROVIDER_NAME = "gw"
@@ -167,6 +171,46 @@ def schema_for_version(version: str) -> str:
     return f"{int(parts[0])}.{int(parts[1])}"
 
 
+def mcp_schema_problem() -> Optional[str]:
+    """Why the configured image cannot serve the MCP Gateway, or ``None``."""
+    version = _cfg("credential_gateway_image_version")
+    if schema_problem(version):
+        return schema_problem(version)
+    parts = version.strip().lstrip("v").split(".")
+    if (int(parts[0]), int(parts[1])) < MCP_MIN_SCHEMA:
+        return (f"the MCP Gateway needs gateway 26.2.0 or later, and the configured image is "
+                f"{version.strip().lstrip('v')} — raise credential_gateway_image_version first")
+    return None
+
+
+_ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:\d{1,5})?$")
+_DURATION_RE = re.compile(r"^(\d+)(s|m|h)$")
+
+
+def _duration_seconds(raw: str) -> Optional[int]:
+    m = _DURATION_RE.match((raw or "").strip())
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600}[m.group(2)] if m else None
+
+
+def mcp_problem() -> Optional[str]:
+    """Why the MCP Gateway settings would make the gateway refuse its config, or ``None``.
+    Checked in the dashboard because a bad value is a crash-looping revision, not an error."""
+    for origin in _csv(_cfg("credential_gateway_mcp_allowed_origins")):
+        if not _ORIGIN_RE.match(origin):
+            return (f"credential_gateway_mcp_allowed_origins: {origin!r} must look like "
+                    "https://app.example.com (scheme and host, nothing more)")
+    life = _duration_seconds(_cfg("credential_gateway_mcp_max_stream_life") or "1h")
+    if life is None or not 60 <= life <= 86400:
+        return "credential_gateway_mcp_max_stream_life must be between 1m and 24h (for example 1h)"
+    idle_raw = _cfg("credential_gateway_mcp_stream_idle_timeout")
+    if idle_raw:
+        idle = _duration_seconds(idle_raw)
+        if idle is None or not 30 <= idle <= 86400:
+            return ("credential_gateway_mcp_stream_idle_timeout must be between 30s and 24h "
+                    "(for example 10m), or blank to turn it off")
+    return None
+
+
 def image_problem() -> Optional[str]:
     version = _cfg("credential_gateway_image_version").lstrip("v")
     if not version or version == "latest":
@@ -218,7 +262,7 @@ def serialize(row: Optional[CredentialGateway]) -> Optional[dict]:
     spec = load_spec(row)
     return {
         "id": row.id, "name": row.name, "cloud": row.cloud, "region": row.region,
-        "status": row.status, "ccp_url": row.ccp_url or "",
+        "status": row.status, "ccp_url": row.ccp_url or "", "mcp_url": spec.get("mcp_url", ""),
         "proxy_host": row.proxy_host or "", "proxy_port": row.proxy_port or "",
         "image_version": row.image_version or "", "schema_version": row.schema_version or "",
         "callers": [{"name": c["name"], "cidrs": c.get("cidrs", []),
@@ -230,7 +274,9 @@ def serialize(row: Optional[CredentialGateway]) -> Optional[dict]:
                       "callers": a.get("callers", []), "preset": a.get("preset", "")}
                      for a in spec["accounts"]],
         "connectors": [{"name": c["name"], "host": c["host"], "preset": c.get("preset", ""),
-                        "callers": c.get("callers", [])} for c in spec["connectors"]],
+                        "callers": c.get("callers", []),
+                        "reverse_path": (c.get("reverse") or {}).get("path", "")}
+                       for c in spec["connectors"]],
         "deploy_job_id": row.deploy_job_id, "error": row.error or "",
         "created_by": row.created_by,
         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -313,6 +359,12 @@ def render_connector(connector: dict) -> dict:
     }
     if connector.get("path_prefix"):
         body["match"]["path_prefix"] = connector["path_prefix"]
+    if connector.get("reverse"):
+        body["reverse"] = {"enabled": True, "path": connector["reverse"]["path"]}
+        if connector["reverse"].get("upstream_path"):
+            body["reverse"]["upstream_path"] = connector["reverse"]["upstream_path"]
+    if connector.get("refresh_on_401"):
+        body["refresh_on_401"] = True
     return body
 
 
@@ -328,7 +380,7 @@ def render_config(row: CredentialGateway, role: str, provider: dict) -> str:
     authenticate by shared token only -- behind Container Apps ingress the TCP peer is the
     platform's proxy, so a source CIDR on a CCP caller would never match.
     """
-    if role not in ("ccp", "proxy"):
+    if role not in ("ccp", "proxy", "mcp"):
         raise CredentialGatewayError(f"unknown role {role!r}")
     spec = load_spec(row)
     callers = []
@@ -356,6 +408,17 @@ def render_config(row: CredentialGateway, role: str, provider: dict) -> str:
     if role == "ccp":
         # The platform terminates TLS at the ingress; the gateway speaks plain HTTP behind it.
         doc["ccp"] = {"listen": ":8443", "insecure_http": True}
+    elif role == "mcp":
+        # The reverse proxy (MCP Gateway): its own app, so it can take 8443 as well. Browsers
+        # are refused unless an origin is listed; agent clients send no Origin at all.
+        reverse = {"listen": ":8443", "insecure_http": True}
+        origins = _csv(_cfg("credential_gateway_mcp_allowed_origins"))
+        if origins:
+            reverse["allowed_origins"] = origins
+        reverse["max_stream_life"] = _cfg("credential_gateway_mcp_max_stream_life") or "1h"
+        if _cfg("credential_gateway_mcp_stream_idle_timeout"):
+            reverse["stream_idle_timeout"] = _cfg("credential_gateway_mcp_stream_idle_timeout")
+        doc["reverse"] = reverse
     else:
         doc["proxy"] = {"listen": ":3128"}
     doc["providers"] = [provider]
@@ -387,9 +450,16 @@ def render_files(row: CredentialGateway) -> dict:
         files[f"caller-{c['name']}.token"] = token
     for c in spec["connectors"]:
         files[f"conn-{c['name']}.yaml"] = _dump(render_connector(c))
+    mcp_config = ""
+    if any(c.get("reverse") for c in spec["connectors"]):
+        problem = mcp_schema_problem() or mcp_problem()
+        if problem:
+            raise CredentialGatewayError(problem)
+        mcp_config = render_config(row, "mcp", provider)
     return {
         "ccp_config": render_config(row, "ccp", provider),
         "proxy_config": render_config(row, "proxy", provider),
+        "mcp_config": mcp_config,
         "common_files": files,
         "secret_env": secret_env,
     }
@@ -426,6 +496,8 @@ def tf_variables(row: CredentialGateway) -> dict:
         "image": image_ref(),
         "ccp_config": rendered["ccp_config"],
         "proxy_config": rendered["proxy_config"],
+        "mcp_enabled": bool(rendered["mcp_config"]),
+        "mcp_config": rendered["mcp_config"],
         "common_files": rendered["common_files"],
         "secret_env": rendered["secret_env"],
         "min_replicas": _min_replicas(),
@@ -450,6 +522,8 @@ def _aws_variables(row: CredentialGateway, rendered: dict) -> dict:
         "image": image_ref(),
         "ccp_config": rendered["ccp_config"],
         "proxy_config": rendered["proxy_config"],
+        "mcp_enabled": bool(rendered["mcp_config"]),
+        "mcp_config": rendered["mcp_config"],
         "common_files": rendered["common_files"],
         "secret_env": rendered["secret_env"],
         "min_replicas": _min_replicas(),
@@ -478,6 +552,8 @@ def _gcp_variables(row: CredentialGateway, rendered: dict) -> dict:
         "name": row.name,
         "image": image_ref(),
         "ccp_config": rendered["ccp_config"],
+        "mcp_enabled": bool(rendered["mcp_config"]),
+        "mcp_config": rendered["mcp_config"],
         "common_files": rendered["common_files"],
         "secret_env": rendered["secret_env"],
         "min_instances": _min_replicas(),
@@ -531,7 +607,8 @@ def deploy_ineligible_reason(db: Session) -> Optional[str]:
                 f"{existing.status}) — the gateway is single-tenant, so there is one")
     return (image_problem()
             or schema_problem(_cfg("credential_gateway_image_version"))
-            or provider_problem())
+            or provider_problem()
+            or mcp_problem())
 
 
 def start_deploy(db: Session, *, created_by: str = "") -> dict:
@@ -604,6 +681,9 @@ async def run_deploy(db: Session, *, gw_id: str, job_id: str, mode: str = "deplo
         row.ccp_url = str(outputs.get("ccp_url") or "")
         row.proxy_host = str(outputs.get("proxy_host") or "")
         row.proxy_port = str(outputs.get("proxy_port") or ("3128" if has_proxy(row) else ""))
+        spec = load_spec(row)
+        spec["mcp_url"] = str(outputs.get("mcp_url") or "")     # "" once the last MCP connector goes
+        row.spec = json.dumps(spec, sort_keys=True)
         row.image_version = _cfg("credential_gateway_image_version").lstrip("v")
         row.schema_version = schema_for_version(row.image_version)
         row.status = "available"
@@ -841,6 +921,9 @@ INTEGRATIONS = {
     "kubernetes": {
         "title": "Kubernetes pod", "pattern": "ccp", "status": "from-docs",
         "summary": "A pod proves who it is with a projected service-account token and fetches a credential."},
+    "mcp-gateway": {
+        "title": "MCP Gateway", "pattern": "reverse", "status": "from-docs",
+        "summary": "An MCP client given a URL and a header reaches an MCP server that takes only a bearer token, without holding that token."},
     "ansible": {
         "title": "Ansible", "pattern": "ccp", "status": "from-docs", "clouds": ["azure"],
         "summary": "Playbooks fetch a credential through cyberark.pas.cyberark_credential."},
@@ -864,6 +947,66 @@ def connect_github(db: Session, row: CredentialGateway, *, secret_path: str = ""
         db, row, preset="github", prefix="gh", host="api.github.com",
         ref=secret_ref(secret_path, system, account, "the GitHub token"),
         inject={"type": "bearer"}, caller_name=caller_name, cidrs=cidrs)
+
+
+_REVERSE_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~-]+)+$")
+_UPSTREAM_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~%!$&'()*+,;=:@-]+)*$")
+
+
+def _has_dot_segment(path: str) -> bool:
+    return any(seg in (".", "..") for seg in path.split("/"))
+
+
+def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path: str,
+                        upstream_path: str = "", secret_path: str = "", system: str = "",
+                        account: str = "", caller_name: str = "mcp-agent",
+                        refresh_on_401: bool = False, cidrs=None) -> dict:
+    """Expose one MCP server on the gateway's reverse-proxy listener.
+
+    The client calls ``<mcp_url><path>`` with ITS OWN gateway token; the gateway checks
+    it, replaces it with the upstream's bearer token from the vault, and streams the answer
+    back. The upstream host always comes from this connector, never from the client.
+
+    The gateway carries the traffic and adds the credential. It does not read MCP messages
+    or decide which tools an agent may use -- the dashboard makes no claim that it does.
+    """
+    problem = mcp_schema_problem() or mcp_problem()
+    if problem:
+        raise CredentialGatewayError(problem)
+    target = (host or "").strip().lower()
+    if not _HOST_RE.match(target):
+        raise CredentialGatewayError(f"{host!r} is not a valid host name")
+    public = (path or "").strip().rstrip("/")
+    if not _REVERSE_PATH_RE.match(public) or _has_dot_segment(public):
+        raise CredentialGatewayError(
+            f"path {path!r} must start with / and use letters, digits and . _ ~ - only, with "
+            "no . or .. segment (for example /pathfinder)")
+    upstream = (upstream_path or "").strip().rstrip("/")
+    if not _UPSTREAM_PATH_RE.match(upstream) or _has_dot_segment(upstream):
+        raise CredentialGatewayError(
+            f"upstream path {upstream_path!r} must start with / and be a plain path (for "
+            "example /mcp), or be left blank")
+    clean_caller = _check_name(caller_name, "caller")
+    spec = load_spec(row)
+    if any((c.get("reverse") or {}).get("path") == public for c in spec["connectors"]):
+        raise CredentialGatewayError(f"the path {public} is already exposed; remove it first")
+    name = "mcp-" + re.sub(r"[^a-z0-9]+", "-", public.lower()).strip("-")[:26]
+    if any(c["name"] == name for c in spec["connectors"]):
+        raise CredentialGatewayError(f"a connector named {name} already exists; remove it first")
+    ref = secret_ref(secret_path, system, account, "the MCP access token")
+    minted = None
+    if not any(c["name"] == clean_caller for c in spec["callers"]):
+        minted = add_caller(db, row, name=clean_caller, cidrs=cidrs)
+        spec = load_spec(row)
+    entry = {"name": name, "host": target, "preset": "mcp-gateway", "ref": ref,
+             "inject": {"type": "bearer"}, "callers": [clean_caller],
+             "reverse": {"path": public, "upstream_path": upstream}}
+    if refresh_on_401:
+        entry["refresh_on_401"] = True
+    spec["connectors"].append(entry)
+    _save_spec(db, row, spec)
+    return {"connector": name, "host": target, "caller": clean_caller, "path": public,
+            "token": minted["token"] if minted else None}
 
 
 def _add_secretless_caller(db, row, *, name, auth, extra) -> str:
@@ -986,6 +1129,19 @@ def integration_usage(row: CredentialGateway, integration: str, **p) -> dict:
         proxy = (f"http://{caller}:<caller-token>@{row.proxy_host or '<proxy-host>'}:"
                  f"{row.proxy_port or '3128'}")
         return {"curl": f"curl -x {proxy} http://api.github.com/user", "status": "from-docs"}
+    if integration == "mcp-gateway":
+        base = load_spec(row).get("mcp_url") or "https://<mcp-host>"
+        public = p.get("path") or "/pathfinder"
+        url = f"{base}{public}"
+        who = p.get("caller") or "mcp-agent"
+        return {"url": url, "header": "Authorization: Bearer <caller-token>",
+                "claude": (f"claude mcp add --transport http {who} {url} "
+                           '--header "Authorization: Bearer <caller-token>"'),
+                "note": ("The token is the one issued to THIS client by the gateway; it is "
+                         "checked and replaced, never forwarded. The gateway does not read MCP "
+                         "messages or restrict tools. Behind Azure Container Apps a request "
+                         "ends after about four minutes, so a long stream reconnects."),
+                "status": "from-docs"}
     safe, obj = p.get("safe", "Prod"), p.get("object", "deploy-key")
     query = f"AppID=ci&Safe={safe}&Object={obj}"
     if integration == "github-actions":

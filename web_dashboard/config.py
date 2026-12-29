@@ -893,7 +893,7 @@ class Settings(BaseSettings):
     # Password Safe / Workload Credentials identity below -- deliberately not the
     # dashboard's global bt_* / pscli_* singletons, so it runs least-privilege and a
     # compromised gateway cannot reach what the dashboard itself can.
-    credential_gateway_image_version: str = "26.1.0"   # pinned tag; never :latest
+    credential_gateway_image_version: str = "26.2.0"   # pinned tag; never :latest
     credential_gateway_image_repo: str = "ghcr.io/weaverlab-xyz/credential-gateway"
     credential_gateway_registry_user: str = ""         # blank = the image is public
     credential_gateway_registry_token: str = ""        # ghcr pull token (secret)
@@ -906,6 +906,9 @@ class Settings(BaseSettings):
     credential_gateway_aws_subnet_ids: str = ""        # CSV; blank -> the default VPC's subnets
     credential_gateway_resource_group: str = ""        # blank -> azure_resource_group
     credential_gateway_location: str = ""              # blank -> azure_location
+    credential_gateway_mcp_allowed_origins: str = ""   # CSV browser origins that may call the MCP listener (none by default)
+    credential_gateway_mcp_max_stream_life: str = "1h" # longest one MCP request or stream may last (1m-24h)
+    credential_gateway_mcp_stream_idle_timeout: str = "10m"  # end a stream that moves no bytes (30s-24h; blank = off)
     credential_gateway_min_replicas: int = 1           # autoscaling floor (never below 1)
     credential_gateway_max_replicas: int = 2           # autoscaling ceiling; also written to fleet_size
     credential_gateway_scale_cpu_target: int = 60      # ECS: average CPU % the autoscaler holds

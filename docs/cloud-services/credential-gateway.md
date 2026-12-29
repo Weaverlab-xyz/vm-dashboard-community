@@ -121,6 +121,52 @@ per-Safe rate budget is split across the replicas it can reach.
 Replicas share nothing, so each keeps its own cache. The approvals and role store are in
 memory per replica too, which is why the dashboard does not enable any feature that needs them.
 
+## MCP Gateway
+
+Gateway 26.2.0 added a **reverse proxy** for clients that cannot be pointed at an HTTP proxy.
+An MCP client is given a server URL and a header, and the server it talks to may accept only
+a bearer token. With the reverse proxy the client calls the gateway's URL with **its own
+gateway token**; the gateway checks who it is, takes the MCP server's token from the vault,
+adds it, and streams the answer back. The client never holds the server's token.
+
+The gateway carries the traffic and adds the credential. It does not read MCP messages,
+allow or block tools, or record tool names. Which tools an agent may use is for other
+tools to decide, and this page makes no claim that the gateway does.
+
+On the Credential Gateway page choose **MCP Gateway**, then give:
+
+- the MCP server's **host** (`mcp.example.com`),
+- the **public path** on the gateway (`/pathfinder`), and optionally the **server path**
+  it maps to (`/mcp`),
+- where the server's token lives in the vault, and a **caller** name.
+
+The dashboard mints that caller's token and shows it once. Use one caller per agent, so
+access and audit stay separate. The client's server URL is then the MCP address the page
+shows plus the public path, with the caller's token as its bearer token. The usage text
+gives a ready `claude mcp add` line.
+
+- **A third app.** The reverse proxy is plain HTTP behind the platform's TLS, so it gets its
+  own app or service (`ccgw-mcp`) on every cloud, created when the first MCP server is exposed
+  and removed with the last. It shares the callers, connectors and ingress allow-list with the
+  CCP app.
+- **It needs gateway 26.2.0 or later.** The dashboard refuses to expose an MCP server while the
+  configured image is older, and never renders the `reverse:` block for an older image, because
+  the gateway would refuse to start.
+- **Settings** on the panel: browser origins that may call the listener (none by default; agent
+  clients send no `Origin`, so this only keeps a web page from using a visitor's browser),
+  the longest a request or stream may last (an hour), and an idle timeout (ten minutes, or
+  blank for off). Bad values are refused here, because the gateway would crash-loop on them.
+- **Streams and platform timeouts.** Server-sent events are relayed as they arrive. Azure
+  Container Apps ends an HTTP request after about four minutes, so a long stream there is cut
+  and the client reconnects (MCP clients resume with `Last-Event-ID`). Cloud Run allows an
+  hour, and the ECS load balancer is set to an hour.
+- **Rotating the server's token.** The API accepts `refresh_on_401` on a connector: when the
+  server answers 401 the gateway re-reads the vault and retries once if the value changed.
+  On Password Safe a refresh can check out a fresh release of the account.
+- **Not verified.** It has not been run against a real MCP client or BeyondTrust's Pathfinder
+  MCP gateway, whose endpoint is not published; use the host your site shows. How clients
+  handle a URL, headers and a 403 differs by product.
+
 ## Callers
 
 A caller is a pipeline or script allowed to ask the gateway for a credential. Adding one
@@ -136,7 +182,7 @@ AppID).
 The dashboard ships a short, hand-picked list aimed at building and configuring cloud
 infrastructure. It is deliberately not a browser for the gateway's whole integration
 catalog. Each one is a card on the page with a one-click connect and usage text pointed at
-your instance. All five are written from the vendors' public documentation and none has
+your instance. All six are written from the vendors' public documentation and none has
 been run against a live tenant.
 
 | Integration | Pattern | What it does |
@@ -146,6 +192,7 @@ been run against a live tenant.
 | GitHub Actions | CCP, verified token | a workflow job proves who it is with GitHub OIDC and fetches a credential; no stored secret |
 | Kubernetes pod | CCP, verified token | a pod fetches a credential with a projected service-account token; no stored secret |
 | Ansible | CCP, AppID | `cyberark.pas.cyberark_credential` fetches a credential in a playbook |
+| MCP Gateway | reverse proxy | an MCP client given a URL and a header reaches an MCP server that takes only a bearer token ([below](#mcp-gateway)) |
 
 **Proxy pattern.** The connector adds a caller and a bearer-injecting connector, and a
 script that calls the API through the proxy has the token added on the way out:

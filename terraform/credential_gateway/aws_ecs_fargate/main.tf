@@ -1,11 +1,14 @@
 # Credential Gateway on ECS Fargate.
 #
-# TWO services from one image, as on Azure, because the two front ends are different
-# load balancers:
+# TWO services from one image (THREE once an MCP server is exposed), as on Azure, because
+# the front ends are different load balancers or listeners:
 #   * ccp   -- an Application Load Balancer, HTTPS 443 -> 8443 (the CCP-compatible API;
 #              TLS ends at the ALB, so the gateway runs ccp.insecure_http behind it)
 #   * proxy -- a Network Load Balancer, TCP 3128 -> 3128 (the injecting forward proxy;
 #              INTERNAL unless proxy_external is set, and it must never be internet-facing)
+#   * mcp   -- the SAME Application Load Balancer, HTTPS 8443 -> 8443 (the reverse proxy for
+#              MCP clients that can only be given a URL and a header; only created when
+#              mcp_enabled). The load balancer's idle timeout is raised so a stream survives.
 #
 # Config delivery. ECS cannot mount a secret as a file, but the gateway reads files and
 # refuses literal secrets. So every file is a key of one Secrets Manager secret, injected
@@ -75,6 +78,19 @@ variable "proxy_config" {
   type        = string
   sensitive   = true
   description = "Rendered ccgateway.conf for the proxy service"
+}
+
+variable "mcp_enabled" {
+  type        = bool
+  default     = false
+  description = "Create the third service that serves the gateway's reverse proxy (gateway 26.2.0 or later)"
+}
+
+variable "mcp_config" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Rendered ccgateway.conf for the MCP service"
 }
 
 variable "common_files" {
@@ -175,10 +191,21 @@ locals {
   file_names = sort(nonsensitive(keys(var.common_files)))
   index      = { for i, n in local.file_names : n => "F${i}" }
 
-  apps = {
-    ccp   = { config = var.ccp_config, port = 8443 }
-    proxy = { config = var.proxy_config, port = 3128 }
-  }
+  apps = merge(
+    {
+      ccp   = { config = var.ccp_config, port = 8443 }
+      proxy = { config = var.proxy_config, port = 3128 }
+    },
+    var.mcp_enabled ? { mcp = { config = var.mcp_config, port = 8443 } } : {},
+  )
+
+  target_groups = merge(
+    {
+      ccp   = aws_lb_target_group.ccp.arn
+      proxy = aws_lb_target_group.proxy.arn
+    },
+    var.mcp_enabled ? { mcp = aws_lb_target_group.mcp[0].arn } : {},
+  )
 
   init_script = join("; ", concat(
     ["mkdir -p /cfg"],
@@ -281,6 +308,16 @@ resource "aws_security_group" "alb" {
     protocol    = "tcp"
     cidr_blocks = length(var.ccp_allowed_cidrs) > 0 ? var.ccp_allowed_cidrs : ["0.0.0.0/0"]
   }
+  dynamic "ingress" {
+    for_each = var.mcp_enabled ? [1] : []
+    content {
+      description = "HTTPS to the MCP listener from the allowed callers"
+      from_port   = 8443
+      to_port     = 8443
+      protocol    = "tcp"
+      cidr_blocks = length(var.ccp_allowed_cidrs) > 0 ? var.ccp_allowed_cidrs : ["0.0.0.0/0"]
+    }
+  }
   egress {
     from_port   = 0
     to_port     = 0
@@ -332,6 +369,10 @@ resource "aws_lb" "ccp" {
   security_groups    = [aws_security_group.alb.id]
   subnets            = local.subnet_ids
   tags               = var.tags
+
+  # Server-sent events are idle between notifications. The default 60 seconds would cut a
+  # quiet MCP stream; the gateway's own stream_idle_timeout and max_stream_life are the limits.
+  idle_timeout = 3600
 }
 
 resource "aws_lb" "proxy" {
@@ -391,6 +432,39 @@ resource "aws_lb_listener" "ccp" {
   default_action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.ccp.arn
+  }
+}
+
+resource "aws_lb_target_group" "mcp" {
+  count       = var.mcp_enabled ? 1 : 0
+  name_prefix = "gwm-"
+  port        = 8443
+  protocol    = "HTTP"
+  target_type = "ip"
+  vpc_id      = local.vpc_id
+  tags        = var.tags
+
+  health_check {
+    port    = "8081"
+    path    = "/readyz"
+    matcher = "200"
+  }
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_lb_listener" "mcp" {
+  count             = var.mcp_enabled ? 1 : 0
+  load_balancer_arn = aws_lb.ccp.arn
+  port              = 8443
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = var.certificate_arn
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.mcp[0].arn
   }
 }
 
@@ -505,12 +579,12 @@ resource "aws_ecs_service" "app" {
   }
 
   load_balancer {
-    target_group_arn = each.key == "ccp" ? aws_lb_target_group.ccp.arn : aws_lb_target_group.proxy.arn
+    target_group_arn = local.target_groups[each.key]
     container_name   = "ccgateway"
     container_port   = each.value.port
   }
 
-  depends_on = [aws_lb_listener.ccp, aws_lb_listener.proxy, aws_iam_role_policy.read_secrets]
+  depends_on = [aws_lb_listener.ccp, aws_lb_listener.proxy, aws_lb_listener.mcp, aws_iam_role_policy.read_secrets]
 }
 
 # Target tracking on average CPU, for both services (the proxy sits behind a network load
@@ -554,6 +628,10 @@ output "ccp_url" {
 
 output "proxy_host" {
   value = aws_lb.proxy.dns_name
+}
+
+output "mcp_url" {
+  value = var.mcp_enabled ? "https://${aws_lb.ccp.dns_name}:8443" : ""
 }
 
 output "proxy_port" {

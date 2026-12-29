@@ -219,6 +219,13 @@ function credentialGatewayPage() {
           { key: 'service_account', label: 'Service account (optional)', ph: 'api' },
           { key: 'safe', label: 'Safe', ph: 'Prod' },
           { key: 'object', label: 'Object', ph: 'db-reader' }] },
+      { id: 'mcp-gateway', title: 'MCP Gateway', caller: 'mcp-agent', what: 'the MCP access token',
+        summary: 'An MCP client that can only be given a URL and a header reaches an MCP server that accepts only a bearer token. The client uses its own gateway token; the gateway swaps in the server token from the vault and streams the answer back. It carries the traffic and adds the credential: it does not read MCP messages or restrict tools.',
+        warn: 'Needs gateway 26.2.0 or later, and adds a third app. Not verified against a real MCP client. One caller per agent keeps access and audit separate.',
+        fields: [
+          { key: 'host', label: 'MCP server host', ph: 'mcp.example.com', wide: true },
+          { key: 'path', label: 'Public path on the gateway', ph: '/pathfinder' },
+          { key: 'upstream_path', label: 'Server path (optional)', ph: '/mcp' }] },
       { id: 'ansible', title: 'Ansible', caller: 'ansible', what: 'the credential',
         summary: 'Playbooks fetch a credential with cyberark.pas.cyberark_credential. That module identifies itself by AppID only, which is a label, so a CCP ingress allow-list is required.',
         warn: 'Set the CCP ingress allow-list in Settings to your controller range first, or this is refused.',
