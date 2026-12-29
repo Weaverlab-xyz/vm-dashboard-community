@@ -576,6 +576,115 @@ def test_ecs_scales_on_cpu_and_keeps_its_count_across_applies():
         assert "min_instances must be at least 1" in fh.read()
 
 
+def _mcp_row():
+    row = _Row()
+    row.ccp_url = "https://ccgw-ccp.example.io"
+    return row
+
+
+def test_the_mcp_gateway_needs_a_26_2_image_and_a_known_schema():
+    assert svc.schema_for_version("26.2.0") == "26.2"
+    with _Config(credential_gateway_image_version="26.1.0"):
+        assert "26.2.0 or later" in svc.mcp_schema_problem()
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=_mcp_row(), host="mcp.example.com",
+                 path="/pathfinder", secret_path="a/b")
+    with _Config(credential_gateway_image_version="26.2.0"):
+        assert svc.mcp_schema_problem() is None
+
+
+def test_the_mcp_role_renders_only_the_reverse_listener_and_never_a_secret():
+    with _Config(credential_gateway_image_version="26.2.0",
+                 credential_gateway_mcp_allowed_origins="https://app.example.com"):
+        provider = svc.render_provider()[0]
+        mcp = yaml.safe_load(svc.render_config(_mcp_row(), "mcp", provider))
+        ccp = yaml.safe_load(svc.render_config(_mcp_row(), "ccp", provider))
+    assert "ccp" not in mcp and "proxy" not in mcp and "reverse" not in ccp
+    assert mcp["reverse"] == {"listen": ":8443", "insecure_http": True,
+                              "allowed_origins": ["https://app.example.com"],
+                              "max_stream_life": "1h", "stream_idle_timeout": "10m"}
+    assert _WLC_TOKEN not in yaml.safe_dump(mcp)
+
+
+def test_an_mcp_connector_exposes_a_path_and_the_client_token_is_minted_once():
+    with _Config(credential_gateway_image_version="26.2.0"):
+        row = _mcp_row()
+        out = svc.connect_mcp_gateway(_Db(), row, host="MCP.Example.com", path="/pathfinder/",
+                                      upstream_path="/mcp/", secret_path="prod/pf/token",
+                                      caller_name="research-agent", refresh_on_401=True)
+        assert out["path"] == "/pathfinder" and len(out["token"]) >= 20
+        files = svc.render_files(row)
+        body = yaml.safe_load(files["common_files"][f"conn-{out['connector']}.yaml"])
+        assert body["match"] == {"host": "mcp.example.com"}
+        assert body["reverse"] == {"enabled": True, "path": "/pathfinder", "upstream_path": "/mcp"}
+        assert body["inject"] == {"type": "bearer"} and body["refresh_on_401"] is True
+        assert body["callers"] == ["research-agent"] and files["mcp_config"]
+        second = svc.connect_mcp_gateway(_Db(), row, host="mcp2.example.com", path="/other",
+                                         secret_path="a/b", caller_name="research-agent")
+        assert second["token"] is None          # an existing caller is reused, not re-minted
+
+
+def test_mcp_paths_hosts_and_duplicates_are_refused_before_anything_is_written():
+    with _Config(credential_gateway_image_version="26.2.0"):
+        row = _mcp_row()
+        for bad in ({"path": "pathfinder"}, {"path": "/a/../b"}, {"path": "/"},
+                    {"path": "/ok", "host": "not a host"}, {"path": "/ok", "upstream_path": "/../x"}):
+            kw = {"host": "mcp.example.com", "secret_path": "a/b", **bad}
+            _refused(svc.connect_mcp_gateway, db=_Db(), row=row, **kw)
+        assert svc.load_spec(row)["connectors"] == [] and svc.load_spec(row)["callers"] == []
+        svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf", secret_path="a/b")
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=row, host="x.example.com", path="/pf",
+                 secret_path="a/b", caller_name="other-agent")
+
+
+def test_bad_mcp_settings_are_caught_here_not_by_a_crash_looping_revision():
+    cases = {"credential_gateway_mcp_allowed_origins": "app.example.com",
+             "credential_gateway_mcp_max_stream_life": "10s",
+             "credential_gateway_mcp_stream_idle_timeout": "5s"}
+    for key, value in cases.items():
+        with _Config(credential_gateway_image_version="26.2.0", **{key: value}):
+            assert svc.mcp_problem() and key.split("credential_gateway_")[1] in svc.mcp_problem()
+    with _Config(credential_gateway_image_version="26.2.0",
+                 credential_gateway_mcp_stream_idle_timeout=""):
+        assert svc.mcp_problem() is None                  # blank idle timeout = off
+
+
+def test_mcp_is_sent_to_every_module_only_when_a_connector_exists():
+    for cloud, path in (("azure", _TF), ("aws", _TF_AWS), ("gcp", _TF_GCP)):
+        with open(path, encoding="utf-8") as fh:
+            declared = set(re.findall(r'^variable\s+"([^"]+)"', fh.read(), re.M))
+        with _Config(credential_gateway_image_version="26.2.0", azure_subscription_id="s",
+                     gcp_project_id="p", gcp_region="r", aws_region="us-east-2"):
+            row = _mcp_row()
+            row.cloud = cloud
+            off = svc.tf_variables(row)
+            svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf",
+                                    secret_path="a/b")
+            on = svc.tf_variables(row)
+        assert off["mcp_enabled"] is False and off["mcp_config"] == "", cloud
+        assert on["mcp_enabled"] is True and "reverse" in on["mcp_config"], cloud
+        assert {"mcp_enabled", "mcp_config"} <= declared and set(on) <= declared, cloud
+
+
+def test_the_mcp_listener_is_only_checked_by_connecting_on_cloud_run():
+    """The reverse listener has no /healthz (anything off an exposed path is a 403), so an
+    HTTP probe on it would never pass."""
+    with open(_TF_GCP, encoding="utf-8") as fh:
+        tf = fh.read()
+    assert "tcp_socket" in tf and "each.value.http ? [1] : []" in tf
+
+
+def test_mcp_usage_and_the_listing_carry_the_url_and_no_token():
+    row = _mcp_row()
+    row.spec = '{"mcp_url": "https://ccgw-mcp.example.io"}'
+    for attr in ("image_version", "schema_version", "deploy_job_id", "error", "created_by"):
+        setattr(row, attr, "")
+    row.created_at = row.updated_at = None
+    usage = svc.integration_usage(row, "mcp-gateway", path="/pathfinder", caller="research-agent")
+    assert usage["url"] == "https://ccgw-mcp.example.io/pathfinder" and "<caller-token>" in usage["claude"]
+    assert svc.serialize(row)["mcp_url"] == "https://ccgw-mcp.example.io"
+    assert "mcp-gateway" in svc.INTEGRATIONS
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

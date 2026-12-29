@@ -1,9 +1,11 @@
-# Credential Gateway on Cloud Run -- the CCP API ONLY.
+# Credential Gateway on Cloud Run -- the CCP API, and the MCP reverse proxy when asked.
 #
 # Cloud Run serves HTTP on one port and has no raw-TCP ingress, so the gateway's injecting
-# proxy (3128) cannot be exposed here. This module therefore deploys the CCP front end and
-# nothing else; the dashboard refuses the proxy-pattern integrations (Terraform Cloud,
-# GitHub API) on this cloud rather than deploy something that cannot work.
+# proxy (3128) cannot be exposed here. This module therefore deploys the CCP front end,
+# plus a second service for the reverse proxy (the MCP Gateway, 26.2.0 or later) when
+# mcp_enabled: the reverse proxy is plain HTTP, so unlike the forward proxy it fits. The
+# dashboard refuses the proxy-pattern integrations (Terraform Cloud, GitHub API) on this
+# cloud rather than deploy something that cannot work.
 #
 # Config delivery. The gateway reads ccgateway.conf, one conn-*.yaml per connector and the
 # token files from ONE directory (connectors_dir), but Cloud Run cannot mount two secrets
@@ -74,6 +76,19 @@ variable "ccp_config" {
   description = "Rendered ccgateway.conf"
 }
 
+variable "mcp_enabled" {
+  type        = bool
+  default     = false
+  description = "Create the second service that serves the gateway's reverse proxy (gateway 26.2.0 or later)"
+}
+
+variable "mcp_config" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "Rendered ccgateway.conf for the MCP service"
+}
+
 variable "common_files" {
   type        = map(string)
   sensitive   = true
@@ -134,6 +149,14 @@ locals {
   upstream_path = trimprefix(var.image, "ghcr.io/")
   pull_image    = "${var.region}-docker.pkg.dev/${var.project}/${var.name}-ghcr/${local.upstream_path}"
   files         = merge(var.common_files, { "ccgateway.conf" = var.ccp_config })
+
+  # The CCP service answers GET /healthz on its own listener. The reverse listener serves
+  # nothing but exposed connector paths (anything else is a 403), so the MCP service can
+  # only be checked by connecting. Streams may run as long as the platform allows (an hour).
+  services = merge(
+    { ccp = { http = true, timeout = 300 } },
+    var.mcp_enabled ? { mcp = { http = false, timeout = 3600 } } : {},
+  )
   apis = var.enable_apis ? toset([
     "run.googleapis.com", "secretmanager.googleapis.com", "artifactregistry.googleapis.com",
   ]) : toset([])
@@ -165,6 +188,13 @@ resource "google_secret_manager_secret_version" "file" {
   for_each    = nonsensitive(toset(keys(local.files)))
   secret      = google_secret_manager_secret.files.id
   secret_data = local.files[each.value]
+}
+
+# The MCP service reads the same files, but its ccgateway.conf is a different document.
+resource "google_secret_manager_secret_version" "mcp_config" {
+  count       = var.mcp_enabled ? 1 : 0
+  secret      = google_secret_manager_secret.files.id
+  secret_data = var.mcp_config
 }
 
 resource "google_secret_manager_secret_iam_member" "read" {
@@ -220,8 +250,9 @@ resource "google_artifact_registry_repository" "ghcr" {
 
 # ── The service ─────────────────────────────────────────────────────────────
 
-resource "google_cloud_run_v2_service" "ccp" {
-  name                = "${var.name}-ccp"
+resource "google_cloud_run_v2_service" "svc" {
+  for_each            = local.services
+  name                = "${var.name}-${each.key}"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
@@ -229,6 +260,7 @@ resource "google_cloud_run_v2_service" "ccp" {
 
   template {
     service_account = google_service_account.run.email
+    timeout         = "${each.value.timeout}s"
 
     scaling {
       min_instance_count = var.min_instances
@@ -243,11 +275,16 @@ resource "google_cloud_run_v2_service" "ccp" {
         secret       = google_secret_manager_secret.files.secret_id
         default_mode = 292 # 0444
         dynamic "items" {
-          for_each = google_secret_manager_secret_version.file
+          for_each = { for k, v in google_secret_manager_secret_version.file : k => v if k != "ccgateway.conf" }
           content {
             path    = items.key
             version = items.value.version
           }
+        }
+        # ccgateway.conf is the one file that differs between the two services.
+        items {
+          path    = "ccgateway.conf"
+          version = each.key == "ccp" ? google_secret_manager_secret_version.file["ccgateway.conf"].version : try(google_secret_manager_secret_version.mcp_config[0].version, "")
         }
       }
     }
@@ -293,20 +330,36 @@ resource "google_cloud_run_v2_service" "ccp" {
 
       # Cloud Run can only probe the serving port, not the ops listener on 8081. The
       # gateway answers GET /healthz on the CCP port, which is its documented liveness check.
-      startup_probe {
-        http_get {
-          path = "/healthz"
-          port = 8443
+      dynamic "startup_probe" {
+        for_each = each.value.http ? [1] : []
+        content {
+          http_get {
+            path = "/healthz"
+            port = 8443
+          }
+          period_seconds    = 3
+          failure_threshold = 20
         }
-        period_seconds    = 3
-        failure_threshold = 20
       }
-      liveness_probe {
-        http_get {
-          path = "/healthz"
-          port = 8443
+      dynamic "liveness_probe" {
+        for_each = each.value.http ? [1] : []
+        content {
+          http_get {
+            path = "/healthz"
+            port = 8443
+          }
+          period_seconds = 30
         }
-        period_seconds = 30
+      }
+      dynamic "startup_probe" {
+        for_each = each.value.http ? [] : [1]
+        content {
+          tcp_socket {
+            port = 8443
+          }
+          period_seconds    = 3
+          failure_threshold = 20
+        }
       }
     }
   }
@@ -318,19 +371,23 @@ resource "google_cloud_run_v2_service" "ccp" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "public" {
-  count    = var.allow_unauthenticated ? 1 : 0
-  name     = google_cloud_run_v2_service.ccp.name
+  for_each = var.allow_unauthenticated ? local.services : {}
+  name     = google_cloud_run_v2_service.svc[each.key].name
   location = var.region
   role     = "roles/run.invoker"
   member   = "allUsers"
 }
 
 output "resource_id" {
-  value = google_cloud_run_v2_service.ccp.id
+  value = google_cloud_run_v2_service.svc["ccp"].id
 }
 
 output "ccp_url" {
-  value = google_cloud_run_v2_service.ccp.uri
+  value = google_cloud_run_v2_service.svc["ccp"].uri
+}
+
+output "mcp_url" {
+  value = var.mcp_enabled ? google_cloud_run_v2_service.svc["mcp"].uri : ""
 }
 
 # No proxy on Cloud Run; empty so the dashboard's row shows none.

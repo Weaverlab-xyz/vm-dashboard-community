@@ -32,6 +32,7 @@ class _Row:
     ccp_url = "https://ccgw-ccp.example.io"
     proxy_host = "ccgw-proxy.internal.example"
     proxy_port = "3128"
+    spec = None
 
 
 class _Stubbed:
@@ -160,7 +161,7 @@ def test_each_integration_endpoint_connects_and_queues_an_apply():
     result = {"caller": "c", "safe": "Prod", "object": "k", "app_id": "ansible"}
     with _Stubbed() as ctx:
         names = ("connect_github", "connect_github_actions", "connect_kubernetes",
-                 "connect_ansible")
+                 "connect_ansible", "connect_mcp_gateway")
         saved = {n: getattr(svc, n) for n in names}
         for n in names:
             setattr(svc, n, lambda *a, **kw: dict(result))
@@ -178,6 +179,9 @@ def test_each_integration_endpoint_connects_and_queues_an_apply():
                 lambda: api.connect_ansible(
                     api.AnsibleRequest(app_id="ansible", safe="Prod", object="k", **ref),
                     db=None, user=_User()),
+                lambda: api.connect_mcp_gateway(
+                    api.McpGatewayRequest(host="mcp.example.com", path="/pf", **ref),
+                    db=None, user=_User()),
             ]
             for call in calls:
                 out = call()
@@ -185,7 +189,7 @@ def test_each_integration_endpoint_connects_and_queues_an_apply():
         finally:
             for n, fn in saved.items():
                 setattr(svc, n, fn)
-    assert len(ctx.calls) == 4
+    assert len(ctx.calls) == 5
 
 
 def test_the_integration_list_and_usage_endpoints():
@@ -196,6 +200,8 @@ def test_the_integration_list_and_usage_endpoints():
         out = api.integration_usage("ansible", db=None, user=_User())
         assert "cyberark.pas.cyberark_credential" in out["snippet"]
         assert api.terraform_cloud_usage(db=None, user=_User())["status"] == "from-docs"
+        mcp = api.integration_usage("mcp-gateway", path="/pf", db=None, user=_User())
+        assert mcp["url"].endswith("/pf") and "<caller-token>" in mcp["header"]
 
 
 if __name__ == "__main__":

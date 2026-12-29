@@ -213,6 +213,14 @@ class KubernetesRequest(_Ref):
     caller_name: str = "k8s-pods"
 
 
+class McpGatewayRequest(_Ref):
+    host: str                      # the MCP server's host, e.g. mcp.example.com
+    path: str                      # the public path on the gateway, e.g. /pathfinder
+    upstream_path: str = ""        # prefix added on the way to the server, e.g. /mcp
+    caller_name: str = "mcp-agent"
+    refresh_on_401: bool = False
+
+
 class AnsibleRequest(_Ref):
     app_id: str
     safe: str
@@ -236,7 +244,7 @@ def _connect(db, user, fn, usage_name, **kwargs):
         raise _bad(exc)
     usage = svc.integration_usage(row, usage_name, caller=result.get("caller", ""),
                                   safe=result.get("safe", ""), object=result.get("object", ""),
-                                  app_id=result.get("app_id", ""))
+                                  app_id=result.get("app_id", ""), path=result.get("path", ""))
     return {**result, "job_id": applied["job_id"], "usage": usage}
 
 
@@ -269,6 +277,16 @@ def connect_kubernetes(body: KubernetesRequest, db: Session = Depends(get_db),
                     system=body.system, account=body.account, caller_name=body.caller_name)
 
 
+@router.post("/integrations/mcp-gateway")
+def connect_mcp_gateway(body: McpGatewayRequest, db: Session = Depends(get_db),
+                        user: User = Depends(require_admin)):
+    _require_enabled()
+    return _connect(db, user, svc.connect_mcp_gateway, "mcp-gateway", host=body.host,
+                    path=body.path, upstream_path=body.upstream_path,
+                    secret_path=body.secret_path, system=body.system, account=body.account,
+                    caller_name=body.caller_name, refresh_on_401=body.refresh_on_401)
+
+
 @router.post("/integrations/ansible")
 def connect_ansible(body: AnsibleRequest, db: Session = Depends(get_db),
                     user: User = Depends(require_admin)):
@@ -293,14 +311,14 @@ def remove_account(name: str, db: Session = Depends(get_db),
 
 @router.get("/usage/{integration}")
 def integration_usage(integration: str, safe: str = "Prod", object: str = "deploy-key",
-                      app_id: str = "ansible", caller: str = "",
+                      app_id: str = "ansible", caller: str = "", path: str = "",
                       db: Session = Depends(get_db),
                       user: User = Depends(require_permission("cloud_function", "read"))):
     """Usage text pointed at this instance. Never contains a token -- a placeholder."""
     _require_enabled()
     if integration not in svc.INTEGRATIONS:
         raise HTTPException(status_code=404, detail="unknown integration")
-    kwargs = {"safe": safe, "object": object, "app_id": app_id}
+    kwargs = {"safe": safe, "object": object, "app_id": app_id, "path": path}
     if caller:
         kwargs["caller"] = caller
     try:
