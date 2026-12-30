@@ -152,6 +152,11 @@
               <span>OIDC identity token <span class="text-xs text-green-700 font-medium">(recommended)</span>
                 <span class="block text-[11px] text-gray-400">The client gets a short-lived token from your identity provider. The gateway checks its signature, audience, expiry and who it names, so there is no long-lived secret to store, leak or rotate.</span></span>
             </label>
+            <label class="flex items-start gap-2 text-sm text-gray-700 mb-2">
+              <input type="radio" value="spiffe" x-model="form.auth" class="mt-1">
+              <span>SPIFFE / SPIRE (JWT-SVID)
+                <span class="block text-[11px] text-gray-400">The workload gets a JWT-SVID from its local SPIRE agent. The gateway accepts only the SPIFFE IDs you list, in one trust domain. Nothing long-lived is issued.</span></span>
+            </label>
             <label class="flex items-start gap-2 text-sm text-gray-700">
               <input type="radio" value="token" x-model="form.auth" class="mt-1">
               <span>Shared token
@@ -160,7 +165,7 @@
           </div>
         </template>
         <template x-for="f in current().fields" :key="f.key">
-          <div x-show="!f.when || form.auth === f.when" :class="f.wide ? 'sm:col-span-2' : ''">
+          <div x-show="!f.when || [].concat(f.when).includes(form.auth)" :class="f.wide ? 'sm:col-span-2' : ''">
             <label class="block text-xs text-gray-500 mb-1" x-text="f.label"></label>
             <input type="text" x-model="form[f.key]" :placeholder="f.ph"
                    class="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm font-mono">
@@ -248,13 +253,29 @@ function credentialGatewayPage() {
           { key: 'host', label: 'MCP server host', ph: 'mcp.example.com', wide: true },
           { key: 'path', label: 'Public path on the gateway', ph: '/pathfinder' },
           { key: 'upstream_path', label: 'Server path (optional)', ph: '/mcp' },
-          { key: 'issuer', when: 'oidc', wide: true, label: 'Issuer URL, exactly as in the token (iss)', ph: 'https://login.microsoftonline.com/<tenant>/v2.0' },
-          { key: 'audience', when: 'oidc', label: 'Audience (aud)', ph: 'ccgateway' },
+          { key: 'issuer', when: ['oidc', 'spiffe'], wide: true, label: 'Issuer URL, exactly as in the token (iss). For SPIRE, its OIDC discovery provider', ph: 'https://login.microsoftonline.com/<tenant>/v2.0' },
+          { key: 'audience', when: ['oidc', 'spiffe'], label: 'Audience (aud)', ph: 'ccgateway' },
+          { key: 'trust_domain', when: 'spiffe', label: 'SPIFFE trust domain', ph: 'example.org' },
+          { key: 'spiffe_id', when: 'spiffe', label: 'SPIFFE ID, exact, comma separated', ph: 'spiffe://example.org/agents/planner' },
+          { key: 'spiffe_prefix', when: 'spiffe', label: 'SPIFFE ID prefix (ends in /)', ph: 'spiffe://example.org/agents/' },
+          { key: 'jwks_url', when: 'spiffe', wide: true, label: 'Key set URL (optional, if the discovery provider is not reachable as the issuer)', ph: 'https://spire-oidc.example.org/keys' },
           { key: 'subject', when: 'oidc', label: 'Subject (sub), exact, comma separated', ph: 'agent-1' },
           { key: 'subject_prefix', when: 'oidc', label: 'Subject prefix (instead of, or as well)', ph: 'spiffe://example.org/agents/' },
           { key: 'claim', when: 'oidc', label: 'Claim rule (name=value), e.g. a stable object id', ph: 'oid=00000000-0000-0000-0000-000000000000' },
           { key: 'groups', when: 'oidc', wide: true, label: 'Groups, any of, comma separated (Entra: group object ids; Okta: names). Needs gateway 26.4.0 or later', ph: 'a1b2c3d4-0000-0000-0000-000000000000, e5f6a7b8-0000-0000-0000-000000000000' }],
         defaults: { auth: 'oidc' } },
+      { id: 'spiffe', title: 'SPIFFE / SPIRE workload', caller: 'spiffe-workloads', what: 'the credential',
+        summary: 'A workload proves who it is with a SPIRE JWT-SVID and fetches a credential. No stored secret. Give a SPIFFE ID or a prefix: a trust domain alone is refused.',
+        warn: 'The gateway must reach the SPIRE OIDC discovery provider (or the key set URL). Not run against a real SPIRE server.',
+        fields: [
+          { key: 'issuer', label: 'Issuer URL: the SPIRE OIDC discovery provider, as in the token (iss)', ph: 'https://oidc.example.org', wide: true },
+          { key: 'trust_domain', label: 'Trust domain', ph: 'example.org' },
+          { key: 'audience', label: 'Audience (aud)', ph: 'ccgateway' },
+          { key: 'spiffe_id', label: 'SPIFFE ID, exact, comma separated', ph: 'spiffe://example.org/ci/deploy' },
+          { key: 'spiffe_prefix', label: 'SPIFFE ID prefix (ends in /)', ph: 'spiffe://example.org/ci/' },
+          { key: 'jwks_url', label: 'Key set URL (optional)', ph: 'https://oidc.example.org/keys', wide: true },
+          { key: 'safe', label: 'Safe', ph: 'Prod' },
+          { key: 'object', label: 'Object', ph: 'deploy-key' }] },
       { id: 'ansible', title: 'Ansible', caller: 'ansible', what: 'the credential',
         summary: 'Playbooks fetch a credential with cyberark.pas.cyberark_credential. That module identifies itself by AppID only, which is a label, so a CCP ingress allow-list is required.',
         warn: 'Set the CCP ingress allow-list in Settings to your controller range first, or this is refused.',
