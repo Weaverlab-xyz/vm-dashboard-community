@@ -23,7 +23,7 @@ import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
@@ -368,6 +368,45 @@ def test_off_means_no_vault_issuer():
         assert leases.issuer_for("gcp") == ""
     finally:
         _uninstall()
+
+
+def _wait_while_another_process_mints(cloud, published_after):
+    """Hold the claim elsewhere and publish after ``published_after`` simulated seconds."""
+    _clear_rows()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    db = SessionLocal()
+    try:
+        db.add(WorkloadCredentialLease(cloud=cloud, purpose="provision",
+                                       claim_owner="other", claim_until=now + timedelta(seconds=60)))
+        db.commit()
+    finally:
+        db.close()
+    clock = [0.0]
+
+    class _Clock:
+        @staticmethod
+        def monotonic():
+            return clock[0]
+
+        @staticmethod
+        def sleep(_seconds):
+            clock[0] += 1.0
+            if clock[0] == published_after:
+                leases._record_success(cloud, "provision", {
+                    "values": {"client_id": "theirs"}, "lease_id": "L",
+                    "expires_at": now + timedelta(hours=1)})
+
+    real, leases.time = leases.time, _Clock
+    try:
+        return leases._wait_for_winner(cloud, "provision")[0]
+    finally:
+        leases.time = real
+        _clear_rows()
+
+
+def test_an_azure_waiter_outlasts_the_winners_wait_on_entra():
+    assert _wait_while_another_process_mints("azure", 20) == {"client_id": "theirs"}
+    assert _wait_while_another_process_mints("aws", 20) is None
 
 
 if __name__ == "__main__":
