@@ -893,7 +893,7 @@ class Settings(BaseSettings):
     # Password Safe / Workload Credentials identity below -- deliberately not the
     # dashboard's global bt_* / pscli_* singletons, so it runs least-privilege and a
     # compromised gateway cannot reach what the dashboard itself can.
-    credential_gateway_image_version: str = "26.3.0"   # pinned tag; never :latest
+    credential_gateway_image_version: str = "26.4.0"   # pinned tag; never :latest
     credential_gateway_image_repo: str = "ghcr.io/weaverlab-xyz/credential-gateway"
     credential_gateway_registry_user: str = ""         # blank = the image is public
     credential_gateway_registry_token: str = ""        # ghcr pull token (secret)

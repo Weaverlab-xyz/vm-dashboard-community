@@ -2289,7 +2289,7 @@ class CredentialGatewayFeatureConfig(BaseModel):
     least-privilege. Three of these are secrets: the ghcr pull token, the WLC token and
     the Password Safe API key (see secret_hygiene.SECRET_KEYS)."""
     enabled: bool = False
-    credential_gateway_image_version: str = "26.3.0"
+    credential_gateway_image_version: str = "26.4.0"
     credential_gateway_image_repo: str = "ghcr.io/weaverlab-xyz/credential-gateway"
     credential_gateway_registry_user: str = ""
     credential_gateway_registry_token: str = ""
