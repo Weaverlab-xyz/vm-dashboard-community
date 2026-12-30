@@ -170,6 +170,24 @@ JWT-SVID service) as its bearer token, in the `Authorization` header.
 - Reusing a caller name for a second MCP server is allowed only with identical sign-in
   settings, so one agent can reach several servers without its rule being changed silently.
 
+**SPIFFE / SPIRE.** A workload that holds a SPIRE JWT-SVID can sign in with it: choose
+**SPIFFE / SPIRE** on the card. A JWT-SVID is an identity token whose subject is the workload's
+SPIFFE ID, so this is the OIDC sign-in with SPIFFE-shaped rules.
+
+- The **issuer** is the SPIRE OIDC discovery provider's URL as it appears in the token's `iss`.
+  The gateway fetches the signing keys from it. If the provider is not reachable under that
+  name, give a **key set URL** as well.
+- Give a **trust domain** and then an exact **SPIFFE ID** or a **prefix**. Every rule must sit
+  in that trust domain. A prefix must end in `/`, so `spiffe://example.org/agents/` cannot match
+  `spiffe://example.org/agents-admin/...`, and a trust domain on its own is refused, because it
+  would let every workload in the domain use the server's credential.
+- The workload fetches a token for the **audience** you set (default `ccgateway`) from its local
+  SPIRE agent (`spire-agent api fetch jwt -audience ccgateway`) and sends it as the bearer token.
+  A JWT-SVID is short-lived, so it must fetch a fresh one before it expires.
+- Client-certificate (X.509-SVID) sign-in is not offered: the gateway sits behind platform
+  ingress that ends TLS, so a client certificate cannot reach it.
+- Not run against a real SPIRE server.
+
 **Shared token (fallback).** For a client that cannot obtain an identity token, the dashboard
 mints a 256-bit token and shows it once. Whoever holds it is that caller until it is rotated,
 and a leaked token works from anywhere the ingress allows. Use OIDC wherever the client can.
@@ -243,6 +261,7 @@ been run against a live tenant.
 | GitHub API | proxy | API-token injection for `api.github.com`, for automation that opens PRs on infrastructure repositories |
 | GitHub Actions | CCP, verified token | a workflow job proves who it is with GitHub OIDC and fetches a credential; no stored secret |
 | Kubernetes pod | CCP, verified token | a pod fetches a credential with a projected service-account token; no stored secret |
+| SPIFFE / SPIRE workload | CCP, verified token | a workload fetches a credential with a SPIRE JWT-SVID; no stored secret. Needs a SPIFFE ID or prefix, never a bare trust domain |
 | Ansible | CCP, AppID | `cyberark.pas.cyberark_credential` fetches a credential in a playbook |
 | MCP Gateway | reverse proxy | an MCP client given a URL and a header reaches an MCP server that takes only a bearer token ([below](#mcp-gateway)) |
 
