@@ -230,6 +230,7 @@ class McpGatewayRequest(_Ref):
     subject: str = ""
     subject_prefix: str = ""
     claim: str = ""                # one exact claim rule, name=value
+    groups: str = ""               # group names or ids, comma separated, any of (gateway 26.4)
 
 
 class AnsibleRequest(_Ref):
@@ -301,7 +302,7 @@ def connect_mcp_gateway(body: McpGatewayRequest, db: Session = Depends(get_db),
                     caller_name=body.caller_name, refresh_on_401=body.refresh_on_401,
                     auth=body.auth, issuer=body.issuer, audience=body.audience,
                     subject=body.subject, subject_prefix=body.subject_prefix,
-                    claim=body.claim)
+                    claim=body.claim, groups=body.groups)
 
 
 @router.post("/integrations/ansible")

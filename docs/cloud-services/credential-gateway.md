@@ -163,6 +163,16 @@ JWT-SVID service) as its bearer token, in the `Authorization` header.
 - Type the **issuer exactly as it appears in the token's `iss` claim**. It is compared as a
   string, so a trailing slash matters (Auth0 has one, Entra does not). On Entra prefer a
   claim rule on `oid` over the subject: `sub` is different for every application.
+- **Groups.** To let in the members of particular groups, list them in **Groups** (any of,
+  comma separated): on Entra the group **object ids**, on Okta the group **names**. It matches
+  a token whose `groups` claim contains one of them, and it can stand alone or be combined
+  with a subject or claim rule, in which case every rule must match. This needs **gateway
+  26.4.0 or later**: an older image reads a claim as one string, so it would never match an
+  array and would refuse everyone. The dashboard refuses it for an older image. The IdP has to
+  put the claim in the token first (on Entra, add the `groups` claim to the application's token
+  configuration). Entra leaves `groups` out of the token for a user in more than about 200
+  groups (a "group overage"), and that user is then refused; for a large directory use app
+  roles or an assignment requirement instead. Not tried against a real tenant.
 - The token is short-lived, so the client must fetch a fresh one before it expires. A header
   typed once into a client goes stale; use a client or helper that refreshes it.
 - The gateway has to reach the issuer's discovery document over the internet. A private
