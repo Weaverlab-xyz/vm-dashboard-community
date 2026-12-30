@@ -785,6 +785,8 @@ def test_the_oidc_usage_text_recommends_it_and_never_shows_a_token():
 def test_the_26_3_image_is_accepted_and_still_renders_the_mcp_listener():
     assert svc.schema_for_version("26.3.0") == "26.3"
     assert svc.schema_for_version("26.4.0") == "26.4"
+    from web_dashboard.config import Settings          # the shipped default must be a taught line
+    assert svc.schema_problem(Settings.model_fields["credential_gateway_image_version"].default) is None
     assert svc.schema_problem("26.5.0")             # a line this renderer was never taught
     with _Config(credential_gateway_image_version="26.3.0"):
         assert svc.mcp_schema_problem() is None
