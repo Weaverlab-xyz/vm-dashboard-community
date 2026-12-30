@@ -161,7 +161,7 @@ def test_each_integration_endpoint_connects_and_queues_an_apply():
     result = {"caller": "c", "safe": "Prod", "object": "k", "app_id": "ansible"}
     with _Stubbed() as ctx:
         names = ("connect_github", "connect_github_actions", "connect_kubernetes",
-                 "connect_ansible", "connect_mcp_gateway")
+                 "connect_ansible", "connect_mcp_gateway", "connect_spiffe")
         saved = {n: getattr(svc, n) for n in names}
         for n in names:
             setattr(svc, n, lambda *a, **kw: dict(result))
@@ -182,6 +182,11 @@ def test_each_integration_endpoint_connects_and_queues_an_apply():
                 lambda: api.connect_mcp_gateway(
                     api.McpGatewayRequest(host="mcp.example.com", path="/pf", **ref),
                     db=None, user=_User()),
+                lambda: api.connect_spiffe(
+                    api.SpiffeRequest(issuer="https://oidc.example.org", trust_domain="example.org",
+                                      spiffe_prefix="spiffe://example.org/ci/", safe="Prod",
+                                      object="k", **ref),
+                    db=None, user=_User()),
             ]
             for call in calls:
                 out = call()
@@ -189,7 +194,7 @@ def test_each_integration_endpoint_connects_and_queues_an_apply():
         finally:
             for n, fn in saved.items():
                 setattr(svc, n, fn)
-    assert len(ctx.calls) == 5
+    assert len(ctx.calls) == 6
 
 
 def test_the_integration_list_and_usage_endpoints():

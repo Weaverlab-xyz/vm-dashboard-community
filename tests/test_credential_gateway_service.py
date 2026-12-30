@@ -794,6 +794,83 @@ def test_the_26_3_image_is_accepted_and_still_renders_the_mcp_listener():
     assert mcp["reverse"]["listen"] == ":8443" and "oauth" not in mcp["reverse"]
 
 
+_SPIRE = "https://oidc.example.org"
+
+
+def test_a_spiffe_rule_must_name_who_inside_one_trust_domain():
+    ok = svc.spiffe_caller_block(_SPIRE, "Example.Org", spiffe_prefix="spiffe://example.org/agents/")
+    assert ok == {"issuer": _SPIRE, "audience": "ccgateway",
+                  "subject_prefix": ["spiffe://example.org/agents/"]}
+    both = svc.spiffe_caller_block(_SPIRE, "example.org", "api://gw",
+                                   "spiffe://example.org/a/b, spiffe://example.org/c",
+                                   jwks_url="https://oidc.example.org/keys")
+    assert both["subject"] == ["spiffe://example.org/a/b", "spiffe://example.org/c"]
+    assert both["audience"] == "api://gw" and both["jwks_url"] == "https://oidc.example.org/keys"
+    for bad in ({"trust_domain": "not a domain"}, {"trust_domain": ""},
+                {"spiffe_prefix": ""},                                    # no rule at all
+                {"spiffe_prefix": "spiffe://example.org/"},               # the whole domain
+                {"spiffe_prefix": "spiffe://example.org/agents"},         # no trailing /
+                {"spiffe_prefix": "spiffe://other.org/agents/"},          # another domain
+                {"spiffe_prefix": "spiffe://example.org/*/"},
+                {"spiffe_id": "spiffe://example.org/", "spiffe_prefix": ""},
+                {"spiffe_id": "spiffe://example.org/a/", "spiffe_prefix": ""},
+                {"spiffe_id": "spiffe://other.org/a", "spiffe_prefix": ""},
+                {"jwks_url": "http://oidc.example.org/keys"},
+                {"issuer": "http://oidc.example.org"}):
+        kw = {"issuer": _SPIRE, "trust_domain": "example.org",
+              "spiffe_prefix": "spiffe://example.org/agents/", **bad}
+        try:
+            svc.spiffe_caller_block(**kw)
+        except svc.CredentialGatewayError:
+            continue
+        raise AssertionError(f"accepted {bad}")
+
+
+def test_an_mcp_server_can_sign_in_with_a_spire_jwt_svid_and_mints_no_secret():
+    with _Config(credential_gateway_image_version="26.2.0"):
+        row = _mcp_row()
+        out = svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf",
+                                      secret_path="a/b", caller_name="planner", auth="spiffe",
+                                      issuer=_SPIRE, trust_domain="example.org",
+                                      spiffe_id="spiffe://example.org/agents/planner")
+        assert out["token"] is None and out["auth"] == "spiffe" and out["issuer"] == _SPIRE
+        caller = next(c for c in svc.load_spec(row)["callers"] if c["name"] == "planner")
+        assert caller["auth"] == "jwt"
+        assert caller["jwt"]["subject"] == ["spiffe://example.org/agents/planner"]
+        rendered = yaml.safe_load(svc.render_config(row, "mcp", svc.render_provider()[0]))
+        assert next(c for c in rendered["callers"] if c["name"] == "planner") == \
+            {"name": "planner", "jwt": caller["jwt"]}
+        # a second server may reuse it with the same rules, never with different ones
+        svc.connect_mcp_gateway(_Db(), row, host="mcp2.example.com", path="/two", secret_path="a/b",
+                                caller_name="planner", auth="spiffe", issuer=_SPIRE,
+                                trust_domain="example.org",
+                                spiffe_id="spiffe://example.org/agents/planner")
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=row, host="mcp3.example.com", path="/three",
+                 secret_path="a/b", caller_name="planner", auth="spiffe", issuer=_SPIRE,
+                 trust_domain="example.org", spiffe_id="spiffe://example.org/agents/other")
+        usage = svc.integration_usage(row, "mcp-gateway", path="/pf", caller="planner",
+                                      auth="spiffe", audience="ccgateway")
+        assert "<jwt-svid>" in usage["header"] and "spire-agent api fetch jwt" in usage["note"]
+
+
+def test_the_spiffe_ccp_integration_adds_a_secretless_caller_and_an_account():
+    with _Config():
+        row = _mcp_row()
+        out = svc.connect_spiffe(_Db(), row, issuer=_SPIRE, trust_domain="example.org",
+                                 spiffe_prefix="spiffe://example.org/ci/", safe="Prod", obj="deploy-key",
+                                 secret_path="a/b")
+        spec = svc.load_spec(row)
+        caller = next(c for c in spec["callers"] if c["name"] == "spiffe-workloads")
+        assert caller["auth"] == "jwt" and caller["jwt"]["subject_prefix"] == ["spiffe://example.org/ci/"]
+        assert out["subject"] == "spiffe://example.org/ci/"
+        assert spec["accounts"][0]["safe"] == "Prod" and spec["accounts"][0]["callers"] == ["spiffe-workloads"]
+        assert "spiffe" in svc.INTEGRATIONS
+        snippet = svc.integration_usage(row, "spiffe", audience="ccgateway")["snippet"]
+        assert "spire-agent api fetch jwt" in snippet and "Bearer $TOKEN" in snippet
+        _refused(svc.connect_spiffe, db=_Db(), row=_mcp_row(), issuer=_SPIRE, trust_domain="example.org",
+                 safe="Prod", obj="k", secret_path="a/b")          # no rule: refused before any write
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

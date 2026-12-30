@@ -230,6 +230,23 @@ class McpGatewayRequest(_Ref):
     subject: str = ""
     subject_prefix: str = ""
     claim: str = ""                # one exact claim rule, name=value
+    # auth="spiffe": a SPIRE JWT-SVID. issuer is the SPIRE OIDC discovery provider's URL.
+    trust_domain: str = ""
+    spiffe_id: str = ""
+    spiffe_prefix: str = ""
+    jwks_url: str = ""
+
+
+class SpiffeRequest(_Ref):
+    issuer: str                    # the SPIRE OIDC discovery provider, as in the token's iss
+    trust_domain: str
+    audience: str = ""
+    spiffe_id: str = ""
+    spiffe_prefix: str = ""
+    jwks_url: str = ""
+    safe: str
+    object: str
+    caller_name: str = "spiffe-workloads"
 
 
 class AnsibleRequest(_Ref):
@@ -258,7 +275,9 @@ def _connect(db, user, fn, usage_name, **kwargs):
                                   app_id=result.get("app_id", ""), path=result.get("path", ""),
                                   **({"auth": result.get("auth", "oidc"), "issuer": result.get("issuer", ""),
                                       "audience": result.get("audience", "")}
-                                     if usage_name == "mcp-gateway" else {}))
+                                     if usage_name == "mcp-gateway" else {}),
+                                  **({"audience": result.get("audience", "")}
+                                     if usage_name == "spiffe" else {}))
     return {**result, "job_id": applied["job_id"], "usage": usage}
 
 
@@ -301,7 +320,21 @@ def connect_mcp_gateway(body: McpGatewayRequest, db: Session = Depends(get_db),
                     caller_name=body.caller_name, refresh_on_401=body.refresh_on_401,
                     auth=body.auth, issuer=body.issuer, audience=body.audience,
                     subject=body.subject, subject_prefix=body.subject_prefix,
-                    claim=body.claim)
+                    claim=body.claim, trust_domain=body.trust_domain,
+                    spiffe_id=body.spiffe_id, spiffe_prefix=body.spiffe_prefix,
+                    jwks_url=body.jwks_url)
+
+
+@router.post("/integrations/spiffe")
+def connect_spiffe(body: SpiffeRequest, db: Session = Depends(get_db),
+                   user: User = Depends(require_admin)):
+    _require_enabled()
+    return _connect(db, user, svc.connect_spiffe, "spiffe", issuer=body.issuer,
+                    trust_domain=body.trust_domain, audience=body.audience,
+                    spiffe_id=body.spiffe_id, spiffe_prefix=body.spiffe_prefix,
+                    jwks_url=body.jwks_url, safe=body.safe, obj=body.object,
+                    secret_path=body.secret_path, system=body.system, account=body.account,
+                    caller_name=body.caller_name)
 
 
 @router.post("/integrations/ansible")

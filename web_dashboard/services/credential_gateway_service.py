@@ -937,6 +937,9 @@ INTEGRATIONS = {
     "kubernetes": {
         "title": "Kubernetes pod", "pattern": "ccp", "status": "from-docs",
         "summary": "A pod proves who it is with a projected service-account token and fetches a credential."},
+    "spiffe": {
+        "title": "SPIFFE / SPIRE workload", "pattern": "ccp", "status": "from-docs",
+        "summary": "A workload proves who it is with a SPIRE JWT-SVID and fetches a credential. No stored secret."},
     "mcp-gateway": {
         "title": "MCP Gateway", "pattern": "reverse", "status": "from-docs",
         "summary": "An MCP client given a URL and a header reaches an MCP server that takes only a bearer token, without holding that token."},
@@ -954,6 +957,49 @@ GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 OIDC_AUDIENCE = "ccgateway"
 
 
+def spiffe_caller_block(issuer: str, trust_domain: str, audience: str = "", spiffe_id="",
+                        spiffe_prefix="", jwks_url: str = "") -> dict:
+    """The ``jwt:`` block for a workload that signs in with a SPIRE JWT-SVID.
+
+    A JWT-SVID is an identity token whose ``sub`` is the workload's SPIFFE ID, so this is the
+    OIDC caller with SPIFFE-shaped rules. The issuer is the SPIRE OIDC discovery provider's
+    URL as it appears in the token's ``iss``; the gateway fetches the signing keys from there,
+    or from ``jwks_url`` when the provider is not reachable under that name.
+
+    Every rule must sit inside ONE trust domain. A prefix must end in ``/`` so
+    ``spiffe://td/agents/`` cannot match ``spiffe://td/agents-admin/...``, and a prefix that is
+    only the trust-domain root is refused: that would let every workload in the domain in.
+    """
+    td = (trust_domain or "").strip().lower()
+    if not _TRUST_DOMAIN_RE.match(td):
+        raise CredentialGatewayError(
+            f"trust domain {trust_domain!r} must be a DNS-style name such as example.org")
+    root = f"spiffe://{td}/"
+    ids = _split_rules(spiffe_id, "SPIFFE ID")
+    prefixes = _split_rules(spiffe_prefix, "SPIFFE ID prefix")
+    for sid in ids:
+        if not sid.startswith(root) or len(sid) == len(root) or sid.endswith("/"):
+            raise CredentialGatewayError(
+                f"SPIFFE ID {sid!r} must look like {root}workload and sit in the trust domain")
+    for pre in prefixes:
+        if not pre.startswith(root) or not pre.endswith("/") or pre == root:
+            raise CredentialGatewayError(
+                f"SPIFFE ID prefix {pre!r} must start with {root}, name a path below the root "
+                f"and end in / (for example {root}agents/)")
+    if not ids and not prefixes:
+        raise CredentialGatewayError(
+            "name who may sign in: give a SPIFFE ID or a prefix such as "
+            f"{root}agents/. Without one, every workload in the trust domain would match")
+    block = oidc_caller_block(issuer, audience, subject=ids, subject_prefix=prefixes)
+    keys = (jwks_url or "").strip()
+    if keys:
+        parsed = urlparse(keys)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.fragment or re.search(r"\s", keys):
+            raise CredentialGatewayError("the key set URL must be an https:// address")
+        block["jwks_url"] = keys
+    return block
+
+
 def connect_github(db: Session, row: CredentialGateway, *, secret_path: str = "",
                    system: str = "", account: str = "", caller_name: str = "github",
                    cidrs=None, refresh_on_401: bool = False) -> dict:
@@ -969,7 +1015,8 @@ def connect_github(db: Session, row: CredentialGateway, *, secret_path: str = ""
 _REVERSE_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~-]+)+$")
 _AUDIENCE_RE = re.compile(r"^[A-Za-z0-9_.:/@-]{1,200}$")
 _CLAIM_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
-MCP_AUTH_MODES = ("oidc", "token")
+MCP_AUTH_MODES = ("oidc", "spiffe", "token")
+_TRUST_DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9._-]{0,253}[a-z0-9])?$")
 
 
 def _split_rules(value, label: str) -> list:
@@ -1037,7 +1084,8 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
                         account: str = "", caller_name: str = "mcp-agent",
                         refresh_on_401: bool = False, cidrs=None, auth: str = "oidc",
                         issuer: str = "", audience: str = "", subject="",
-                        subject_prefix="", claim: str = "") -> dict:
+                        subject_prefix="", claim: str = "", trust_domain: str = "",
+                        spiffe_id="", spiffe_prefix="", jwks_url: str = "") -> dict:
     """Expose one MCP server on the gateway's reverse-proxy listener.
 
     The client calls ``<mcp_url><path>`` with ITS OWN gateway credential; the gateway checks
@@ -1047,7 +1095,8 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
     ``auth="oidc"`` (the default, and the recommended one) identifies the client by a
     short-lived identity token from an OpenID Connect issuer, pinned to a subject or claim:
     nothing long-lived is minted or shown. ``auth="token"`` mints a shared secret instead,
-    for a client that cannot obtain an identity token.
+    for a client that cannot obtain an identity token. ``auth="spiffe"`` is the OIDC caller
+    for a workload that holds a SPIRE JWT-SVID: its rules are SPIFFE IDs in one trust domain.
 
     The gateway carries the traffic and adds the credential. It does not read MCP messages
     or decide which tools an agent may use -- the dashboard makes no claim that it does.
@@ -1073,8 +1122,13 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
     clean_caller = _check_name(caller_name, "caller")
     if auth not in MCP_AUTH_MODES:
         raise CredentialGatewayError(f"auth must be one of {', '.join(MCP_AUTH_MODES)}")
-    jwt = (oidc_caller_block(issuer, audience, subject, subject_prefix, claim)
-           if auth == "oidc" else None)
+    if auth == "oidc":
+        jwt = oidc_caller_block(issuer, audience, subject, subject_prefix, claim)
+    elif auth == "spiffe":
+        jwt = spiffe_caller_block(issuer, trust_domain, audience, spiffe_id, spiffe_prefix,
+                                  jwks_url)
+    else:
+        jwt = None
     spec = load_spec(row)
     if any((c.get("reverse") or {}).get("path") == public for c in spec["connectors"]):
         raise CredentialGatewayError(f"the path {public} is already exposed; remove it first")
@@ -1088,13 +1142,13 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
         # Reusing a caller must not silently change HOW it is identified: an OIDC request
         # that finds a shared-token caller (or a different subject rule) would otherwise
         # expose the server to the wrong identity.
-        same = ((auth == "oidc" and existing.get("auth") == "jwt" and existing.get("jwt") == jwt)
+        same = ((jwt is not None and existing.get("auth") == "jwt" and existing.get("jwt") == jwt)
                 or (auth == "token" and existing.get("auth", "token") == "token"))
         if not same:
             raise CredentialGatewayError(
                 f"caller {clean_caller!r} already exists with different sign-in settings; "
                 "use another caller name, or remove it first")
-    elif auth == "oidc":
+    elif jwt is not None:
         _add_secretless_caller(db, row, name=clean_caller, auth="jwt", extra={"jwt": jwt})
         spec = load_spec(row)
     else:
@@ -1184,6 +1238,19 @@ def connect_kubernetes(db: Session, row: CredentialGateway, *, issuer: str, name
     return {**out, "caller": caller, "subject": (jwt.get("subject") or jwt["subject_prefix"])[0]}
 
 
+def connect_spiffe(db: Session, row: CredentialGateway, *, issuer: str, trust_domain: str,
+                   audience: str = "", spiffe_id="", spiffe_prefix="", jwks_url: str = "",
+                   safe: str, obj: str, secret_path: str = "", system: str = "",
+                   account: str = "", caller_name: str = "spiffe-workloads") -> dict:
+    """A secretless caller for SPIRE workloads, plus the CCP account they may fetch."""
+    jwt = spiffe_caller_block(issuer, trust_domain, audience, spiffe_id, spiffe_prefix, jwks_url)
+    ref = secret_ref(secret_path, system, account, "the credential")
+    caller = _add_secretless_caller(db, row, name=caller_name, auth="jwt", extra={"jwt": jwt})
+    out = _add_account(db, row, preset="spiffe", caller=caller, safe=safe, obj=obj, ref=ref)
+    return {**out, "caller": caller, "issuer": jwt["issuer"], "audience": jwt["audience"],
+            "subject": (jwt.get("subject") or jwt["subject_prefix"])[0]}
+
+
 def connect_ansible(db: Session, row: CredentialGateway, *, app_id: str, safe: str, obj: str,
                     secret_path: str = "", system: str = "", account: str = "",
                     caller_name: str = "ansible") -> dict:
@@ -1237,6 +1304,21 @@ def integration_usage(row: CredentialGateway, integration: str, **p) -> dict:
         public = p.get("path") or "/pathfinder"
         url = f"{base}{public}"
         who = p.get("caller") or "mcp-agent"
+        if p.get("auth") == "spiffe":
+            aud = p.get("audience") or OIDC_AUDIENCE
+            return {"url": url, "header": "Authorization: Bearer <jwt-svid>",
+                    "claude": (f"claude mcp add --transport http {who} {url} "
+                               '--header "Authorization: Bearer $GATEWAY_JWT_SVID"'),
+                    "note": (f"The workload gets a JWT-SVID from its local SPIRE agent "
+                             f"(spire-agent api fetch jwt -audience {aud}) and sends it as the "
+                             "bearer token. Nothing long-lived is issued. The gateway checks the "
+                             "signature, issuer, audience, expiry and the SPIFFE ID rule, then "
+                             "replaces it with the MCP server's own token; it is never forwarded. "
+                             "A JWT-SVID is short-lived, so the client must fetch a fresh one "
+                             "before it expires. The gateway must reach the SPIRE OIDC discovery "
+                             "provider, or the key set URL you gave. It does not read MCP "
+                             "messages or restrict tools. Not run against a real SPIRE server."),
+                    "status": "from-docs"}
         if p.get("auth", "oidc") == "oidc":
             aud = p.get("audience") or OIDC_AUDIENCE
             iss = p.get("issuer") or "<issuer>"
@@ -1288,6 +1370,20 @@ def integration_usage(row: CredentialGateway, integration: str, **p) -> dict:
             f'"{base}/AIMWebService/api/Accounts?{query}"']),
             "note": "The gateway must reach the cluster's OIDC issuer; a private cluster needs "
                     "its key set supplied to the gateway.",
+            "status": "from-docs"}
+    if integration == "spiffe":
+        aud = p.get("audience") or OIDC_AUDIENCE
+        return {"snippet": "\n".join([
+            "# a JWT-SVID for the gateway's audience, from the workload's local SPIRE agent",
+            f"TOKEN=$(spire-agent api fetch jwt -audience {aud} -output json "
+            "| jq -r '.[0].svids[0].svid')",
+            'curl -H "Authorization: Bearer $TOKEN" '
+            f'"{base}/AIMWebService/api/Accounts?{query}"']),
+            "note": "A JWT-SVID is short-lived: fetch one per call, or let the SPIRE agent "
+                    "cache it. The gateway checks the signature, the issuer, the audience, the "
+                    "expiry and the SPIFFE ID rule, and must reach the SPIRE OIDC discovery "
+                    "provider (or the key set URL you gave). Check the output format of "
+                    "spire-agent on your version: this command has not been run.",
             "status": "from-docs"}
     if integration == "ansible":
         return {"snippet": "\n".join([
