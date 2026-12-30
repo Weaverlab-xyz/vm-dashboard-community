@@ -254,7 +254,8 @@ two distinct Azure AD objects:
    mistake in Azure setup.
 
 `scripts/wlc/setup-azure-apps.sh` does all of this — both registrations, the
-ownership, and the target app's Azure RBAC. Run it before the Terraform module:
+ownership, the Graph permission, and the target app's Azure RBAC. Run it before the
+Terraform module:
 
 ```bash
 scripts/wlc/setup-azure-apps.sh --reference-sp <the azure_client_id you use today>
@@ -268,14 +269,20 @@ registration starts with nothing and every call 403s.
 
 The manual equivalent, if you would rather not run a script:
 
-Grant the integration app permission to manage passwords on the target app.
-Prefer **ownership**, which needs no tenant-wide Graph permission at all:
+Grant the integration app permission to manage passwords on the target app. It takes
+two things: **ownership** of the target, and the Graph application permission
+`Application.ReadWrite.OwnedBy` with admin consent. Ownership alone is not enough, and
+the first mint fails with `azure_permission_denied`.
 
 ```bash
 az ad app owner add --id "<target-app-object-id>" --owner-object-id "<integration-sp-object-id>"
+az ad app permission add --id "<integration-client-id>" \
+  --api 00000003-0000-0000-c000-000000000000 \
+  --api-permissions 18a4783c-866b-4cc7-a460-3d5e5662c884=Role
+az ad app permission admin-consent --id "<integration-client-id>"
 ```
 
-This is CLI-only — the Portal's owners picker accepts users, not service
+The ownership is CLI-only — the Portal's owners picker accepts users, not service
 principals. The broader alternative is the `Application.ReadWrite.All` Graph
 application role, which needs admin consent and a few minutes to propagate.
 

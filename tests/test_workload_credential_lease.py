@@ -1154,6 +1154,97 @@ def test_the_cloud_pages_do_not_offer_a_static_remedy_on_the_dynamic_tier():
     assert 'x-text="credError"' in azure, "the Azure banner discards the server's reason"
 
 
+# ── A new Azure password is not accepted at once ─────────────────────────────
+
+_NOT_YET = "AADSTS7000215: Invalid client secret provided."
+_AZ_VALUES = {"tenant_id": "t", "client_id": "c", "client_secret": "s"}
+
+
+def _probe(answers, values=_AZ_VALUES):
+    """Run the wait against scripted sign-in answers; returns (attempts, pauses)."""
+    calls, pauses = [], []
+    real_probe, real_sleep = lease._azure_sign_in_error, lease.time.sleep
+
+    def fake(*_a):
+        calls.append(1)
+        answer = answers[min(len(calls), len(answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    lease._azure_sign_in_error, lease.time.sleep = fake, pauses.append
+    try:
+        lease._await_azure_secret(dict(values))
+    finally:
+        lease._azure_sign_in_error, lease.time.sleep = real_probe, real_sleep
+    return len(calls), pauses
+
+
+def test_it_waits_until_entra_accepts_the_new_password():
+    assert _probe([_NOT_YET, _NOT_YET, ""]) == (3, [1, 2])
+
+
+def test_an_accepted_password_costs_no_pause():
+    assert _probe([""]) == (1, [])
+
+
+def test_any_other_refusal_is_left_to_the_real_caller():
+    assert _probe(["AADSTS700016: application not found"]) == (1, [])
+
+
+def test_an_unreachable_entra_does_not_fail_the_mint():
+    assert _probe([OSError("no route")]) == (1, [])
+
+
+def test_the_wait_is_bounded_and_ends_inside_the_claim():
+    attempts, pauses = _probe([_NOT_YET])
+    assert attempts == len(lease._AZURE_PROBE_DELAYS) + 1
+    # Outliving the claim would let a second process mint, and bill, again.
+    assert sum(pauses) < lease._CLAIM_SECONDS / 2 + 1
+
+
+def test_an_incomplete_credential_is_not_probed():
+    assert _probe([""], values={"client_id": "c"}) == (0, [])
+
+
+def _sign_in(status, body):
+    """The real sign-in check against a stubbed token endpoint."""
+    import httpx
+    seen = {}
+
+    class _Resp:
+        status_code = status
+
+        def json(self):
+            if isinstance(body, Exception):
+                raise body
+            return body
+
+    def fake(url, data=None, **_kw):
+        seen.update(url=url, data=data)
+        return _Resp()
+
+    real, httpx.post = httpx.post, fake
+    try:
+        return lease._azure_sign_in_error("tenant-1", "cid", "sec"), seen
+    finally:
+        httpx.post = real
+
+
+def test_the_sign_in_check_is_a_client_credential_request_for_that_tenant():
+    error, seen = _sign_in(200, {})
+    assert error == ""
+    assert seen["url"] == "https://login.microsoftonline.com/tenant-1/oauth2/v2.0/token"
+    assert seen["data"]["grant_type"] == "client_credentials"
+    assert seen["data"]["client_id"] == "cid"
+
+
+def test_the_sign_in_check_reports_what_entra_said():
+    assert _sign_in(401, {"error_description": _NOT_YET})[0] == _NOT_YET
+    assert _sign_in(400, {})[0] == "HTTP 400"
+    assert _sign_in(503, ValueError("not json"))[0] == "HTTP 503"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0

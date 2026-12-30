@@ -12,10 +12,10 @@ locals {
   azure_enabled = var.enable_azure ? 1 : 0
 }
 
-# Ownership rather than a Graph application role. An owner can add and remove credentials
-# on the app it owns with no tenant-wide permission at all, which is materially less than
-# Application.ReadWrite.All — the usual alternative, which grants it over every app in the
-# directory.
+# Ownership plus Graph's Application.ReadWrite.OwnedBy, rather than
+# Application.ReadWrite.All, which would reach every app in the directory. Both halves are
+# needed: an app-only caller cannot add a password on ownership alone. Only the ownership
+# is here; setup-azure-apps.sh requests the permission and its admin consent.
 #
 # Worth having in Terraform specifically because the Portal cannot do it: its owners picker
 # accepts users but not service principals, so the manual path is `az ad app owner add`

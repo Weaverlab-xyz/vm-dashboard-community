@@ -285,9 +285,9 @@ variable "azure_integration_sp_object_id" {
   description = <<-EOT
     Object ID of the integration app's **service principal** (not the application).
 
-    Used to make it an owner of the target app, which is what lets it add and remove
-    passwords without any tenant-wide Graph permission. Ownership is the least-privilege
-    path; `Application.ReadWrite.All` is the alternative and is far broader.
+    Used to make it an owner of the target app. It also needs Graph's
+    `Application.ReadWrite.OwnedBy` with admin consent, which this module does not grant;
+    together they are far narrower than `Application.ReadWrite.All`.
   EOT
   type        = string
   default     = ""

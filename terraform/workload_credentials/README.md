@@ -9,7 +9,8 @@ plus the AWS IAM trust chain it needs. One `terraform apply` creates:
    the dashboard's existing permissions, the Workload Credentials integration, and one or
    two dynamic secrets over that role.
 3. **Azure** (optional) — the Workload Credentials integration, the dynamic secret, and
-   the app-registration ownership that lets the integration mint onto the target.
+   the integration app's ownership of the target app. The Graph permission that goes with
+   it is not the module's to grant.
 
 It exists because the alternative is clicking through a console and getting several
 fiddly details right by hand — the external ID, `sts:TagSession`, `MaxSessionDuration`,
@@ -44,8 +45,9 @@ state. (The BeyondTrust resource treats `client_secret` as write-only, so *that*
 never reaches state — but the `azuread` resource that minted it would not.)
 
 Run [`scripts/wlc/setup-azure-apps.sh`](../../scripts/wlc/setup-azure-apps.sh) first. It
-creates both registrations, sets the ownership, and copies the target app's Azure RBAC
-from a reference service principal, then prints the four `-var` values this module needs.
+creates both registrations, sets the ownership, requests the integration app's Graph
+permission with admin consent, and copies the target app's Azure RBAC from a reference
+service principal, then prints the four `-var` values this module needs.
 Note the grants do **not** arrive by themselves: `setup-azure.sh` grants its *own*
 principal, so a fresh app registration starts with nothing.
 
@@ -193,7 +195,8 @@ property the test suite cannot assert.
 ## Doing the Azure ownership by hand instead
 
 `azuread_application_owner` makes the integration service principal an owner of the target
-app, which is what lets it add and remove passwords with no tenant-wide Graph permission.
+app. Ownership alone does not let it add passwords: see
+[the Graph permission](#the-graph-permission) below.
 The module pins `azuread >= 3.0` because that is the version whose argument shape was
 verified.
 
@@ -204,4 +207,19 @@ manual route:
 
 ```bash
 az ad app owner add --id "<target-app-object-id>" --owner-object-id "<integration-sp-object-id>"
+```
+
+### The Graph permission
+
+The integration signs in with no user, and Graph refuses `addPassword` to such a caller
+without an application permission, owner or not. Without it the first mint fails with
+`azure_permission_denied`. `Application.ReadWrite.OwnedBy` is the narrowest one that
+works: it reaches only the apps the caller owns. Admin consent needs Global Administrator
+or Privileged Role Administrator.
+
+```bash
+az ad app permission add --id "<integration-client-id>" \
+  --api 00000003-0000-0000-c000-000000000000 \
+  --api-permissions 18a4783c-866b-4cc7-a460-3d5e5662c884=Role
+az ad app permission admin-consent --id "<integration-client-id>"
 ```
