@@ -797,6 +797,47 @@ def test_the_26_3_image_is_accepted_and_still_renders_the_mcp_listener():
     assert mcp["reverse"]["listen"] == ":8443" and "oauth" not in mcp["reverse"]
 
 
+def test_groups_are_a_list_claim_on_the_oidc_caller_and_need_a_26_4_image():
+    kw = {"host": "mcp.example.com", "path": "/pf", "secret_path": "a/b", "issuer": _ISS,
+          "caller_name": "team"}
+    with _Config(credential_gateway_image_version="26.4.0"):
+        row = _mcp_row()
+        out = svc.connect_mcp_gateway(_Db(), row, groups="g-1, Platform Team ,g-2", **kw)
+        assert out["token"] is None
+        caller = next(c for c in svc.load_spec(row)["callers"] if c["name"] == "team")
+        # groups alone is a valid way to name who, and a name with a space survives
+        assert caller["jwt"]["claims"] == {"groups": ["g-1", "Platform Team", "g-2"]}
+        assert "subject" not in caller["jwt"]
+        rendered = yaml.safe_load(svc.render_config(row, "mcp", svc.render_provider()[0]))
+        assert next(c for c in rendered["callers"] if c["name"] == "team")["jwt"]["claims"] == \
+            {"groups": ["g-1", "Platform Team", "g-2"]}
+        # combined with another claim rule: both are kept, every rule must match
+        both = _mcp_row()
+        svc.connect_mcp_gateway(_Db(), both, groups="g-1", claim="tid=abc", **{**kw, "path": "/two"})
+        assert next(c for c in svc.load_spec(both)["callers"])["jwt"]["claims"] == \
+            {"tid": "abc", "groups": ["g-1"]}
+    for version in ("26.2.0", "26.3.0"):
+        with _Config(credential_gateway_image_version=version):
+            row = _mcp_row()
+            _refused(svc.connect_mcp_gateway, db=_Db(), row=row, groups="g-1", **kw)
+            assert svc.load_spec(row)["callers"] == []
+            # no groups: the older image still works exactly as before
+            svc.connect_mcp_gateway(_Db(), row, subject="agent-1", **kw)
+
+
+def test_bad_group_rules_are_refused_before_anything_is_written():
+    with _Config(credential_gateway_image_version="26.4.0"):
+        row = _mcp_row()
+        base = {"host": "mcp.example.com", "path": "/pf", "secret_path": "a/b", "issuer": _ISS}
+        for bad in ({"groups": "g-*"}, {"groups": "x" * 257},
+                    {"groups": ",".join(f"g{i}" for i in range(65))},
+                    {"groups": "g-1", "claim": "groups=g-2"}):      # two rules on one claim
+            _refused(svc.connect_mcp_gateway, db=_Db(), row=row, **{**base, **bad})
+        assert svc.load_spec(row)["callers"] == [] and svc.load_spec(row)["connectors"] == []
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=row, **base)       # still names no one
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=row, groups=" , ", **base)
+
+
 _SPIRE = "https://oidc.example.org"
 
 

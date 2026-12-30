@@ -172,16 +172,23 @@ def schema_for_version(version: str) -> str:
     return f"{int(parts[0])}.{int(parts[1])}"
 
 
-def mcp_schema_problem(what: str = "the MCP Gateway") -> Optional[str]:
-    """Why the configured image cannot serve a 26.2 feature (the MCP Gateway, or token
-    refresh on a 401), or ``None``."""
+# List-valued ``jwt.claims`` (a group or role claim, a scope in a space-separated list)
+# arrived in 26.4. An older image reads a claim as one string, so a rule on a ``groups``
+# array would never match and every user would be refused. Nothing renders one for it.
+GROUPS_MIN_SCHEMA = (26, 4)
+
+
+def mcp_schema_problem(what: str = "the MCP Gateway",
+                       minimum: tuple = MCP_MIN_SCHEMA) -> Optional[str]:
+    """Why the configured image cannot serve a feature that needs ``minimum`` (26.2 for the
+    MCP Gateway or token refresh on a 401, 26.4 for group claims), or ``None``."""
     version = _cfg("credential_gateway_image_version")
     if schema_problem(version):
         return schema_problem(version)
     parts = version.strip().lstrip("v").split(".")
-    if (int(parts[0]), int(parts[1])) < MCP_MIN_SCHEMA:
-        return (f"{what} needs gateway 26.2.0 or later, and the configured image is "
-                f"{version.strip().lstrip('v')} — raise credential_gateway_image_version first")
+    if (int(parts[0]), int(parts[1])) < minimum:
+        return (f"{what} needs gateway {minimum[0]}.{minimum[1]}.0 or later, and the configured "
+                f"image is {version.strip().lstrip('v')} — raise credential_gateway_image_version first")
     return None
 
 
@@ -1032,8 +1039,27 @@ def _split_rules(value, label: str) -> list:
     return items
 
 
+MAX_GROUPS = 64          # the gateway allows at most 64 alternatives for one claim
+
+
+def _split_groups(value) -> list:
+    """Group names or object ids, comma separated (a name may hold spaces), never a wildcard."""
+    if isinstance(value, (list, tuple)):
+        items = [str(v).strip() for v in value]
+    else:
+        items = [p.strip() for p in re.split(r"[,\n]", value or "")]
+    items = [i for i in items if i]
+    if len(items) > MAX_GROUPS:
+        raise CredentialGatewayError(f"give at most {MAX_GROUPS} groups")
+    for item in items:
+        if "*" in item or len(item) > 256:
+            raise CredentialGatewayError(
+                f"group {item!r} must be an exact name or id of at most 256 characters, with no *")
+    return items
+
+
 def oidc_caller_block(issuer: str, audience: str = "", subject="", subject_prefix="",
-                      claim: str = "") -> dict:
+                      claim: str = "", groups="") -> dict:
     """The ``jwt:`` block for an identity-token caller, refused unless it pins WHO.
 
     The gateway refuses a ``jwt`` block with no subject, prefix or claim rule, because every
@@ -1067,9 +1093,15 @@ def oidc_caller_block(issuer: str, audience: str = "", subject="", subject_prefi
                 "a claim rule is written name=value, with an exact value and no * "
                 "(for example oid=0f3c...)")
         block["claims"] = {name: value}
+    members = _split_groups(groups)
+    if members:
+        if "groups" in block.get("claims", {}):
+            raise CredentialGatewayError(
+                "the claim rule is already on groups: use the groups field for it")
+        block.setdefault("claims", {})["groups"] = members
     if not any(k in block for k in ("subject", "subject_prefix", "claims")):
         raise CredentialGatewayError(
-            "name who may call: give a subject, a subject prefix or a claim rule. An issuer "
+            "name who may call: give a subject, a subject prefix, a claim rule or groups. An issuer "
             "with no rule would let every identity it signs use this server's credential")
     return block
 _UPSTREAM_PATH_RE = re.compile(r"^(/[A-Za-z0-9._~%!$&'()*+,;=:@-]+)*$")
@@ -1084,7 +1116,7 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
                         account: str = "", caller_name: str = "mcp-agent",
                         refresh_on_401: bool = False, cidrs=None, auth: str = "oidc",
                         issuer: str = "", audience: str = "", subject="",
-                        subject_prefix="", claim: str = "", trust_domain: str = "",
+                        subject_prefix="", claim: str = "", groups="", trust_domain: str = "",
                         spiffe_id="", spiffe_prefix="", jwks_url: str = "") -> dict:
     """Expose one MCP server on the gateway's reverse-proxy listener.
 
@@ -1122,8 +1154,12 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
     clean_caller = _check_name(caller_name, "caller")
     if auth not in MCP_AUTH_MODES:
         raise CredentialGatewayError(f"auth must be one of {', '.join(MCP_AUTH_MODES)}")
+    if auth == "oidc" and _split_groups(groups):
+        problem = mcp_schema_problem("Matching on groups", GROUPS_MIN_SCHEMA)
+        if problem:
+            raise CredentialGatewayError(problem)
     if auth == "oidc":
-        jwt = oidc_caller_block(issuer, audience, subject, subject_prefix, claim)
+        jwt = oidc_caller_block(issuer, audience, subject, subject_prefix, claim, groups)
     elif auth == "spiffe":
         jwt = spiffe_caller_block(issuer, trust_domain, audience, spiffe_id, spiffe_prefix,
                                   jwks_url)

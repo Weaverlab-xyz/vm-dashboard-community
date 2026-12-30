@@ -230,6 +230,7 @@ class McpGatewayRequest(_Ref):
     subject: str = ""
     subject_prefix: str = ""
     claim: str = ""                # one exact claim rule, name=value
+    groups: str = ""               # group names or ids, comma separated, any of (gateway 26.4)
     # auth="spiffe": a SPIRE JWT-SVID. issuer is the SPIRE OIDC discovery provider's URL.
     trust_domain: str = ""
     spiffe_id: str = ""
@@ -320,7 +321,7 @@ def connect_mcp_gateway(body: McpGatewayRequest, db: Session = Depends(get_db),
                     caller_name=body.caller_name, refresh_on_401=body.refresh_on_401,
                     auth=body.auth, issuer=body.issuer, audience=body.audience,
                     subject=body.subject, subject_prefix=body.subject_prefix,
-                    claim=body.claim, trust_domain=body.trust_domain,
+                    claim=body.claim, groups=body.groups, trust_domain=body.trust_domain,
                     spiffe_id=body.spiffe_id, spiffe_prefix=body.spiffe_prefix,
                     jwks_url=body.jwks_url)
 
