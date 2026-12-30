@@ -42,6 +42,9 @@ from web_dashboard.services import workload_credential_lease as leases  # noqa: 
 
 Base.metadata.create_all(bind=engine)
 
+# No sign-in check against the real Entra for the fake Azure passwords issued here.
+leases._azure_sign_in_error = lambda *_a: ""
+
 ADDR = "https://vault.example.com:8200"
 TOKEN = "hvs.dashboard-token"
 _ENGINES = {"aws": "aws", "azure": "azure", "cloud/aws2": "aws", "secret": "kv"}

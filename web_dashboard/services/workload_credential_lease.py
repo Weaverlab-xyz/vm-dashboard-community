@@ -93,6 +93,15 @@ _COOLDOWN_MAX_SECONDS = 900
 _WAIT_TOTAL_SECONDS = 8.0
 _WAIT_POLL_SECONDS = 0.25
 
+# Entra takes a few seconds to accept a password it has just been given, and refuses the
+# sign-in with AADSTS7000215 ("invalid client secret") until it does. A job that signs in
+# half a second after the mint fails on a credential that is perfectly good, so an Azure
+# mint is probed before it is handed out: these are the pauses between sign-in attempts.
+# Their sum stays well inside _CLAIM_SECONDS, or a second process would take the claim
+# over and mint again.
+_AZURE_PROBE_DELAYS = (1, 2, 3, 5, 5, 5, 5)
+_AZURE_NOT_YET_ACCEPTED = "AADSTS7000215"
+
 _memo: dict = {}
 _memo_lock = threading.Lock()
 
@@ -795,6 +804,8 @@ def _serve_or_mint(cloud: str, purpose: str, name: str, *, force: bool) -> dict:
         raise LeaseUnavailable(
             f"could not mint a {cloud} credential from {what}: {exc}") from exc
 
+    if cloud == "azure":
+        _await_azure_secret(result["values"])
     stored = _record_success(cloud, purpose, result)
     _memo_put(cloud, purpose, result["values"], result["expires_at"])
 
@@ -811,10 +822,61 @@ def _serve_or_mint(cloud: str, purpose: str, name: str, *, force: bool) -> dict:
     return result["values"]
 
 
+def _azure_sign_in_error(tenant_id: str, client_id: str, client_secret: str) -> str:
+    """Try a client-credential sign-in. ``""`` on success, else Entra's error description.
+
+    The token is discarded unread: the only question is whether the password is accepted.
+    """
+    import httpx
+    resp = httpx.post(
+        f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
+        data={"grant_type": "client_credentials", "client_id": client_id,
+              "client_secret": client_secret,
+              "scope": "https://management.azure.com/.default"},
+        timeout=10.0)
+    if resp.status_code == 200:
+        return ""
+    try:
+        return str(resp.json().get("error_description") or f"HTTP {resp.status_code}")
+    except ValueError:
+        return f"HTTP {resp.status_code}"
+
+
+def _await_azure_secret(values: dict) -> None:
+    """Hold a freshly minted Azure password until Entra accepts it, within a bound.
+
+    Never raises. The credential has been issued and billed, so it is recorded whatever
+    happens here: only "not accepted yet" is worth waiting out, and any other refusal (or
+    no route to Entra) belongs to the caller that really uses it, which reports it better.
+    Nothing from ``values`` is logged.
+    """
+    tenant_id = values.get("tenant_id")
+    client_id = values.get("client_id")
+    client_secret = values.get("client_secret")
+    if not (tenant_id and client_id and client_secret):
+        return
+    for delay in (0,) + _AZURE_PROBE_DELAYS:
+        if delay:
+            time.sleep(delay)
+        try:
+            error = _azure_sign_in_error(tenant_id, client_id, client_secret)
+        except Exception as exc:  # noqa: BLE001 — a probe, not a gate
+            logger.warning("WC: could not check the new Azure credential with Entra: %s",
+                           type(exc).__name__)
+            return
+        if _AZURE_NOT_YET_ACCEPTED not in error:
+            return
+    logger.warning("WC: Entra had not accepted the new Azure credential after %ss; "
+                   "handing it out anyway", sum(_AZURE_PROBE_DELAYS))
+
+
 def _wait_for_winner(cloud: str, purpose: str) -> tuple:
     """Poll briefly for the process holding the claim to publish its credential."""
     from ..database import SessionLocal
-    deadline = time.monotonic() + _WAIT_TOTAL_SECONDS
+    total = _WAIT_TOTAL_SECONDS
+    if cloud == "azure":
+        total += sum(_AZURE_PROBE_DELAYS)  # the winner may be waiting on Entra
+    deadline = time.monotonic() + total
     while time.monotonic() < deadline:
         time.sleep(_WAIT_POLL_SECONDS)
         db = SessionLocal()

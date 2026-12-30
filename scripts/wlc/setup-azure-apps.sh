@@ -12,11 +12,14 @@
 #      Credentials authenticates as this.
 #   2. A **target** app registration + service principal. Credentials are minted *onto*
 #      this, and it is what the dashboard effectively acts as.
-#   3. Ownership: the integration SP becomes an owner of the target app. That is what
-#      lets it add and remove passwords with **no tenant-wide Graph permission** —
-#      materially less than the Application.ReadWrite.All alternative, which would grant
-#      it over every app in the directory. The Portal cannot do this: its owners picker
-#      accepts users but not service principals.
+#   3. Ownership: the integration SP becomes an owner of the target app, **and** gets the
+#      Graph application permission Application.ReadWrite.OwnedBy with admin consent.
+#      It takes both: ownership says which app, the permission lets an app-only caller
+#      add and remove passwords at all. OwnedBy reaches only the apps it owns, unlike
+#      Application.ReadWrite.All, which reaches every app in the directory. The Portal
+#      cannot set the ownership: its owners picker accepts users, not service principals.
+#      Consent needs Global Administrator or Privileged Role Administrator; without it
+#      the script carries on and prints what to ask an administrator to run.
 #   4. The target SP's Azure RBAC, **copied from a reference service principal** rather
 #      than hardcoded.
 #   5. Optionally (--everyday-sp), the same copy onto the app the dashboard's SPIFFE
@@ -83,7 +86,8 @@ Usage: setup-azure-apps.sh --reference-sp <appId|objectId> [options]
                       target. Only needed for access-policy vaults; RBAC vaults are
                       already covered by the role-assignment copy.
   --secret-years N    Lifetime of the integration app's client secret. Default: 1
-  --no-rbac           Create the apps and ownership only. Grant the target yourself.
+  --no-rbac           Create the apps, ownership and Graph permission only. Grant the
+                      target its Azure roles yourself.
   --dry-run           Print what would happen and change nothing.
   -h, --help          This message.
 USAGE
@@ -204,8 +208,8 @@ fi
 
 # ── Ownership ─────────────────────────────────────────────────────────────────
 #
-# The least-privilege path. An owner can add and remove credentials on the app it owns
-# with no directory-wide permission at all.
+# Which app the integration may manage. On its own this is not enough; see the Graph
+# permission below.
 
 if (( DRY_RUN )); then
   info "would add the integration SP as an owner of $TARGET_APP_NAME"
@@ -216,6 +220,42 @@ else
   retry 6 5 az ad app owner add --id "$TARGET_OBJECT_ID" \
     --owner-object-id "$INTEGRATION_SP_OBJECT_ID"
   ok "Integration SP is now an owner of the target app"
+fi
+
+# ── The Graph permission ──────────────────────────────────────────────────────
+#
+# Workload Credentials signs in as the integration app with no user, and Graph refuses
+# addPassword to such a caller without an application permission, owner or not. The
+# failure is azure_permission_denied at the first mint. OwnedBy is the narrowest one.
+
+GRAPH_APP_ID="00000003-0000-0000-c000-000000000000"
+OWNED_BY_ROLE_ID="18a4783c-866b-4cc7-a460-3d5e5662c884"   # Application.ReadWrite.OwnedBy
+CONSENT_PENDING=0
+
+owned_by_granted() {
+  az rest --method GET \
+    --url "https://graph.microsoft.com/v1.0/servicePrincipals/$INTEGRATION_SP_OBJECT_ID/appRoleAssignments" \
+    --query "value[?appRoleId=='$OWNED_BY_ROLE_ID'] | length(@)" -o tsv 2>/dev/null \
+    | grep -qx "1"
+}
+
+if (( DRY_RUN )); then
+  info "would request Application.ReadWrite.OwnedBy for the integration app and grant admin consent"
+elif owned_by_granted; then
+  ok "Integration app already holds Application.ReadWrite.OwnedBy"
+else
+  az ad app permission add --id "$INTEGRATION_CLIENT_ID" --api "$GRAPH_APP_ID" \
+    --api-permissions "$OWNED_BY_ROLE_ID=Role" >/dev/null 2>&1 \
+    || warn "could not request Application.ReadWrite.OwnedBy on the integration app"
+  # Retried for replication: consent can 404 on a permission added seconds ago.
+  if retry 3 10 az ad app permission admin-consent --id "$INTEGRATION_CLIENT_ID"; then
+    ok "Admin consent granted for Application.ReadWrite.OwnedBy"
+  else
+    CONSENT_PENDING=1
+    warn "Admin consent was NOT granted. Minting will fail until an administrator"
+    warn "(Global Administrator or Privileged Role Administrator) runs:"
+    warn "    az ad app permission admin-consent --id $INTEGRATION_CLIENT_ID"
+  fi
 fi
 
 # ── The client secret ─────────────────────────────────────────────────────────
@@ -349,7 +389,12 @@ fi
 
 # ── What to do with it ────────────────────────────────────────────────────────
 
-ok "Azure prerequisites ready"
+if (( CONSENT_PENDING )); then
+  warn "Azure prerequisites are NOT complete: admin consent is still needed for"
+  warn "integration app $INTEGRATION_CLIENT_ID (Application.ReadWrite.OwnedBy)."
+else
+  ok "Azure prerequisites ready"
+fi
 cat <<EOF
 
 Feed these to terraform/workload_credentials:

@@ -142,13 +142,23 @@ def test_it_is_idempotent_about_the_secret():
 
 # ── Ownership ────────────────────────────────────────────────────────────────
 
-def test_ownership_is_preferred_over_a_graph_application_role():
-    """Ownership needs no tenant-wide permission; Application.ReadWrite.All would grant
-    it over every app in the directory."""
-    src = _src()
-    assert "az ad app owner add" in _code()
-    assert "Application.ReadWrite.All" in src  # named in the rationale, not requested
-    assert "appRoleAssignments" not in _code()
+def test_ownership_comes_with_the_owned_by_permission_and_nothing_wider():
+    """Ownership alone does not let an app-only caller add a password: the first mint
+    fails with azure_permission_denied. OwnedBy reaches only the apps it owns;
+    Application.ReadWrite.All would reach every app in the directory."""
+    code = _code()
+    assert "az ad app owner add" in code
+    assert "18a4783c-866b-4cc7-a460-3d5e5662c884" in code   # ...ReadWrite.OwnedBy
+    assert "1bfefb4e-e0b5-418b-a88f-73c46d2cc8e9" not in code  # ...ReadWrite.All
+    assert "Application.ReadWrite.All" not in code
+    assert "az ad app permission admin-consent" in code
+
+
+def test_a_refused_consent_is_not_reported_as_ready():
+    # Consent needs a directory role most operators lack, so this path is expected.
+    code = _code()
+    assert "CONSENT_PENDING=1" in code
+    assert "NOT complete" in code
 
 
 def test_ownership_is_checked_before_being_added():
