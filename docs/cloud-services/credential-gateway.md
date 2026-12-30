@@ -42,7 +42,7 @@ runs a Terraform apply, and the gateway picks the new files up without a restart
 3. Pin a release tag. `latest` is refused, and so is a release whose configuration schema
    this dashboard has not been taught, because the gateway rejects unknown fields and would
    crash-loop.
-   This dashboard knows the 26.0 to 26.3 lines, and a new install pins 26.3.0. 26.3 adds
+   This dashboard knows the 26.0 to 26.4 lines, and a new install pins 26.3.0. 26.3 adds
    opt-in OAuth discovery for MCP clients, which the dashboard does not set up; the
    [MCP Gateway](#mcp-gateway) sign-in below works without it. An existing install keeps the
    version it pinned until you change it.

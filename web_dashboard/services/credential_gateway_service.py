@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 # config STRICTLY -- an unknown field stops startup or refuses a reload -- so rendering for
 # a version this code has not been taught is how a deploy ends up crash-looping. Teach the
 # renderer first, then add the generation here; deploy refuses anything else.
-SUPPORTED_SCHEMAS = frozenset({"26.0", "26.1", "26.2", "26.3"})
+SUPPORTED_SCHEMAS = frozenset({"26.0", "26.1", "26.2", "26.3", "26.4"})
 
 # The reverse-proxy listener (the MCP Gateway) arrived in 26.2. An older image would refuse
 # the `reverse:` block it does not know, so nothing renders one for it.
