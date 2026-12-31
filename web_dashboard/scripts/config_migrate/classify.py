@@ -65,6 +65,10 @@ _INSTANCE_LOCAL = frozenset({
     # detection path around this being pinned per-instance; copying it makes
     # every enrolled agent's signature fail to verify.
     "agent_base_url",
+    # The keys THIS dashboard's agents pinned. Overwriting them makes every one of those
+    # agents refuse every job; the source's agents are not in the bundle to need its own.
+    "agent_envelope_signing_key",
+    "agent_envelope_signing_key_pq",
     # WebAuthn credentials are bound to the RP id, so these travelling would
     # invalidate the target's own security keys rather than carry the source's.
     "webauthn_rp_id",

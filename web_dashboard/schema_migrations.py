@@ -455,6 +455,10 @@ MIGRATIONS: tuple = (
     Migration("0024_pipeline_role_targets",
               (add_column("pipeline_roles", "target", "VARCHAR(1024)"),
                add_column("pipeline_roles", "pool", "VARCHAR(512)"))),
+    # An agent's ML-DSA-65 key beside its Ed25519 one (docs/design/post-quantum.md). NULL
+    # for every existing agent, which goes on signing with Ed25519 alone.
+    Migration("0025_remote_agent_pq_key",
+              (add_column("remote_agents", "public_key_pq", "TEXT"),)),
 )
 
 

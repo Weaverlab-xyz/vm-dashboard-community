@@ -403,7 +403,8 @@ async def signed_agent(request: Request, db: Session = Depends(get_db)) -> Remot
             db, agent_id=agent_id, timestamp=timestamp, nonce=nonce,
             signature=signature, audience=_resolve_audience(request),
             method=request.method, path=request.url.path,
-            body=await request.body(), ip=_client_ip(request))
+            body=await request.body(), ip=_client_ip(request),
+            signature_pq=headers.get(agent_signing.HEADER_SIGNATURE_PQ, ""))
     except AgentThrottled as exc:
         # 429, never 401: the agent reads a 401 as "I was revoked" and stops for good
         # (see `lease` in runners/agent/dashboard_agent/__init__.py), where a 429 makes it back off and
@@ -415,6 +416,50 @@ async def signed_agent(request: Request, db: Session = Depends(get_db)) -> Remot
         # right, and the agent's response to all three is the same: back off.
         logger.info("agent auth refused for %s: %s", agent_id, exc)
         raise HTTPException(status_code=401, detail="Authentication failed.")
+
+
+SIGNING_KEYS_PATH = "/api/agent/signing-keys"
+
+
+class SigningKeysRequest(BaseModel):
+    public_key_pq: str
+    challenge: str
+
+
+@router.post("/signing-keys")
+async def exchange_signing_keys(body: SigningKeysRequest, request: Request,
+                                agent: RemoteAgent = Depends(signed_agent),
+                                db: Session = Depends(get_db)):
+    """Bind an ML-DSA-65 key beside the agent's Ed25519 one, or end its use.
+
+    The agent calls this when a lease's ``pq_signatures`` differs from what it does now. The
+    answer is a statement signed with both dashboard keys, over the agent's own challenge.
+    """
+    headers = request.headers
+    if not (body.public_key_pq and 16 <= len(body.challenge) <= 128):
+        raise HTTPException(status_code=400, detail="public_key_pq and challenge are required.")
+    # ``signed_agent`` checks the second signature only once a key is on file. This is the
+    # proof that the caller holds the one it is asking to bind.
+    if not agent_signing.verify_request(
+            agent.public_key or "", agent_id=agent.id, audience=_resolve_audience(request),
+            timestamp=headers.get(agent_signing.HEADER_TIMESTAMP, ""),
+            nonce=headers.get(agent_signing.HEADER_NONCE, ""),
+            signature=headers.get(agent_signing.HEADER_SIGNATURE, ""),
+            method=request.method, path=request.url.path, body=await request.body(),
+            public_pq_b64=body.public_key_pq,
+            signature_pq=headers.get(agent_signing.HEADER_SIGNATURE_PQ, "")):
+        raise HTTPException(status_code=400, detail="The request is not signed by that key.")
+    try:
+        answer = agent_service.exchange_signing_keys(
+            db, agent, public_key_pq=body.public_key_pq, challenge=body.challenge,
+            audience=_resolve_audience(request))
+    except AgentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if answer.pop("changed"):
+        agent_service.audit(
+            db, agent, "agent.pq_key_bound" if agent.public_key_pq else "agent.pq_key_removed",
+            ip=_client_ip(request), details={"agent_version": agent.agent_version})
+    return answer
 
 
 def _envelope_payload(job_type: str, meta: dict) -> dict:
@@ -526,9 +571,13 @@ def lease_job(request: Request, body: LeaseRequest = LeaseRequest(),
     except Exception:  # noqa: BLE001 — bookkeeping must never fail a lease
         logger.debug("agent: self-report update failed", exc_info=True)
 
+    # Unsigned, and only a prompt: an agent whose own state differs asks /signing-keys, whose
+    # answer is signed. Hiding or forging this cannot make an agent drop a key it has.
+    pq_signatures = config_service.get_bool(agent_service.PQ_SIGNATURES)
     claim = agent_service.lease_one(db, agent, want_job_types=body.want_job_types)
     if claim is None:
-        return {"job": None, "poll_interval_s": agent_service.DEFAULT_POLL_INTERVAL_S}
+        return {"job": None, "poll_interval_s": agent_service.DEFAULT_POLL_INTERVAL_S,
+                "pq_signatures": pq_signatures}
 
     envelope = {
         "job_id": claim["id"],
@@ -544,9 +593,9 @@ def lease_job(request: Request, body: LeaseRequest = LeaseRequest(),
     return {
         "job": envelope,
         # Provenance. An attacker who can INSERT a job row still cannot make the agent
-        # run it, because they cannot produce this signature.
-        "signature": agent_signing.sign_envelope(
-            agent_service.envelope_signing_key(), envelope),
+        # run it, because they cannot produce these signatures.
+        **agent_service.sign_for_agent(envelope),
+        "pq_signatures": pq_signatures,
         "heartbeat_interval_s": agent_service.DEFAULT_HEARTBEAT_INTERVAL_S,
     }
 
@@ -1339,6 +1388,8 @@ def _agent_row(agent: RemoteAgent, running: int = 0) -> dict:
         # Derived from the version, which the agent reports: a description, not a control.
         # dashboard_secrets_require_pq is what refuses an older one.
         "pq_sealing": agent_service.supports_pq_sealing(agent),
+        # Read from the row, not the version: whether it has actually bound the key.
+        "pq_signatures": bool(agent.public_key_pq),
         "policy_hash": agent.policy_hash or "",
         "enrolled_at": agent.enrolled_at,
         "last_seen_at": agent.last_seen_at,
@@ -1569,6 +1620,8 @@ def list_agents(current_user: User = Depends(require_explicit_permission("agents
             "dashboard_secrets_require_spire": config_service.get_bool(
                 REQUIRE_SPIRE_FOR_SECRETS),
             "dashboard_secrets_require_pq": _require_pq(),
+            "agent_pq_signatures_enabled": config_service.get_bool(
+                agent_service.PQ_SIGNATURES),
             "spire_min_agent_version": dashboard_spire.MIN_AGENT_VERSION,
             # For the "update available" badge: the newest release recorded, if any.
             "newest_release": _newest_release(db),

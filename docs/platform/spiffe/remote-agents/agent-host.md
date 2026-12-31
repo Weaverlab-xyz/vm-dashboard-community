@@ -68,6 +68,30 @@ Revocation does not depend on reaching the container. **Revoke** clears the stor
 key, so the next poll fails verification whatever that container is still doing, and any
 job it held is failed immediately rather than at the next reconcile.
 
+### Post-quantum signatures
+
+A large enough quantum computer could work out an Ed25519 private key from its public half.
+**Settings → Integrations → Remote Agents → Sign with a post-quantum algorithm as well**
+(`agent_pq_signatures_enabled`) adds an ML-DSA-65 signature to every request and every job,
+and both sides then require both signatures. It is on for a new install and off for one that
+existed before the setting.
+
+It needs agent **2.20 or later**. Turn it on whenever you like: each agent switches at its
+next poll with no job running, without a new enrolment, and an older agent keeps working as
+it is, marked **classical signature** on the Agents page. Each switch is in the audit log
+(`agent.pq_key_bound`, `agent.pq_key_removed`). An agent on disk keeps the second private key
+in `identity.json` beside the first; a SPIRE one keeps it in memory.
+
+Once an agent has switched:
+
+| If you | Then |
+|---|---|
+| Move the **dashboard** to a release without this | Turn the setting off first, and wait until no agent shows **post-quantum signature**. An agent still showing it refuses every job from that release: restart it if it attests through SPIRE, or issue it a new enrolment code |
+| Move an **enrolled agent** back to 2.19 or earlier | Turn the setting off first in the same way, or issue it a new enrolment code. The dashboard refuses its requests otherwise |
+| Restore an old copy of the **agent's state volume** | Issue it a new enrolment code. The copy lacks the second key |
+
+A SPIRE-attested agent needs none of that when it moves: it starts over at every attestation.
+
 ### Running under Podman
 
 Rootless Podman is a real improvement here and worth preferring — as long as it is

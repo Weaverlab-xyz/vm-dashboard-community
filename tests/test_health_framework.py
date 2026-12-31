@@ -464,6 +464,17 @@ def test_agent_sealing_is_amber_only_when_the_policy_refuses_it():
         assert core.overall(checks) == want, (can, required)
 
 
+def test_agent_signatures_never_change_the_status():
+    for key, wanted in ((None, False), (None, True), ("k", True), ("k", False)):
+        agent = SimpleNamespace(last_seen_at=NOW - timedelta(minutes=1),
+                                agent_version="2.19.0", public_key_pq=key)
+        checks = agents.agent_checks(agent, state="online", directories=0, can_directory=True,
+                                     hint="", now=NOW, want_pq_signatures=wanted)
+        detail = [c for c in checks if c["key"] == "signatures"][0]["detail"]
+        assert core.overall(checks) == "ok" and ("both are required" in detail) == bool(key)
+        assert ("2.20" in detail) == (wanted and not key)
+
+
 def _agent(auth_mode, **kw):
     return SimpleNamespace(last_seen_at=NOW - timedelta(minutes=1), agent_version="2.7.0",
                            auth_mode=auth_mode, **kw)

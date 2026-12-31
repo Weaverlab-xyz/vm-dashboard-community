@@ -89,6 +89,22 @@
             </span>
           </label>
 
+          <label class="flex items-start gap-2 pt-1">
+            <input type="checkbox" x-model="panelCfg.agent_pq_signatures_enabled"
+                   class="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+            <span class="text-sm text-gray-700">
+              Sign with a post-quantum algorithm as well
+              <span class="block text-[11px] text-gray-500">
+                Agents on 2.20 or later and the dashboard sign everything with Ed25519 and
+                ML-DSA-65, and refuse anything that lacks either. Agents switch by themselves
+                within a few polls, with no new enrolment; older agents keep working as they
+                are. <strong>Before moving the dashboard to an older release</strong>, turn this
+                off and wait until no agent on the Agents page shows
+                <em>post-quantum signature</em>: one that does would refuse that release's jobs.
+              </span>
+            </span>
+          </label>
+
           <!-- ── Signing audience (read-only) ──────────────────────────────────
                A separate box from the field above, because they are separate values and
                conflating them is the bug: Public base URL is what you *state*, the audience

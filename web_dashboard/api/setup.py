@@ -968,6 +968,9 @@ class RemoteAgentsFeatureConfig(BaseModel):
     # Opt-in: those credentials are released only under a post-quantum seal, which an agent
     # older than 2.19 cannot open. Off, such an agent gets an X25519 seal as before.
     dashboard_secrets_require_pq: bool = False
+    # Agents 2.20+ and the dashboard also sign with ML-DSA-65. Turn off, and wait for the
+    # agents, before going back to a release without it (docs/design/post-quantum.md).
+    agent_pq_signatures_enabled: bool = False
     # The SPIRE server itself, and the dashboard's own SPIFFE identity, are not about
     # agents: they are on SpiffeFeatureConfig ("spiffe"), the SPIFFE and SPIRE panel.
 

@@ -53,6 +53,7 @@ from urllib.parse import quote as _quote, urlparse
 
 import requests
 import yaml
+from cryptography.hazmat.primitives.asymmetric import mldsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey,
 )
@@ -104,6 +105,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 # API endpoint. The dashboard sends either only to an agent it deployed, SPIRE-attested,
 # with Kubernetes work allowed on its host (k8s_executor_service); a customer-hosted agent
 # never gets one, whatever its policy says.
+# 2.20 signs with ML-DSA-65 beside Ed25519 once the dashboard asks for it, and then refuses a
+# job envelope that lacks the second signature. Nothing else changed on the wire.
 # The PATCH digit exists so a host can be told apart from itself. Every gate here and in
 # agent_service compares (major, minor) only, so bumping it changes no behaviour anywhere —
 # what it changes is that the Agents page can answer "did this host actually pick up the
@@ -111,7 +114,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 # broker running the earlier one failed identically while reporting the same string as the
 # build that fixed it. A behaviour change the fleet cannot see is a behaviour change nobody
 # can confirm arrived, so bump this whenever the agent's behaviour moves.
-AGENT_VERSION = "2.19.0"
+AGENT_VERSION = "2.20.0"
 
 log = logging.getLogger("agent")
 
@@ -265,7 +268,10 @@ from .client import (  # noqa: E402,F401
     HEADER_AGENT_ID,
     HEADER_NONCE,
     HEADER_SIGNATURE,
+    HEADER_SIGNATURE_PQ,
     HEADER_TIMESTAMP,
+    KEYS_KIND,
+    PQ_CONTEXT,
     SEAL_ALG,
     SEAL_ALG_PQ,
     SEAL_INFO,
@@ -279,12 +285,16 @@ from .client import (  # noqa: E402,F401
     _HELD_LOCK,
     _JOB_CONTEXT,
     _MLKEM_SEED_BYTES,
+    _PQ_RETRY_S,
+    _PQ_SETTLE_S,
     _SEAL_KEY_BYTES,
     _SEAL_PQ_PRIVATE_BYTES,
     _SVID_WAIT_HINT_S,
     _new_keypair,
+    _new_keypair_pq,
     _open_sealed_pq,
     _parse_jwt_file,
+    _public_pq,
     _seal_b64,
     _sealed_payload,
     _wait_for_new_token,
@@ -565,21 +575,38 @@ def _resolve_all(host: str) -> list:
 
 class Identity:
     def __init__(self, agent_id: str, private_b64: str, dashboard_public: str,
-                 audience: str):
+                 audience: str, private_pq: str = "", dashboard_public_pq: str = ""):
         self.agent_id = agent_id
         self.private_b64 = private_b64
         self.dashboard_public = dashboard_public
         self.audience = audience
+        # ML-DSA-65 beside each Ed25519 key, exchanged after enrolment by
+        # Dashboard.sync_signing_keys. With the dashboard's half held, an envelope that
+        # lacks the second signature is refused.
+        self.private_pq = private_pq
+        self.dashboard_public_pq = dashboard_public_pq
+        self.pq_next_try = 0.0
 
     def sign(self, message: bytes) -> str:
         key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(self.private_b64))
         return base64.b64encode(key.sign(message)).decode("ascii")
 
-    def verify_dashboard(self, message: bytes, signature: str) -> bool:
+    def sign_pq(self, message: bytes) -> str:
+        key = mldsa.MLDSA65PrivateKey.from_seed_bytes(base64.b64decode(self.private_pq))
+        return base64.b64encode(key.sign(message, PQ_CONTEXT)).decode("ascii")
+
+    def verify_dashboard(self, message: bytes, signature: str, signature_pq: str = "",
+                         *, first_pq: str = "") -> bool:
+        """Both signatures, once this agent holds the dashboard's post-quantum key.
+        ``first_pq`` is the key an answer offers, and counts only while none is held."""
         try:
             key = Ed25519PublicKey.from_public_bytes(
                 base64.b64decode(self.dashboard_public))
             key.verify(base64.b64decode(signature), message)
+            pinned = self.dashboard_public_pq or first_pq
+            if pinned:
+                mldsa.MLDSA65PublicKey.from_public_bytes(base64.b64decode(pinned)).verify(
+                    base64.b64decode(signature_pq), message, PQ_CONTEXT)
             return True
         except Exception:  # noqa: BLE001 — every failure mode is one answer
             return False
@@ -593,7 +620,9 @@ class Identity:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump({"agent_id": self.agent_id, "private_key": self.private_b64,
                        "dashboard_public_key": self.dashboard_public,
-                       "audience": self.audience}, fh)
+                       "audience": self.audience,
+                       "private_key_pq": self.private_pq,
+                       "dashboard_public_key_pq": self.dashboard_public_pq}, fh)
         os.replace(tmp, _IDENTITY_FILE)
 
     @staticmethod
@@ -605,7 +634,9 @@ class Identity:
             return None
         try:
             return Identity(data["agent_id"], data["private_key"],
-                            data["dashboard_public_key"], data["audience"])
+                            data["dashboard_public_key"], data["audience"],
+                            data.get("private_key_pq") or "",
+                            data.get("dashboard_public_key_pq") or "")
         except KeyError:
             log.warning("identity file is incomplete; re-enrolling")
             return None
@@ -2019,6 +2050,8 @@ def main() -> int:
                 # Due, and jobs are still running: lease nothing new until they finish.
                 slots.wait_for_free(poll)
                 continue
+            if not slots.busy():
+                dashboard.sync_signing_keys()
             want = None if slots.serial else slots.wanted()
             if want is not None and not want and slots.busy():
                 # Every slot busy: nothing to ask for, so wait for one to free up rather

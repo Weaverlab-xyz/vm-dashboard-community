@@ -200,3 +200,7 @@ dashboard, like `runners/promote`), and that test pins the copy against
 `web_dashboard/services/agent_signing.py` byte for byte. Drift there would produce
 signatures that are always generated and never verify — a failure that looks like a
 revoked agent rather than a bug.
+
+Since 2.20 the agent also signs with ML-DSA-65 when the dashboard asks for it
+(`Dashboard.sync_signing_keys`), and from then on refuses a job that lacks the second
+signature. `tests/test_agent_pq_signatures.py` runs this client against the real API.

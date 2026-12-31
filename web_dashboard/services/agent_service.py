@@ -87,6 +87,10 @@ MAX_RESULT_BYTES = 256 * 1024
 # config_service). Distinct from jwt_secret_key: this one signs job envelopes, and
 # mixing the two would mean a leak of either forged both sessions and work.
 _SIGNING_KEY_CONFIG = "agent_envelope_signing_key"
+_SIGNING_KEY_PQ_CONFIG = "agent_envelope_signing_key_pq"
+
+# The setting that has agents bind an ML-DSA-65 key, and give it up again when it goes off.
+PQ_SIGNATURES = "agent_pq_signatures_enabled"
 
 
 class AgentError(Exception):
@@ -127,6 +131,67 @@ def envelope_public_key() -> str:
     """The public half agents pin at enrolment."""
     private = agent_signing.load_private_key(envelope_signing_key())
     return agent_signing.public_key_b64(private)
+
+
+def envelope_signing_key_pq(*, mint: bool = False) -> str:
+    """The dashboard's ML-DSA-65 seed, or "" when there is none and ``mint`` is off.
+
+    Minted with a plain INSERT, never an upsert. Turning the setting on brings the whole
+    fleet here at once, through more than one worker, and an agent that pinned a key a
+    second mint then replaced would refuse every job. It also means a stored key that no
+    longer decrypts is reported rather than written over.
+    """
+    seed = config_service.get(_SIGNING_KEY_PQ_CONFIG) or config_service.get_fresh(
+        _SIGNING_KEY_PQ_CONFIG)
+    if seed or not mint:
+        return seed
+    seed, _ = agent_signing.generate_keypair_pq()
+    if config_service.set_if_absent(_SIGNING_KEY_PQ_CONFIG, seed):
+        logger.info("agent: minted the dashboard's post-quantum envelope signing key")
+        return seed
+    seed = config_service.get_fresh(_SIGNING_KEY_PQ_CONFIG)
+    if not seed:
+        raise AgentError("The dashboard's stored post-quantum signing key cannot be read.")
+    return seed
+
+
+def sign_for_agent(payload: dict) -> dict:
+    """``{signature, signature_pq}`` over what an agent is about to act on.
+
+    The second is there whenever the dashboard has the key, bound row or not: an agent whose
+    last key exchange lost its answer may already require it, and any other ignores it."""
+    seed = envelope_signing_key_pq()
+    return {"signature": agent_signing.sign_envelope(envelope_signing_key(), payload),
+            "signature_pq": (agent_signing.sign_bytes_pq(seed, agent_signing.serialize(payload))
+                             if seed else "")}
+
+
+def exchange_signing_keys(db: Session, agent: RemoteAgent, *, public_key_pq: str,
+                          challenge: str, audience: str) -> dict:
+    """Bind the agent's ML-DSA-65 key and hand it the dashboard's, or end their use when the
+    setting is off. The caller has checked that the request was signed by ``public_key_pq``.
+
+    Trust carries over from the Ed25519 keys the two already hold, so what this protects is
+    everything after it: it must happen before such a key can be broken, not after.
+    """
+    # The setting straight from the database: this worker's copy can be seconds old, and an
+    # agent that hears "on" from one worker and "off" from the next would go back and forth.
+    config_service.invalidate()
+    dashboard_key = ""
+    if config_service.get_bool(PQ_SIGNATURES):
+        try:
+            agent_signing.load_public_key_pq(public_key_pq)
+        except agent_signing.SignatureError as exc:
+            raise AgentError(f"Invalid public key: {exc}")
+        dashboard_key = agent_signing.public_key_pq_b64(envelope_signing_key_pq(mint=True))
+    changed = (agent.public_key_pq or "") != (public_key_pq if dashboard_key else "")
+    if changed:
+        agent.public_key_pq = public_key_pq if dashboard_key else None
+        db.commit()
+    statement = agent_signing.key_statement(
+        agent_id=agent.id, audience=audience, challenge=challenge,
+        agent_key=public_key_pq if dashboard_key else "", dashboard_key=dashboard_key)
+    return {"changed": changed, "statement": statement, **sign_for_agent(statement)}
 
 
 # ── Registration (operator side) ──────────────────────────────────────────────
@@ -174,6 +239,7 @@ def reissue_enroll_code(db: Session, agent: RemoteAgent) -> str:
     agent.enroll_code_hash = hash_code(code)
     agent.enroll_expires_at = utcnow() + timedelta(minutes=ENROLL_TTL_MINUTES)
     agent.public_key = None
+    agent.public_key_pq = None
     agent.enrolled_at = None
     agent.spiffe_id = None
     agent.auth_mode = None
@@ -213,6 +279,7 @@ def bind_spiffe_id(db: Session, agent: RemoteAgent, spiffe_id: str) -> RemoteAge
     if not spiffe_id:
         if agent.auth_mode == "spiffe":
             agent.public_key = None
+            agent.public_key_pq = None
             agent.auth_mode = None
         agent.spiffe_id = None
         db.commit()
@@ -284,6 +351,7 @@ def _attest(db: Session, *, svid: str, public_key: str, proof: str, audiences,
                                         policy_hash=policy_hash, ip=ip)
     now = utcnow()
     agent.public_key = public_key          # replaces any Ed25519 key: one key per agent
+    agent.public_key_pq = None             # the old identity's; the new one binds its own
     agent.auth_mode = "spiffe"
     agent.agent_version = (agent_version or "")[:32]
     agent.policy_hash = (policy_hash or "")[:64] or agent.policy_hash
@@ -330,6 +398,7 @@ def revoke_agent(db: Session, agent: RemoteAgent) -> int:
     """
     agent.is_active = False
     agent.public_key = None
+    agent.public_key_pq = None
     agent.enroll_code_hash = None
     db.commit()
     # And SPIRE stops issuing SVIDs for it. The binding stays on the row, as the record of
@@ -449,6 +518,7 @@ def _redeem(db: Session, *, code: str, public_key: str, agent_version: str = "",
         raise AgentError(f"Invalid public key: {exc}")
 
     agent.public_key = public_key
+    agent.public_key_pq = None
     agent.policy_hash = (policy_hash or "")[:64]
     agent.agent_version = (agent_version or "")[:32]
     agent.enrolled_at = utcnow()
@@ -467,7 +537,7 @@ def _redeem(db: Session, *, code: str, public_key: str, agent_version: str = "",
 
 def authenticate(db: Session, *, agent_id: str, timestamp: str, nonce: str,
                  signature: str, audience: str, method: str, path: str,
-                 body: bytes, ip: str = "") -> RemoteAgent:
+                 body: bytes, ip: str = "", signature_pq: str = "") -> RemoteAgent:
     """Verify a signed agent request. Raises :class:`AgentError` on any failure.
 
     Order matters: signature first, nonce second. Recording a nonce before knowing the
@@ -478,12 +548,14 @@ def authenticate(db: Session, *, agent_id: str, timestamp: str, nonce: str,
     if not agent or not agent.is_active or not agent.public_key:
         raise AgentError("Unknown or inactive agent.")
 
-    def _verifies(key):
+    def _verifies(key, key_pq=""):
         return agent_signing.verify_request(
             key, agent_id=agent_id, timestamp=timestamp, nonce=nonce,
-            signature=signature, audience=audience, method=method, path=path, body=body)
+            signature=signature, audience=audience, method=method, path=path, body=body,
+            public_pq_b64=key_pq, signature_pq=signature_pq)
 
-    if not _verifies(agent.public_key):
+    # An agent that has bound a post-quantum key must use it.
+    if not _verifies(agent.public_key, agent.public_key_pq or ""):
         # Signed by the key the last attestation replaced: a second copy is still running.
         # Refused all the same; the check only decides whether a person is told.
         from . import agent_assurance_service

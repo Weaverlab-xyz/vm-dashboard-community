@@ -287,7 +287,7 @@ def init_db():
         # Idempotent, so two processes booting together at worst both write a valid token.
         try:
             from ..services import config_service as _cs
-            _cs.start_new_install_on_aes256(_seed_db)
+            _cs.start_new_install_post_quantum(_seed_db)
             _cs.reencrypt_stored_secrets(_seed_db)
         except Exception:  # noqa: BLE001 — a backfill must never stop the app booting
             _seed_db.rollback()

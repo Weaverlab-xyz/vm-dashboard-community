@@ -2,8 +2,9 @@
 
 > **Audience:** contributor · **Profile:** `both` · **Read this when:** you are changing how a secret is sealed, signed or encrypted, or someone asks whether the dashboard is ready for quantum computers.
 
-A plan in four phases. **Status: phases 1 to 3 are built; phase 4 is not.** Phases
-1 and 2 have not run against a live agent, cloud runner or VyOS router yet.
+A plan in four phases. **Status: phases 1 to 3 are built, and so is
+the agent half of phase 4; the rest of it waits on others.** None of them
+has run against a live agent, cloud runner or VyOS router yet.
 
 ## The threat, and what it orders
 
@@ -32,7 +33,8 @@ ML-KEM-1024, ML-DSA-87 and AES-256 throughout.
 | VyOS IPsec example (`vyos-ad-site-vpn.yml`) | DH group 20; ML-KEM optional on VyOS rolling | 2 |
 | Function database drivers (`FN_VENDOR_DIR` in the `Dockerfile`) | updated; the database servers still choose classical groups | 2 |
 | Stored secrets (`config_service.py`) | AES-256-GCM on new installs; older ones Fernet (AES-128) until switched | 3 |
-| Agent signatures, certificates, SSO tokens | Ed25519, RSA, ECDSA | 4 |
+| Agent signatures (`agent_signing.py` and its copy) | Ed25519, with ML-DSA-65 once switched on | 4 |
+| Certificates, SPIRE identities, SSO tokens | RSA, ECDSA | 4, waiting |
 | Login tokens, audit chain, passwords | HS256, SHA-256, bcrypt | none |
 
 ## Phase 1: secrets in transit (built)
@@ -105,11 +107,30 @@ Not bound to the row: a token copied from one row to another still decrypts, as 
 
 ## Phase 4: signatures
 
-* Agent traffic signed with Ed25519 **and** ML-DSA-65, both required to verify. An ML-DSA
-  public key is 2,604 base64 characters and `RemoteAgent.public_key` holds 64, so this needs
-  a schema change, and enrolled agents need a way to pin the new dashboard key.
-* ML-DSA as an option in `terraform/cert_ca/aws_pca`, once the provider is confirmed to
-  accept it.
+**Agent traffic (built).** With `agent_pq_signatures_enabled` on, requests and job envelopes
+carry an Ed25519 **and** an ML-DSA-65 signature over the same bytes, and both must verify.
+
+1. **The second key is bound after enrolment**, on `POST /api/agent/signing-keys`, not in it.
+   One path then serves new agents, enrolled ones and SPIRE ones, and nobody re-enrols. The
+   Ed25519 keys the two already hold vouch for the new ones, so it has to happen before
+   those can be broken.
+2. **A lease says whether the dashboard wants it** (`pq_signatures`). That is unsigned and
+   only a prompt: the answer that adds or drops a key is signed by every key the agent holds,
+   over a value the agent chose. An agent's row, once bound, refuses a single signature.
+3. **It is a setting, off for an existing install**, because an agent that requires the second
+   signature refuses jobs from an older dashboard, which cannot make one. Turning it off is
+   the way back: agents drop the key at their next idle poll.
+4. **Exchanged between jobs, private key saved first**, so neither a job's last report nor a
+   lost answer can leave the two sides disagreeing.
+
+A new enrolment or attestation starts on Ed25519 and binds a new key at its first poll. An
+older agent works as before and is marked on the Agents page; nothing refuses it yet.
+
+**AWS Private CA (not built).** Checked with `terraform validate`: provider 6.75.0 accepts
+`ML_DSA_65` for the key and the signature, and 5.100.0, the last 5.x, does not. So
+`terraform/cert_ca/aws_pca` would have to move to provider 6 first, which existing labs would
+then be destroyed with, and nothing here shows that the Password Safe plugin can issue from
+such a CA. Do both checks on a real account before adding the option.
 
 ## Waiting on others
 
