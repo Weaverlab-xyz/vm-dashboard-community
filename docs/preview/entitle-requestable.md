@@ -27,6 +27,9 @@ changes a policy or revokes a grant.
 - **Roles.** For each integration, its roles with their resource, whether they can be
   requested, the **workflow** that approves a request (the role's own, or else the
   integration's), and how many people hold each now. *Privileged only* is on by default.
+  The table shows 50 roles a page (or 100, 150 or 200), and each column has its own filter:
+  text for the role and for the resource or its integration, a list for the cloud and the
+  workflow, and held or not held. Filters apply to the whole list, not only the page shown.
 - **Granted automatically, by policy.** Each Entitle policy that grants a cloud role: the
   groups it grants to, the roles, and any bundles. Beside each group behind a privileged
   role: **how many people it reaches**, from the registered Entra directories (below).

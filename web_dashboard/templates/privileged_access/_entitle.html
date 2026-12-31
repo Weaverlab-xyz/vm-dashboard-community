@@ -53,12 +53,22 @@
       <section class="bg-white border border-gray-200 rounded-lg mb-6">
         <div class="px-4 py-3 border-b border-gray-100 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h3 class="text-sm font-semibold text-gray-800">Roles</h3>
-          <label class="text-xs text-gray-600 flex items-center gap-1">
-            <input type="checkbox" x-model="privilegedOnly"> Privileged only
-          </label>
+          <div class="flex items-center gap-4 text-xs text-gray-600">
+            <button type="button" x-show="filtering()" @click="clearFilters()"
+                    class="text-blue-600 hover:underline">Clear filters</button>
+            <label class="flex items-center gap-1">
+              <input type="checkbox" x-model="privilegedOnly" @change="page = 1"> Privileged only
+            </label>
+            <label class="flex items-center gap-1">Show
+              <select x-model.number="pageSize" @change="page = 1" aria-label="Roles per page"
+                      class="border border-gray-300 rounded px-1 py-1">
+                <template x-for="n in pageSizes" :key="n"><option :value="n" :selected="n === pageSize" x-text="n"></option></template>
+              </select>
+            </label>
+          </div>
         </div>
-        <p x-show="!shown().length" class="px-4 py-4 text-sm text-gray-500">None.</p>
-        <div x-show="shown().length" class="overflow-x-auto">
+        <p x-show="!data.roles.length" class="px-4 py-4 text-sm text-gray-500">None.</p>
+        <div x-show="data.roles.length" class="overflow-x-auto">
           <table class="min-w-full text-sm">
             <thead class="bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
               <tr>
@@ -68,10 +78,42 @@
                 <th class="text-left px-4 py-2">Workflow</th>
                 <th class="text-left px-4 py-2">Held now</th>
               </tr>
+              <tr class="normal-case tracking-normal">
+                <th class="px-4 pb-2">
+                  <input type="search" x-model="filters.role" @input="page = 1" placeholder="Filter" aria-label="Filter by role"
+                         class="w-full border border-gray-300 rounded px-2 py-1 font-normal text-gray-700">
+                </th>
+                <th class="px-4 pb-2">
+                  <input type="search" x-model="filters.resource" @input="page = 1" placeholder="Filter" aria-label="Filter by resource"
+                         class="w-full border border-gray-300 rounded px-2 py-1 font-normal text-gray-700">
+                </th>
+                <th class="px-4 pb-2">
+                  <select x-model="filters.cloud" @change="page = 1" aria-label="Filter by cloud"
+                          class="w-full border border-gray-300 rounded px-1 py-1 font-normal text-gray-700">
+                    <option value="">All</option>
+                    <template x-for="c in choices('cloud')" :key="c"><option :value="c" x-text="cloudText(c)"></option></template>
+                  </select>
+                </th>
+                <th class="px-4 pb-2">
+                  <select x-model="filters.workflow" @change="page = 1" aria-label="Filter by workflow"
+                          class="w-full border border-gray-300 rounded px-1 py-1 font-normal text-gray-700">
+                    <option value="">All</option>
+                    <template x-for="w in choices('workflow')" :key="w"><option :value="w" x-text="w"></option></template>
+                  </select>
+                </th>
+                <th class="px-4 pb-2">
+                  <select x-model="filters.held" @change="page = 1" aria-label="Filter by held now"
+                          class="w-full border border-gray-300 rounded px-1 py-1 font-normal text-gray-700">
+                    <option value="">All</option>
+                    <option value="held">Held</option>
+                    <option value="none">Not held</option>
+                  </select>
+                </th>
+              </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-              <template x-for="r in shown()" :key="r.integration + r.id">
-                <tr>
+              <template x-for="r in paged()" :key="r.integration + r.id">
+                <tr data-role-row>
                   <td class="px-4 py-2">
                     <span x-text="r.name"></span>
                     <span x-show="r.privileged" class="ml-1 text-[11px] bg-amber-50 text-amber-700 border border-amber-200 rounded px-1">privileged</span>
@@ -83,7 +125,7 @@
                   </td>
                   <td class="px-4 py-2 text-gray-600" x-text="cloudText(r.cloud)"></td>
                   <td class="px-4 py-2" :class="r.auto_approves ? 'text-red-700 font-medium' : 'text-gray-600'">
-                    <span x-text="r.workflow || 'None named'"></span>
+                    <span x-text="workflowText(r)"></span>
                     <span x-show="r.workflow_inherited && r.workflow" class="block text-xs text-gray-400">from the integration</span>
                   </td>
                   <td class="px-4 py-2 text-gray-600" x-text="r.held_now"></td>
@@ -91,6 +133,17 @@
               </template>
             </tbody>
           </table>
+        </div>
+        <p x-show="data.roles.length && !shown().length" class="px-4 py-4 text-sm text-gray-500">No role matches these filters.</p>
+        <div x-show="shown().length" class="px-4 py-3 border-t border-gray-100 flex items-center justify-between gap-3 text-xs text-gray-600">
+          <span data-role-count x-text="rangeText()"></span>
+          <div class="flex items-center gap-2">
+            <button type="button" @click="page = currentPage() - 1" :disabled="currentPage() <= 1"
+                    class="border border-gray-300 rounded px-2 py-1 disabled:opacity-50">Previous</button>
+            <span x-text="'Page ' + currentPage() + ' of ' + pageCount()"></span>
+            <button type="button" @click="page = currentPage() + 1" :disabled="currentPage() >= pageCount()"
+                    class="border border-gray-300 rounded px-2 py-1 disabled:opacity-50">Next</button>
+          </div>
         </div>
       </section>
 
@@ -205,6 +258,9 @@
 function entitlePrivileged() {
   return {
     loading: false, loaded: false, error: '', privilegedOnly: true, reach: null,
+    // The roles table: one integration can hold thousands, so it is shown a page at a time.
+    pageSizes: [50, 100, 150, 200], pageSize: 50, page: 1,
+    filters: { role: '', resource: '', cloud: '', workflow: '', held: '' },
     data: { state: '', detail: '', integrations: [], roles: [], policies: [],
             policies_state: '', truncated: false, findings: [], unchecked: [], users: null },
 
@@ -260,8 +316,48 @@ function entitlePrivileged() {
       return '· not counted';
     },
 
+    // Every role that passes the checkbox and all column filters, not just this page.
     shown() {
-      return this.privilegedOnly ? this.data.roles.filter(r => r.privileged) : this.data.roles;
+      const f = this.filters;
+      const has = (text, part) => String(text || '').toLowerCase().includes(part.trim().toLowerCase());
+      return this.data.roles.filter(r =>
+        (!this.privilegedOnly || r.privileged)
+        && has(r.name, f.role)
+        // The cell shows the resource above its integration, so either one matches.
+        && (has(r.resource, f.resource) || has(r.integration, f.resource))
+        && (!f.cloud || r.cloud === f.cloud)
+        && (!f.workflow || this.workflowText(r) === f.workflow)
+        && (!f.held || (f.held === 'held') === (r.held_now > 0)));
+    },
+
+    pageCount() { return Math.max(1, Math.ceil(this.shown().length / this.pageSize)); },
+
+    // Clamped, so a reload that returns fewer roles never leaves an empty page.
+    currentPage() { return Math.min(Math.max(1, this.page), this.pageCount()); },
+
+    paged() {
+      const from = (this.currentPage() - 1) * this.pageSize;
+      return this.shown().slice(from, from + this.pageSize);
+    },
+
+    rangeText() {
+      const total = this.shown().length, from = (this.currentPage() - 1) * this.pageSize;
+      return 'Showing ' + (from + 1) + '–' + Math.min(from + this.pageSize, total) + ' of ' + total;
+    },
+
+    // The values a column actually holds, so a choice can never match nothing by itself.
+    choices(column) {
+      const value = column === 'workflow' ? r => this.workflowText(r) : r => r[column];
+      return [...new Set(this.data.roles.map(value).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    },
+
+    workflowText(r) { return r.workflow || 'None named'; },
+
+    filtering() { return Object.values(this.filters).some(Boolean); },
+
+    clearFilters() {
+      this.filters = { role: '', resource: '', cloud: '', workflow: '', held: '' };
+      this.page = 1;
     },
 
     cloudText(c) { return { aws: 'AWS', azure: 'Azure', gcp: 'GCP' }[c] || c; },
