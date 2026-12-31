@@ -2305,6 +2305,11 @@ class CredentialGatewayFeatureConfig(BaseModel):
     credential_gateway_mcp_allowed_origins: str = ""
     credential_gateway_mcp_max_stream_life: str = "1h"
     credential_gateway_mcp_stream_idle_timeout: str = "10m"
+    credential_gateway_spiffe_trust_domain: str = ""
+    credential_gateway_spiffe_bundle_endpoint: str = ""
+    credential_gateway_spiffe_bootstrap_bundle: str = ""
+    credential_gateway_spiffe_endpoint_id: str = ""
+    credential_gateway_spiffe_audience: str = "ccgateway"
     credential_gateway_min_replicas: int = 1
     credential_gateway_max_replicas: int = 2
     credential_gateway_scale_cpu_target: int = 60

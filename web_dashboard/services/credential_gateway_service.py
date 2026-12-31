@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 # config STRICTLY -- an unknown field stops startup or refuses a reload -- so rendering for
 # a version this code has not been taught is how a deploy ends up crash-looping. Teach the
 # renderer first, then add the generation here; deploy refuses anything else.
-SUPPORTED_SCHEMAS = frozenset({"26.0", "26.1", "26.2", "26.3", "26.4"})
+SUPPORTED_SCHEMAS = frozenset({"26.0", "26.1", "26.2", "26.3", "26.4", "26.5"})
 
 # The reverse-proxy listener (the MCP Gateway) arrived in 26.2. An older image would refuse
 # the `reverse:` block it does not know, so nothing renders one for it.
@@ -277,7 +277,9 @@ def serialize(row: Optional[CredentialGateway]) -> Optional[dict]:
         "callers": [{"name": c["name"], "cidrs": c.get("cidrs", []),
                      "auth": c.get("auth", "token"),
                      "subject": (c.get("jwt") or {}).get("subject")
-                     or (c.get("jwt") or {}).get("subject_prefix") or [],
+                     or (c.get("jwt") or {}).get("subject_prefix")
+                     or (c.get("spiffe") or {}).get("id")
+                     or (c.get("spiffe") or {}).get("id_prefix") or [],
                      "app_id": c.get("app_id", "")} for c in spec["callers"]],
         "accounts": [{"name": a["name"], "safe": a["safe"], "object": a["object"],
                       "callers": a.get("callers", []), "preset": a.get("preset", "")}
@@ -399,6 +401,8 @@ def render_config(row: CredentialGateway, role: str, provider: dict) -> str:
         entry = {"name": c["name"]}
         if auth == "jwt":
             entry["jwt"] = dict(c["jwt"])
+        elif auth == "spiffe":
+            entry["spiffe"] = dict(c["spiffe"])
         elif auth == "app":
             entry["app_id"] = c["app_id"]
         else:
@@ -431,6 +435,11 @@ def render_config(row: CredentialGateway, role: str, provider: dict) -> str:
         doc["reverse"] = reverse
     else:
         doc["proxy"] = {"listen": ":3128"}
+    if any(c.get("auth") == "spiffe" for c in spec["callers"]):
+        problem = spiffe_native_problem()
+        if problem:
+            raise CredentialGatewayError(problem)
+        doc["spiffe"] = render_spiffe_section()[0]
     doc["providers"] = [provider]
     doc["callers"] = callers
     doc["ccp_accounts"] = [
@@ -460,6 +469,11 @@ def render_files(row: CredentialGateway) -> dict:
         files[f"caller-{c['name']}.token"] = token
     for c in spec["connectors"]:
         files[f"conn-{c['name']}.yaml"] = _dump(render_connector(c))
+    if any(c.get("auth") == "spiffe" for c in spec["callers"]):
+        problem = spiffe_native_problem()
+        if problem:
+            raise CredentialGatewayError(problem)
+        files.update(render_spiffe_section()[1])
     if any(c.get("refresh_on_401") for c in spec["connectors"]):
         problem = mcp_schema_problem("Refreshing a rotated token on a 401")
         if problem:
@@ -977,6 +991,96 @@ def spiffe_caller_block(issuer: str, trust_domain: str, audience: str = "", spif
     ``spiffe://td/agents/`` cannot match ``spiffe://td/agents-admin/...``, and a prefix that is
     only the trust-domain root is refused: that would let every workload in the domain in.
     """
+    ids, prefixes = _spiffe_rules(trust_domain, spiffe_id, spiffe_prefix)
+    block = oidc_caller_block(issuer, audience, subject=ids, subject_prefix=prefixes)
+    keys = (jwks_url or "").strip()
+    if keys:
+        parsed = urlparse(keys)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.fragment or re.search(r"\s", keys):
+            raise CredentialGatewayError("the key set URL must be an https:// address")
+        block["jwks_url"] = keys
+    return block
+
+
+# ── SPIFFE, native (gateway 26.5) ────────────────────────────────────────────
+# A caller named by SPIFFE ID. The gateway follows the trust domain's bundle (so SPIRE's key
+# rotation needs no change here) and verifies a JWT-SVID against it. That is the only route
+# that works for a DEFAULT SPIRE JWT-SVID: it carries no ``iss`` claim, which the ``jwt:``
+# rule needs, so the issuer route above cannot verify one.
+SPIFFE_MIN_SCHEMA = (26, 5)
+
+
+def spiffe_settings() -> dict:
+    return {"trust_domain": (_cfg("credential_gateway_spiffe_trust_domain") or "").strip().lower(),
+            "endpoint": (_cfg("credential_gateway_spiffe_bundle_endpoint") or "").strip(),
+            "bootstrap": (_cfg("credential_gateway_spiffe_bootstrap_bundle") or "").strip(),
+            "endpoint_id": (_cfg("credential_gateway_spiffe_endpoint_id") or "").strip(),
+            "audience": (_cfg("credential_gateway_spiffe_audience") or OIDC_AUDIENCE).strip()}
+
+
+def spiffe_native_configured() -> bool:
+    """True once a trust domain and bundle endpoint are set in Settings. From then on a
+    SPIFFE caller is matched natively, or refused: it never quietly falls back to the
+    issuer route, which cannot verify a default SPIRE token."""
+    s = spiffe_settings()
+    return bool(s["trust_domain"] and s["endpoint"])
+
+
+def spiffe_native_problem() -> Optional[str]:
+    """Why callers cannot be matched by SPIFFE ID right now, or ``None``."""
+    s = spiffe_settings()
+    if not (s["trust_domain"] and s["endpoint"]):
+        return ("set the SPIFFE trust domain and bundle endpoint in Settings first "
+                "(Credential Gateway)")
+    problem = mcp_schema_problem("Matching a caller by SPIFFE ID", SPIFFE_MIN_SCHEMA)
+    if problem:
+        return problem
+    if not _TRUST_DOMAIN_RE.match(s["trust_domain"]):
+        return (f"credential_gateway_spiffe_trust_domain {s['trust_domain']!r} must be a "
+                "DNS-style name such as example.org")
+    endpoint = urlparse(s["endpoint"])
+    if (endpoint.scheme != "https" or not endpoint.netloc or endpoint.fragment
+            or re.search(r"\s", s["endpoint"])):
+        return "credential_gateway_spiffe_bundle_endpoint must be an https:// URL"
+    if not _AUDIENCE_RE.match(s["audience"]):
+        return "credential_gateway_spiffe_audience must be 1-200 letters, digits or . _ : / @ -"
+    if s["bootstrap"]:
+        try:
+            doc = json.loads(s["bootstrap"])
+        except ValueError:
+            return "credential_gateway_spiffe_bootstrap_bundle must be the bundle JSON"
+        if not isinstance(doc, dict) or not doc.get("keys"):
+            return "credential_gateway_spiffe_bootstrap_bundle must be a bundle with keys"
+    if s["endpoint_id"]:
+        if not s["bootstrap"]:
+            return "credential_gateway_spiffe_endpoint_id needs a bootstrap bundle"
+        if not s["endpoint_id"].startswith("spiffe://"):
+            return "credential_gateway_spiffe_endpoint_id must be a spiffe:// ID"
+    return None
+
+
+def render_spiffe_section() -> tuple:
+    """The gateway's top-level ``spiffe:`` block, plus the files it points at."""
+    s = spiffe_settings()
+    domain: dict = {"name": s["trust_domain"], "bundle_endpoint": s["endpoint"]}
+    files: dict = {}
+    if s["bootstrap"]:
+        # The https_spiffe profile (SPIRE's default): a bundle that authenticates the endpoint.
+        # It is public trust material, not a secret.
+        domain["bootstrap_bundle"] = f"{MOUNT}/spiffe-bootstrap.json"
+        files["spiffe-bootstrap.json"] = s["bootstrap"] + "\n"
+        if s["endpoint_id"]:
+            domain["endpoint_id"] = s["endpoint_id"]
+    return {"jwt_audience": s["audience"], "trust_domains": [domain]}, files
+
+
+def _spiffe_rules(trust_domain: str, spiffe_id="", spiffe_prefix="") -> tuple:
+    """Validated ``(ids, prefixes)`` inside ONE trust domain, refused unless they name who.
+
+    A prefix must end in ``/`` so ``spiffe://td/agents/`` cannot match
+    ``spiffe://td/agents-admin/...``, and a prefix that is only the trust-domain root is
+    refused: that would let every workload in the domain in.
+    """
     td = (trust_domain or "").strip().lower()
     if not _TRUST_DOMAIN_RE.match(td):
         raise CredentialGatewayError(
@@ -997,13 +1101,26 @@ def spiffe_caller_block(issuer: str, trust_domain: str, audience: str = "", spif
         raise CredentialGatewayError(
             "name who may sign in: give a SPIFFE ID or a prefix such as "
             f"{root}agents/. Without one, every workload in the trust domain would match")
-    block = oidc_caller_block(issuer, audience, subject=ids, subject_prefix=prefixes)
-    keys = (jwks_url or "").strip()
-    if keys:
-        parsed = urlparse(keys)
-        if parsed.scheme != "https" or not parsed.netloc or parsed.fragment or re.search(r"\s", keys):
-            raise CredentialGatewayError("the key set URL must be an https:// address")
-        block["jwks_url"] = keys
+    return ids, prefixes
+
+
+def spiffe_native_block(trust_domain: str = "", spiffe_id="", spiffe_prefix="") -> dict:
+    """The ``spiffe:`` rule for a caller. The trust domain is the one set in Settings."""
+    problem = spiffe_native_problem()
+    if problem:
+        raise CredentialGatewayError(problem)
+    configured = spiffe_settings()["trust_domain"]
+    given = (trust_domain or "").strip().lower()
+    if given and given != configured:
+        raise CredentialGatewayError(
+            f"the gateway trusts {configured} (Settings), not {given}; leave the trust domain "
+            "blank or change the setting")
+    ids, prefixes = _spiffe_rules(configured, spiffe_id, spiffe_prefix)
+    block: dict = {}
+    if ids:
+        block["id"] = ids
+    if prefixes:
+        block["id_prefix"] = prefixes
     return block
 
 
@@ -1160,11 +1277,13 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
             raise CredentialGatewayError(problem)
     if auth == "oidc":
         jwt = oidc_caller_block(issuer, audience, subject, subject_prefix, claim, groups)
-    elif auth == "spiffe":
+    elif auth == "spiffe" and not spiffe_native_configured():
         jwt = spiffe_caller_block(issuer, trust_domain, audience, spiffe_id, spiffe_prefix,
                                   jwks_url)
     else:
         jwt = None
+    spiffe = (spiffe_native_block(trust_domain, spiffe_id, spiffe_prefix)
+              if auth == "spiffe" and spiffe_native_configured() else None)
     spec = load_spec(row)
     if any((c.get("reverse") or {}).get("path") == public for c in spec["connectors"]):
         raise CredentialGatewayError(f"the path {public} is already exposed; remove it first")
@@ -1179,6 +1298,8 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
         # that finds a shared-token caller (or a different subject rule) would otherwise
         # expose the server to the wrong identity.
         same = ((jwt is not None and existing.get("auth") == "jwt" and existing.get("jwt") == jwt)
+                or (spiffe is not None and existing.get("auth") == "spiffe"
+                    and existing.get("spiffe") == spiffe)
                 or (auth == "token" and existing.get("auth", "token") == "token"))
         if not same:
             raise CredentialGatewayError(
@@ -1186,6 +1307,9 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
                 "use another caller name, or remove it first")
     elif jwt is not None:
         _add_secretless_caller(db, row, name=clean_caller, auth="jwt", extra={"jwt": jwt})
+        spec = load_spec(row)
+    elif spiffe is not None:
+        _add_secretless_caller(db, row, name=clean_caller, auth="spiffe", extra={"spiffe": spiffe})
         spec = load_spec(row)
     else:
         minted = add_caller(db, row, name=clean_caller, cidrs=cidrs)
@@ -1199,7 +1323,10 @@ def connect_mcp_gateway(db: Session, row: CredentialGateway, *, host: str, path:
     _save_spec(db, row, spec)
     return {"connector": name, "host": target, "caller": clean_caller, "path": public,
             "token": minted["token"] if minted else None, "auth": auth,
-            "issuer": jwt["issuer"] if jwt else "", "audience": jwt["audience"] if jwt else ""}
+            "native": spiffe is not None,
+            "issuer": jwt["issuer"] if jwt else "",
+            "audience": (jwt["audience"] if jwt else
+                         spiffe_settings()["audience"] if spiffe is not None else "")}
 
 
 def _add_secretless_caller(db, row, *, name, auth, extra) -> str:
@@ -1274,16 +1401,26 @@ def connect_kubernetes(db: Session, row: CredentialGateway, *, issuer: str, name
     return {**out, "caller": caller, "subject": (jwt.get("subject") or jwt["subject_prefix"])[0]}
 
 
-def connect_spiffe(db: Session, row: CredentialGateway, *, issuer: str, trust_domain: str,
+def connect_spiffe(db: Session, row: CredentialGateway, *, issuer: str = "", trust_domain: str = "",
                    audience: str = "", spiffe_id="", spiffe_prefix="", jwks_url: str = "",
                    safe: str, obj: str, secret_path: str = "", system: str = "",
                    account: str = "", caller_name: str = "spiffe-workloads") -> dict:
     """A secretless caller for SPIRE workloads, plus the CCP account they may fetch."""
+    if spiffe_native_configured():
+        rule = spiffe_native_block(trust_domain, spiffe_id, spiffe_prefix)
+        ref = secret_ref(secret_path, system, account, "the credential")
+        caller = _add_secretless_caller(db, row, name=caller_name, auth="spiffe",
+                                        extra={"spiffe": rule})
+        out = _add_account(db, row, preset="spiffe", caller=caller, safe=safe, obj=obj, ref=ref)
+        return {**out, "caller": caller, "native": True, "issuer": "",
+                "audience": spiffe_settings()["audience"],
+                "subject": (rule.get("id") or rule["id_prefix"])[0]}
     jwt = spiffe_caller_block(issuer, trust_domain, audience, spiffe_id, spiffe_prefix, jwks_url)
     ref = secret_ref(secret_path, system, account, "the credential")
     caller = _add_secretless_caller(db, row, name=caller_name, auth="jwt", extra={"jwt": jwt})
     out = _add_account(db, row, preset="spiffe", caller=caller, safe=safe, obj=obj, ref=ref)
-    return {**out, "caller": caller, "issuer": jwt["issuer"], "audience": jwt["audience"],
+    return {**out, "caller": caller, "native": False, "issuer": jwt["issuer"],
+            "audience": jwt["audience"],
             "subject": (jwt.get("subject") or jwt["subject_prefix"])[0]}
 
 
@@ -1340,6 +1477,22 @@ def integration_usage(row: CredentialGateway, integration: str, **p) -> dict:
         public = p.get("path") or "/pathfinder"
         url = f"{base}{public}"
         who = p.get("caller") or "mcp-agent"
+        if p.get("auth") == "spiffe" and p.get("native"):
+            aud = p.get("audience") or OIDC_AUDIENCE
+            return {"url": url, "header": "Authorization: Bearer <jwt-svid>",
+                    "claude": (f"claude mcp add --transport http {who} {url} "
+                               '--header "Authorization: Bearer $GATEWAY_JWT_SVID"'),
+                    "note": (f"The workload gets a JWT-SVID from its local SPIRE agent "
+                             f"(spire-agent api fetch jwt -audience {aud}) and sends it as the "
+                             "bearer token. The gateway verifies it against the trust bundle it "
+                             "follows, so there is no issuer or key set to configure and SPIRE "
+                             "key rotation needs no change. It checks the audience, the expiry "
+                             "and your SPIFFE ID rule, then replaces the token with the MCP "
+                             "server's own; it is never forwarded. A JWT-SVID is short-lived, so "
+                             "the client must fetch a fresh one before it expires. It does not "
+                             "read MCP messages or restrict tools. Not run against a real SPIRE "
+                             "server."),
+                    "status": "from-docs"}
         if p.get("auth") == "spiffe":
             aud = p.get("audience") or OIDC_AUDIENCE
             return {"url": url, "header": "Authorization: Bearer <jwt-svid>",
@@ -1415,11 +1568,17 @@ def integration_usage(row: CredentialGateway, integration: str, **p) -> dict:
             "| jq -r '.[0].svids[0].svid')",
             'curl -H "Authorization: Bearer $TOKEN" '
             f'"{base}/AIMWebService/api/Accounts?{query}"']),
-            "note": "A JWT-SVID is short-lived: fetch one per call, or let the SPIRE agent "
+            "note": (("A JWT-SVID is short-lived: fetch one per call, or let the SPIRE agent "
+                      "cache it. The gateway verifies it against the trust bundle it follows "
+                      "(audience, expiry, signature, and your SPIFFE ID rule), so no issuer or "
+                      "key set is needed and SPIRE key rotation needs no change here. Check the "
+                      "output format of spire-agent on your version: this command has not been "
+                      "run.") if p.get("native") else
+                     "A JWT-SVID is short-lived: fetch one per call, or let the SPIRE agent "
                     "cache it. The gateway checks the signature, the issuer, the audience, the "
                     "expiry and the SPIFFE ID rule, and must reach the SPIRE OIDC discovery "
                     "provider (or the key set URL you gave). Check the output format of "
-                    "spire-agent on your version: this command has not been run.",
+                    "spire-agent on your version: this command has not been run."),
             "status": "from-docs"}
     if integration == "ansible":
         return {"snippet": "\n".join([

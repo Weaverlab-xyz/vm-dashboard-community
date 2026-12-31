@@ -77,7 +77,17 @@ def get_instance(db: Session = Depends(get_db),
     return {"gateway": svc.serialize(svc.current(db)),
             "deploy_blocked": svc.deploy_ineligible_reason(db),
             "image": svc.image_ref() if _image_ok() else "",
-            "provider_type": _provider_type()}
+            "provider_type": _provider_type(),
+            "spiffe_native": _spiffe_native()}
+
+
+def _spiffe_native() -> bool:
+    """Whether callers are matched by SPIFFE ID. A settings read that fails must not take the
+    status page down: the form then just shows the issuer fields."""
+    try:
+        return svc.spiffe_native_configured()
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _image_ok() -> bool:
@@ -239,8 +249,10 @@ class McpGatewayRequest(_Ref):
 
 
 class SpiffeRequest(_Ref):
-    issuer: str                    # the SPIRE OIDC discovery provider, as in the token's iss
-    trust_domain: str
+    # issuer / jwks_url are only for the issuer route; with a trust domain and bundle endpoint
+    # set in Settings (gateway 26.5) the caller is matched by SPIFFE ID and they are ignored.
+    issuer: str = ""               # the SPIRE OIDC discovery provider, as in the token's iss
+    trust_domain: str = ""
     audience: str = ""
     spiffe_id: str = ""
     spiffe_prefix: str = ""
@@ -275,9 +287,11 @@ def _connect(db, user, fn, usage_name, **kwargs):
                                   safe=result.get("safe", ""), object=result.get("object", ""),
                                   app_id=result.get("app_id", ""), path=result.get("path", ""),
                                   **({"auth": result.get("auth", "oidc"), "issuer": result.get("issuer", ""),
-                                      "audience": result.get("audience", "")}
+                                      "audience": result.get("audience", ""),
+                                      "native": result.get("native", False)}
                                      if usage_name == "mcp-gateway" else {}),
-                                  **({"audience": result.get("audience", "")}
+                                  **({"audience": result.get("audience", ""),
+                                      "native": result.get("native", False)}
                                      if usage_name == "spiffe" else {}))
     return {**result, "job_id": applied["job_id"], "usage": usage}
 

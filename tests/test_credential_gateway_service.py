@@ -17,6 +17,7 @@ No database, no cloud, no terraform binary: config_service is stubbed and the mo
 read as text. Stdlib + PyYAML.
 """
 import os
+import json
 import re
 import sys
 
@@ -787,7 +788,7 @@ def test_the_26_3_image_is_accepted_and_still_renders_the_mcp_listener():
     assert svc.schema_for_version("26.4.0") == "26.4"
     from web_dashboard.config import Settings          # the shipped default must be a taught line
     assert svc.schema_problem(Settings.model_fields["credential_gateway_image_version"].default) is None
-    assert svc.schema_problem("26.5.0")             # a line this renderer was never taught
+    assert svc.schema_problem("26.6.0")             # a line this renderer was never taught
     with _Config(credential_gateway_image_version="26.3.0"):
         assert svc.mcp_schema_problem() is None
         row = _mcp_row()
@@ -913,6 +914,118 @@ def test_the_spiffe_ccp_integration_adds_a_secretless_caller_and_an_account():
         assert "spire-agent api fetch jwt" in snippet and "Bearer $TOKEN" in snippet
         _refused(svc.connect_spiffe, db=_Db(), row=_mcp_row(), issuer=_SPIRE, trust_domain="example.org",
                  safe="Prod", obj="k", secret_path="a/b")          # no rule: refused before any write
+
+
+_NATIVE = {"credential_gateway_image_version": "26.5.0",
+           "credential_gateway_spiffe_trust_domain": "example.org",
+           "credential_gateway_spiffe_bundle_endpoint": "https://spire.example.org:8443"}
+_BUNDLE = '{"keys": [{"use": "x509-svid", "kty": "EC"}]}'
+
+
+def test_the_26_5_image_is_taught_and_native_spiffe_needs_it():
+    assert svc.schema_for_version("26.5.0") == "26.5"
+    assert svc.schema_problem("26.6.0")
+    with _Config(**{**_NATIVE, "credential_gateway_image_version": "26.4.0"}):
+        assert svc.spiffe_native_configured()
+        assert "26.5.0 or later" in svc.spiffe_native_problem()
+    with _Config(**_NATIVE):
+        assert svc.spiffe_native_problem() is None
+    with _Config(credential_gateway_image_version="26.5.0"):
+        assert not svc.spiffe_native_configured() and svc.spiffe_native_problem()
+
+
+def test_a_native_spiffe_caller_renders_the_trust_section_and_the_id_rule():
+    with _Config(**_NATIVE, credential_gateway_spiffe_audience="gw-aud"):
+        row = _mcp_row()
+        out = svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf",
+                                      secret_path="a/b", caller_name="planner", auth="spiffe",
+                                      spiffe_id="spiffe://example.org/agents/planner")
+        assert out["native"] is True and out["token"] is None and out["audience"] == "gw-aud"
+        caller = next(c for c in svc.load_spec(row)["callers"] if c["name"] == "planner")
+        assert caller["auth"] == "spiffe"
+        assert caller["spiffe"] == {"id": ["spiffe://example.org/agents/planner"]}
+        for role in ("ccp", "proxy", "mcp"):
+            doc = yaml.safe_load(svc.render_config(row, role, svc.render_provider()[0]))
+            assert doc["spiffe"] == {"jwt_audience": "gw-aud", "trust_domains": [
+                {"name": "example.org", "bundle_endpoint": "https://spire.example.org:8443"}]}
+            entry = next(c for c in doc["callers"] if c["name"] == "planner")
+            assert entry == {"name": "planner", "spiffe": caller["spiffe"]}      # no jwt, no token
+        assert not any(k.startswith("caller-") for k in svc.render_files(row)["common_files"])
+        usage = svc.integration_usage(row, "mcp-gateway", path="/pf", caller="planner",
+                                      auth="spiffe", native=True, audience="gw-aud")
+        assert "trust bundle" in usage["note"] and "gw-aud" in usage["note"]
+
+
+def test_the_bootstrap_bundle_travels_as_a_file_and_is_checked_first():
+    with _Config(**_NATIVE, credential_gateway_spiffe_bootstrap_bundle=_BUNDLE,
+                 credential_gateway_spiffe_endpoint_id="spiffe://example.org/spire/server"):
+        row = _mcp_row()
+        svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf", secret_path="a/b",
+                                auth="spiffe", spiffe_prefix="spiffe://example.org/agents/")
+        doc = yaml.safe_load(svc.render_config(row, "ccp", svc.render_provider()[0]))
+        td = doc["spiffe"]["trust_domains"][0]
+        assert td["bootstrap_bundle"].endswith("/spiffe-bootstrap.json")
+        assert td["endpoint_id"] == "spiffe://example.org/spire/server"
+        files = svc.render_files(row)["common_files"]
+        assert json.loads(files["spiffe-bootstrap.json"]) == json.loads(_BUNDLE)
+    for bad in ({"credential_gateway_spiffe_bundle_endpoint": "http://spire.example.org"},
+                {"credential_gateway_spiffe_bootstrap_bundle": "not json"},
+                {"credential_gateway_spiffe_bootstrap_bundle": '{"keys": []}'},
+                {"credential_gateway_spiffe_endpoint_id": "spiffe://example.org/spire/server"},
+                {"credential_gateway_spiffe_trust_domain": "not a domain"}):
+        with _Config(**{**_NATIVE, **bad}):
+            assert svc.spiffe_native_problem(), bad
+
+
+def test_native_never_falls_back_to_the_issuer_route_and_refuses_a_foreign_domain():
+    kw = {"host": "mcp.example.com", "path": "/pf", "secret_path": "a/b", "auth": "spiffe",
+          "caller_name": "planner", "issuer": "https://oidc.example.org",
+          "spiffe_prefix": "spiffe://example.org/agents/"}
+    # configured but the image is too old: refused, not quietly the issuer route
+    with _Config(**{**_NATIVE, "credential_gateway_image_version": "26.4.0"}):
+        row = _mcp_row()
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=row, **kw)
+        assert svc.load_spec(row)["callers"] == []
+    with _Config(**_NATIVE):
+        row = _mcp_row()
+        for bad in ({"trust_domain": "other.org"},
+                    {"spiffe_prefix": "spiffe://example.org/"},                  # the whole domain
+                    {"spiffe_prefix": "spiffe://other.org/agents/"},
+                    {"spiffe_prefix": ""}):
+            _refused(svc.connect_mcp_gateway, db=_Db(), row=row, **{**kw, **bad})
+        assert svc.load_spec(row)["callers"] == []
+        svc.connect_mcp_gateway(_Db(), row, **kw)
+        svc.connect_mcp_gateway(_Db(), row, **{**kw, "host": "mcp2.example.com", "path": "/two"})
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=row,
+                 **{**kw, "host": "mcp3.example.com", "path": "/three",
+                    "spiffe_prefix": "spiffe://example.org/other/"})
+    # not configured: the issuer route still works, and still wants an issuer
+    with _Config(credential_gateway_image_version="26.5.0"):
+        row = _mcp_row()
+        issuer_route = {**kw, "trust_domain": "example.org"}
+        svc.connect_mcp_gateway(_Db(), row, **issuer_route)
+        assert next(c for c in svc.load_spec(row)["callers"])["auth"] == "jwt"
+        _refused(svc.connect_mcp_gateway, db=_Db(), row=_mcp_row(), **{**issuer_route, "issuer": ""})
+
+
+def test_a_native_spiffe_ccp_integration_adds_a_secretless_caller_and_an_account():
+    with _Config(**_NATIVE):
+        row = _mcp_row()
+        out = svc.connect_spiffe(_Db(), row, spiffe_prefix="spiffe://example.org/ci/",
+                                 safe="Prod", obj="deploy-key", secret_path="a/b")
+        assert out["native"] is True and out["subject"] == "spiffe://example.org/ci/"
+        spec = svc.load_spec(row)
+        caller = next(c for c in spec["callers"] if c["name"] == "spiffe-workloads")
+        assert caller["auth"] == "spiffe" and caller["spiffe"] == {"id_prefix": ["spiffe://example.org/ci/"]}
+        assert spec["accounts"][0]["callers"] == ["spiffe-workloads"]
+        assert "spiffe" in yaml.safe_load(svc.render_config(row, "ccp", svc.render_provider()[0]))
+        note = svc.integration_usage(row, "spiffe", native=True)["note"]
+        assert "trust bundle" in note
+    with _Config(**_NATIVE):                                # no spiffe caller: no section
+        row = _mcp_row()
+        svc.connect_mcp_gateway(_Db(), row, host="mcp.example.com", path="/pf", secret_path="a/b",
+                                auth="token")
+        assert "spiffe" not in yaml.safe_load(svc.render_config(row, "ccp", svc.render_provider()[0]))
 
 
 if __name__ == "__main__":
