@@ -86,7 +86,8 @@ def _spiffe_native() -> bool:
     status page down: the form then just shows the issuer fields."""
     try:
         return svc.spiffe_native_configured()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("credential gateway: could not read the SPIFFE settings: %s", exc)
         return False
 
 
