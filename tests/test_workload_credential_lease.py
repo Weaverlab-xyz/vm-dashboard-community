@@ -1245,6 +1245,21 @@ def test_the_sign_in_check_reports_what_entra_said():
     assert _sign_in(503, ValueError("not json"))[0] == "HTTP 503"
 
 
+# ── An Azure lease with no usable expiry is still cached ─────────────────────
+
+def test_a_new_azure_lease_without_an_expiry_is_held_for_the_minimum_ttl():
+    for reported in (None, NOW - timedelta(hours=5)):
+        out = lease._with_azure_expiry({"expires_at": reported, "lease_id": "L"}, NOW)
+        assert out["expires_at"] == NOW + timedelta(seconds=lease._AZURE_MIN_TTL_SECONDS)
+        assert out["lease_id"] == "L"
+        assert lease._usable(_snap(expires_at=out["expires_at"]), NOW)
+
+
+def test_a_reported_azure_expiry_is_kept():
+    reported = {"expires_at": NOW + timedelta(hours=8)}
+    assert lease._with_azure_expiry(reported, NOW) is reported
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failures = 0
