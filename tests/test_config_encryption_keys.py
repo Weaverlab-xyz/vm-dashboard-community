@@ -314,13 +314,13 @@ def test_only_an_empty_install_starts_on_v2():
         db.commit()
         cs.invalidate()
         assert db.query(User).count() == 0
-        cs.start_new_install_on_aes256(db)
+        cs.start_new_install_post_quantum(db)
         assert cs.aes256_enabled()
         db.query(AppConfig).delete()
         db.commit()
         cs.invalidate()
         cs.set("setup_complete", "1")                 # an install that predates the setting
-        cs.start_new_install_on_aes256(db)
+        cs.start_new_install_post_quantum(db)
         assert not cs.aes256_enabled(), "an existing install was switched without being asked"
 
 

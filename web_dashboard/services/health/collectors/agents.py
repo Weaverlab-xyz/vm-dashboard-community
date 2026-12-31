@@ -58,6 +58,21 @@ def sealing_check(can_seal: bool, required: bool, version: str) -> dict:
                       "the agent to 2.19 or later for post-quantum sealing.")
 
 
+def signature_check(bound: bool, wanted: bool) -> dict:
+    """Whether the agent and the dashboard also sign with ML-DSA-65. Never amber: an agent
+    without it works as before."""
+    if bound:
+        detail = "Requests and jobs are signed with Ed25519 and ML-DSA-65; both are required."
+        if not wanted:
+            detail += " The setting is off: the agent gives the second key up at its next poll."
+    elif wanted:
+        detail = ("Signed with Ed25519 only. An agent on 2.20 or later adds ML-DSA-65 the next "
+                  "time it polls with no job running.")
+    else:
+        detail = "Signed with Ed25519."
+    return core.check("signatures", "Signatures", core.OK, detail)
+
+
 def identity_note(items: list) -> dict | None:
     """The fleet line: how many agents still keep a signing key on disk.
 
@@ -83,7 +98,7 @@ def identity_note(items: list) -> dict | None:
 
 def agent_checks(agent, *, state: str, directories: int, can_directory: bool,
                  hint: str, now: datetime, pq_sealing: bool = False,
-                 require_pq: bool = False) -> list:
+                 require_pq: bool = False, want_pq_signatures: bool = False) -> list:
     """Checks for one agent. Pure: the caller resolves status and version answers."""
     checks = []
     if state == "online":
@@ -105,6 +120,8 @@ def agent_checks(agent, *, state: str, directories: int, can_directory: bool,
         checks.append(core.check("version", "Version", core.OK, f"Version {version}."))
     checks.append(identity_check(agent))
     checks.append(sealing_check(pq_sealing, require_pq, version))
+    checks.append(signature_check(bool(getattr(agent, "public_key_pq", None)),
+                                  want_pq_signatures))
     return checks
 
 
@@ -113,6 +130,7 @@ async def collect(db) -> list:
     from ....database import ManagedDirectory, RemoteAgent
     now = utcnow()
     require_pq = config_service.get_bool("dashboard_secrets_require_pq")
+    want_pq_signatures = config_service.get_bool(agent_service.PQ_SIGNATURES)
     bound: dict = {}
     for (agent_id,) in (db.query(ManagedDirectory.agent_id)
                         .filter(ManagedDirectory.agent_id.isnot(None),
@@ -128,5 +146,6 @@ async def collect(db) -> list:
                                 can_directory=agent_service.supports_directory(agent),
                                 hint=agent_service.directory_upgrade_hint(agent),
                                 now=now, pq_sealing=agent_service.supports_pq_sealing(agent),
-                                require_pq=require_pq)))
+                                require_pq=require_pq,
+                                want_pq_signatures=want_pq_signatures)))
     return items

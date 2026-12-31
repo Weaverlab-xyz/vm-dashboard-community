@@ -78,6 +78,8 @@ SECRET_REGISTRY: list = [
 # is NOT one, and must stay legible. tests/test_secret_keys.py fails when a setting whose
 # name looks secret is in neither this list nor its short, reasoned allowlist.
 SECRET_KEYS: frozenset = frozenset(k for k, _ in SECRET_REGISTRY) | frozenset({
+    # the dashboard's own private keys: whoever holds them can sign work for every agent
+    "agent_envelope_signing_key", "agent_envelope_signing_key_pq",
     # cloud credentials
     "azure_acr_password", "ansible_aci_acr_password",
     # BeyondTrust Gateway deploy keys, one per runtime

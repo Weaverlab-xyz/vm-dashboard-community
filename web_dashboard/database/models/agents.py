@@ -42,6 +42,10 @@ class RemoteAgent(Base):
 
     # Base64 raw Ed25519 public key (32 bytes -> 44 chars). NULL until enrolled.
     public_key = Column(String(64), nullable=True)
+    # Base64 raw ML-DSA-65 public key (1952 bytes -> 2604 chars), bound after enrolment by
+    # an agent 2.20+ (docs/design/post-quantum.md). Set: a request must carry both
+    # signatures. NULL: Ed25519 alone. Always cleared when `public_key` changes.
+    public_key_pq = Column(Text, nullable=True)
     # sha256 of the agent's local policy.yaml, self-reported on every poll. The
     # dashboard cannot change the policy — it can only show the operator that the hash
     # moved, which is the point: the file is the customer's, not ours.

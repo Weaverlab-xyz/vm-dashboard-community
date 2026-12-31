@@ -493,6 +493,10 @@ class Settings(BaseSettings):
     # Release them only under a post-quantum seal (docs/design/post-quantum.md). Off by
     # default: agents older than 2.19 can only open the X25519 one.
     dashboard_secrets_require_pq: bool = False
+    # Agents and the dashboard also sign with ML-DSA-65 (agent 2.20+; same document). Off
+    # for an existing install, because an agent that has bound the key refuses jobs from an
+    # older dashboard. Going off makes agents give it up again.
+    agent_pq_signatures_enabled: bool = False
     # The dashboard's own SPIFFE identity (docs/design/dashboard-workload-identity.md):
     # JWT-SVID files for spiffe://<td>/dashboard, one per audience, for federated cloud
     # access. Off by default; a stored cloud key still wins over a token file.

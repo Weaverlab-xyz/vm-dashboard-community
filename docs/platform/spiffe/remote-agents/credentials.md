@@ -125,6 +125,8 @@ post-quantum sealing for dashboard-held credentials** (Settings → Remote Agent
 that collect their credential from the dashboard too: their image needs `cryptography` 48 or
 later.
 
+Signatures have a [setting of their own](agent-host.md#post-quantum-signatures).
+
 The seal is bound to the agent, the job **and the connection ref**. That last one is the
 least obvious and the most important: without it a credential released for `dc1-vcenter`
 could be relabelled as the credential for a connection pointing somewhere else, which turns

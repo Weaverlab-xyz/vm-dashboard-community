@@ -342,12 +342,14 @@ def set_aes256(db, enabled: bool) -> int:
     return reencrypt_stored_secrets(db)
 
 
-def start_new_install_on_aes256(db) -> None:
-    """Turn v2 on for an install with no settings and no users yet: there is no older
-    process or stored secret for it to surprise."""
+def start_new_install_post_quantum(db) -> None:
+    """Turn on what an existing install switches by hand (AES-256 at rest, post-quantum
+    agent signatures) for one with no settings and no users yet: there is no older process,
+    stored secret or enrolled agent for either to surprise."""
     from ..database import AppConfig, User
     if db.query(AppConfig.key).first() is None and db.query(User.id).first() is None:
         set(AES256_KEY, "1")
+        set("agent_pq_signatures_enabled", "1")
 
 
 def encrypt_value(value: str) -> str:
@@ -689,6 +691,26 @@ def get_bool(key: str, default: bool = False) -> bool:
     # Fall back to settings (env var)
     from ..config import settings
     return bool(getattr(settings, key, default))
+
+
+def set_if_absent(key: str, value: str) -> bool:
+    """Store a global value only when the key has no row yet; False when it has one, readable
+    or not. For a key two processes may mint at the same moment, where the loser must use
+    the winner's instead of replacing it."""
+    from sqlalchemy.exc import IntegrityError
+    from ..database import SessionLocal, AppConfig
+    with SessionLocal() as db:
+        if db.query(AppConfig).filter(AppConfig.key == key,
+                                      AppConfig.workgroup.is_(None)).first():
+            return False
+        db.add(AppConfig(key=key, value=_encrypt(value)))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return False
+    invalidate()
+    return True
 
 
 def set(key: str, value: str, workgroup: str | None = None) -> None:

@@ -1,4 +1,4 @@
-"""Ed25519 request/envelope signing for the remote on-prem agent.
+"""Request/envelope signing for the remote on-prem agent: Ed25519, and ML-DSA-65 with it.
 
 Why signatures and not a bearer token
 -------------------------------------
@@ -23,6 +23,13 @@ Both directions are signed, with different keys and for different reasons:
   Signing keys are asymmetric rather than a shared HMAC secret precisely so a leaked
   agent-side key cannot be used to forge work *for* that agent.
 
+The second signature
+--------------------
+A quantum computer could compute an Ed25519 private key from its public half. Once an agent
+has bound an ML-DSA-65 key (``POST /api/agent/signing-keys``), every request and every
+envelope carries two signatures over the same bytes, and both must verify: forging one takes
+breaking both. The Ed25519 half is unchanged, so an older agent or dashboard still reads it.
+
 Pure and stdlib-only apart from ``cryptography`` (already a dependency —
 ``config_service`` imports Fernet from it), so the whole module is testable without
 FastAPI, a database, or a network.
@@ -37,6 +44,7 @@ import time
 from typing import Optional
 
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric import mldsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey, Ed25519PublicKey,
 )
@@ -47,6 +55,7 @@ HEADER_AGENT_ID = "X-Agent-Id"
 HEADER_TIMESTAMP = "X-Agent-Timestamp"
 HEADER_NONCE = "X-Agent-Nonce"
 HEADER_SIGNATURE = "X-Agent-Signature"
+HEADER_SIGNATURE_PQ = "X-Agent-Signature-PQ"
 
 # How far a request's timestamp may be from ours. Wide enough to absorb ordinary clock
 # skew and a slow proxy hop, narrow enough that the nonce table stays small — the
@@ -56,6 +65,13 @@ SIGNATURE_WINDOW_SECONDS = 60
 # Ed25519 raw keys are always 32 bytes; the signature is always 64.
 _PUBLIC_KEY_BYTES = 32
 _SIGNATURE_BYTES = 64
+# ML-DSA-65 (FIPS 204). The private half is stored as its 32-byte seed.
+_PQ_PUBLIC_KEY_BYTES = 1952
+# FIPS 204's own domain separation, so this signature means nothing in another protocol.
+PQ_CONTEXT = b"vm-dashboard/agent-signing/v1"
+
+# Marks the signed answer of /api/agent/signing-keys. A job envelope never carries it.
+KEYS_KIND = "agent-signing-keys"
 
 
 class SignatureError(Exception):
@@ -187,9 +203,64 @@ def verify_bytes(public_b64: str, signature_b64: str, message: bytes) -> bool:
         return False
 
 
+# ── The post-quantum half ─────────────────────────────────────────────────────
+
+def generate_keypair_pq() -> tuple[str, str]:
+    """A fresh ML-DSA-65 keypair as ``(seed_b64, public_b64)``."""
+    private = mldsa.MLDSA65PrivateKey.generate()
+    seed_b64 = base64.b64encode(private.private_bytes_raw()).decode("ascii")
+    return seed_b64, public_key_pq_b64(seed_b64)
+
+
+def _load_private_pq(seed_b64: str) -> mldsa.MLDSA65PrivateKey:
+    return mldsa.MLDSA65PrivateKey.from_seed_bytes(base64.b64decode(seed_b64))
+
+
+def public_key_pq_b64(seed_b64: str) -> str:
+    return base64.b64encode(
+        _load_private_pq(seed_b64).public_key().public_bytes_raw()).decode("ascii")
+
+
+def load_public_key_pq(public_b64: str) -> mldsa.MLDSA65PublicKey:
+    """:func:`load_public_key` for ML-DSA-65, with the same single failure type."""
+    try:
+        raw = base64.b64decode(public_b64, validate=True)
+    except Exception as exc:  # noqa: BLE001 — any decode failure is the same refusal
+        raise SignatureError("post-quantum public key is not valid base64") from exc
+    if len(raw) != _PQ_PUBLIC_KEY_BYTES:
+        raise SignatureError(f"post-quantum public key must be {_PQ_PUBLIC_KEY_BYTES} raw "
+                             f"bytes, got {len(raw)}")
+    return mldsa.MLDSA65PublicKey.from_public_bytes(raw)
+
+
+def sign_bytes_pq(seed_b64: str, message: bytes) -> str:
+    return base64.b64encode(
+        _load_private_pq(seed_b64).sign(message, PQ_CONTEXT)).decode("ascii")
+
+
+def verify_bytes_pq(public_b64: str, signature_b64: str, message: bytes) -> bool:
+    """:func:`verify_bytes` for ML-DSA-65: ``False`` for every failure."""
+    try:
+        load_public_key_pq(public_b64).verify(
+            base64.b64decode(signature_b64, validate=True), message, PQ_CONTEXT)
+        return True
+    except (InvalidSignature, SignatureError, TypeError, ValueError):
+        return False
+
+
+def key_statement(*, agent_id: str, audience: str, challenge: str, agent_key: str,
+                  dashboard_key: str) -> dict:
+    """What the dashboard signs to give an agent its post-quantum key, or to end their use.
+
+    ``challenge`` is the agent's own random value, so an old answer (the one that ended
+    their use, above all) cannot be replayed to it. An empty ``dashboard_key`` ends it."""
+    return {"kind": KEYS_KIND, "agent_id": agent_id, "audience": audience,
+            "challenge": challenge, "agent_key": agent_key, "dashboard_key": dashboard_key}
+
+
 def sign_request(private_b64: str, *, agent_id: str, audience: str, method: str,
                  path: str, body: bytes, timestamp: Optional[str] = None,
-                 nonce: Optional[str] = None) -> dict:
+                 nonce: Optional[str] = None, private_pq_b64: str = "") -> dict:
     """Sign one request and return the headers to send with it.
 
     Returns the timestamp and nonce it used, so the caller sends exactly what was
@@ -200,19 +271,26 @@ def sign_request(private_b64: str, *, agent_id: str, audience: str, method: str,
     nonce = nonce or new_nonce()
     message = canonical_request(agent_id=agent_id, timestamp=ts, nonce=nonce,
                                 audience=audience, method=method, path=path, body=body)
-    return {
+    headers = {
         HEADER_AGENT_ID: agent_id,
         HEADER_TIMESTAMP: ts,
         HEADER_NONCE: nonce,
         HEADER_SIGNATURE: sign_bytes(private_b64, message),
     }
+    if private_pq_b64:
+        headers[HEADER_SIGNATURE_PQ] = sign_bytes_pq(private_pq_b64, message)
+    return headers
 
 
 def verify_request(public_b64: str, *, agent_id: str, timestamp: str, nonce: str,
                    signature: str, audience: str, method: str, path: str,
                    body: bytes, now: Optional[float] = None,
-                   window: int = SIGNATURE_WINDOW_SECONDS) -> bool:
+                   window: int = SIGNATURE_WINDOW_SECONDS,
+                   public_pq_b64: str = "", signature_pq: str = "") -> bool:
     """Verify a signed request, including its freshness window.
+
+    With ``public_pq_b64`` BOTH signatures must verify; a missing second one is a refusal,
+    or whoever forged the first would simply leave it out.
 
     Does **not** check nonce reuse — that needs storage, so it lives in
     ``agent_service`` next to the database. This function is the pure half.
@@ -221,7 +299,9 @@ def verify_request(public_b64: str, *, agent_id: str, timestamp: str, nonce: str
         return False
     message = canonical_request(agent_id=agent_id, timestamp=timestamp, nonce=nonce,
                                 audience=audience, method=method, path=path, body=body)
-    return verify_bytes(public_b64, signature, message)
+    if not verify_bytes(public_b64, signature, message):
+        return False
+    return not public_pq_b64 or verify_bytes_pq(public_pq_b64, signature_pq, message)
 
 
 def timestamp_fresh(timestamp: str, *, now: Optional[float] = None,

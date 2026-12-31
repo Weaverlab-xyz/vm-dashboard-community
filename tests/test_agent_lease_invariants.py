@@ -249,7 +249,9 @@ def test_the_operator_half_is_admin_only():
     # burnt before anything else, thirty minutes, bound to the job and to the name and URLs the
     # dashboard froze when it queued the job, and refused unless that job is running. The body
     # selects nothing: it carries only the two credentials. See services/tenant_robot_service.
+    # exchange_signing_keys is signed twice: by the key on file, and by the one it binds.
     agent_half = {"enroll_agent", "attest_agent", "lease_job", "heartbeat", "push_logs",
+                  "exchange_signing_keys",
                   "complete", "job_secret", "job_ansible_bundle", "job_gateway_key",
                   "job_k8s_bundle", "job_ui_robot_bundle", "runner_credential",
                   "tenant_robot_result"}
@@ -317,7 +319,7 @@ def test_the_protocol_router_carries_no_operator_shaped_route():
     assert protocol, "no agent-protocol routes found — did they get renamed?"
     # /runner-credential: a cloud Ansible runner task's one-shot collect — see the list in
     # test_the_operator_half_is_admin_only for why it belongs on the published router.
-    top = ("/enroll", "/attest", "/lease", "/runner-credential", "/tenant-robot/result")
+    top = ("/enroll", "/attest", "/signing-keys", "/lease", "/runner-credential", "/tenant-robot/result")
     assert all(p in top or p.startswith("/jobs/") for p in protocol), (
         f"the agent-protocol router declares a route that is not part of the protocol: "
         f"{[p for p in protocol if not (p in top or p.startswith('/jobs/'))]}")

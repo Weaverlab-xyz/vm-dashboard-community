@@ -787,6 +787,7 @@ def park_identity(db, agent) -> None:
     """Make a destroyed host's identity dead: no key and no live enrolment code. The
     SPIFFE binding stays, so the next start's join token attests as the same agent."""
     agent.public_key = None
+    agent.public_key_pq = None
     agent.enroll_code_hash = None
     agent.enroll_expires_at = None
     db.commit()

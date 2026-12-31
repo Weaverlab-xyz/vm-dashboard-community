@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 
 import requests
 from cryptography.hazmat.primitives import hashes, hpke, serialization
-from cryptography.hazmat.primitives.asymmetric import mlkem
+from cryptography.hazmat.primitives.asymmetric import mldsa, mlkem
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey, X25519PublicKey,
@@ -43,6 +43,9 @@ HEADER_AGENT_ID = "X-Agent-Id"
 HEADER_TIMESTAMP = "X-Agent-Timestamp"
 HEADER_NONCE = "X-Agent-Nonce"
 HEADER_SIGNATURE = "X-Agent-Signature"
+HEADER_SIGNATURE_PQ = "X-Agent-Signature-PQ"
+PQ_CONTEXT = b"vm-dashboard/agent-signing/v1"
+KEYS_KIND = "agent-signing-keys"
 
 
 def serialize(payload: dict) -> bytes:
@@ -237,6 +240,10 @@ ATTEST_PROOF_CONTEXT = b"vm-dashboard/agent-attest/v1\n"
 # How long one start keeps trying to attest (covering one or two sidecar rotations)
 # before giving up and letting the container's restart policy take over.
 _ATTEST_PATIENCE_S = 360
+# After a failed exchange of post-quantum signing keys; and after a good one, so two
+# dashboard workers that briefly disagree about the setting cannot make it go in circles.
+_PQ_RETRY_S = 600
+_PQ_SETTLE_S = 60
 
 
 def _new_keypair() -> tuple:
@@ -250,6 +257,18 @@ def _new_keypair() -> tuple:
         encoding=serialization.Encoding.Raw,
         format=serialization.PublicFormat.Raw)).decode("ascii")
     return private_b64, public_b64
+
+
+def _new_keypair_pq() -> tuple:
+    """(seed_b64, public_b64) for a fresh ML-DSA-65 key."""
+    seed_b64 = base64.b64encode(
+        mldsa.MLDSA65PrivateKey.generate().private_bytes_raw()).decode("ascii")
+    return seed_b64, _public_pq(seed_b64)
+
+
+def _public_pq(seed_b64: str) -> str:
+    private = mldsa.MLDSA65PrivateKey.from_seed_bytes(base64.b64decode(seed_b64))
+    return base64.b64encode(private.public_key().public_bytes_raw()).decode("ascii")
 
 
 def _parse_jwt_file(raw: str) -> str:
@@ -348,6 +367,9 @@ class Dashboard:
         self._held_by_job: dict = {}
         # Jobs whose signed envelope said the dashboard can seal v2 (post-quantum).
         self._pq_jobs: set = set()
+        # Whether the dashboard wants post-quantum signatures, from its last lease answer.
+        # None: it is too old to say.
+        self._pq_offered: Optional[bool] = None
         # One requests.Session per worker thread: Session is not documented as thread-safe,
         # and concurrent runs each stream Live Output and heartbeats on their own thread.
         self._tls = threading.local()
@@ -456,6 +478,8 @@ class Dashboard:
                 HEADER_NONCE: nonce,
                 HEADER_SIGNATURE: self.identity.sign(message),
             })
+            if self.identity.private_pq:
+                headers[HEADER_SIGNATURE_PQ] = self.identity.sign_pq(message)
         # content=body, never json=payload: the signature covers these exact bytes, and
         # letting requests re-serialise would produce a signature over something else.
         resp = self._http().request(
@@ -586,15 +610,23 @@ class Dashboard:
             return None
         resp.raise_for_status()
         data = resp.json()
+        self._pq_offered = data.get("pq_signatures")
         job = data.get("job")
         if not job:
             return None
 
         # Provenance, checked BEFORE the payload is looked at. Someone who can write a
         # job row into the dashboard's database still cannot make this agent act.
-        if not self.identity.verify_dashboard(serialize(job), data.get("signature") or ""):
+        if not self.identity.verify_dashboard(serialize(job), data.get("signature") or "",
+                                              data.get("signature_pq") or ""):
             raise _az.PolicyRefusal(
-                "job envelope signature did not verify — refusing to run it")
+                "job envelope signature did not verify — refusing to run it" + (
+                    ". It has no post-quantum signature, and this agent requires one. If the "
+                    "dashboard was moved back to an older release, " + (
+                        "restart this container." if _az.SPIFFE_JWT_FILE else
+                        "issue a new enrolment code for this agent.")
+                    if self.identity.dashboard_public_pq and not data.get("signature_pq")
+                    else ""))
         if job.get("agent_id") != self.identity.agent_id:
             raise _az.PolicyRefusal("job envelope is addressed to a different agent")
         if job.get("audience") != self.identity.audience:
@@ -605,6 +637,68 @@ class Dashboard:
         if SEAL_VERSION_PQ in (job.get("seal_versions") or []):
             self._pq_jobs.add(str(job.get("job_id")))
         return job
+
+    def sync_signing_keys(self) -> None:
+        """Start or stop signing with ML-DSA-65 beside Ed25519, as the dashboard asks.
+
+        Call with no job running: once the dashboard has the key it refuses a request that
+        carries one signature, and a job's last report could be such a request.
+
+        ``_pq_offered`` came unsigned, so it only starts the conversation. The answer must
+        be signed by the keys this agent already trusts, over a value it just made up. Safe
+        to repeat at any point: the new private key is saved before it is offered, and
+        until an answer arrives this agent signs with both and requires neither.
+        """
+        ident, want = self.identity, self._pq_offered
+        if ident is None or want is None or time.time() < ident.pq_next_try:
+            return
+        # Going off counts as done only when this side has nothing left either: a lost
+        # answer can leave a key on file at the dashboard that is not in use here.
+        if ident.dashboard_public_pq if want else not ident.private_pq:
+            return
+        ident.pq_next_try = time.time() + _PQ_RETRY_S
+        try:
+            if not ident.private_pq:
+                ident.private_pq = _new_keypair_pq()[0]
+                self._keep(ident)
+            public_pq = _public_pq(ident.private_pq)
+            challenge = os.urandom(16).hex()
+            resp = self._request("POST", "/api/agent/signing-keys",
+                                 {"public_key_pq": public_pq, "challenge": challenge})
+            if resp.status_code != 200:
+                _az.log.warning("post-quantum key exchange refused (%s): %s",
+                                resp.status_code, resp.text[:200])
+                return
+            data = resp.json()
+            said = data.get("statement") or {}
+            offered = str(said.get("dashboard_key") or "")
+            expected = {"kind": KEYS_KIND, "agent_id": ident.agent_id,
+                        "audience": ident.audience, "challenge": challenge,
+                        "agent_key": public_pq if offered else "", "dashboard_key": offered}
+            if said != expected or not ident.verify_dashboard(
+                    serialize(said), data.get("signature") or "",
+                    data.get("signature_pq") or "", first_pq=offered):
+                _az.log.error("REFUSED the dashboard's answer about signing keys: it is not "
+                              "signed by the keys this agent trusts, or not an answer to "
+                              "this request. Nothing changed.")
+                return
+            ident.dashboard_public_pq = offered
+            if not offered:
+                ident.private_pq = ""
+            ident.pq_next_try = time.time() + _PQ_SETTLE_S
+            self._keep(ident)
+            _az.log.info("job envelopes and requests are now signed with %s",
+                         "Ed25519 and ML-DSA-65" if offered else "Ed25519 only")
+        except (requests.RequestException, OSError, ValueError, AttributeError) as exc:
+            # Never in the way of the work: what it had before still holds.
+            _az.log.warning("post-quantum key exchange failed (%s); trying again in %d min",
+                            exc, _PQ_RETRY_S // 60)
+
+    @staticmethod
+    def _keep(identity) -> None:
+        """Save, unless this identity is a SPIRE one, which never touches the disk."""
+        if not _az.SPIFFE_JWT_FILE:
+            identity.save()
 
     def _reply_keypair(self, job_id: str) -> tuple:
         """A fresh keypair of the strongest kind this job's dashboard can seal to."""
