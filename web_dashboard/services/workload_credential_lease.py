@@ -102,6 +102,9 @@ _WAIT_POLL_SECONDS = 0.25
 _AZURE_PROBE_DELAYS = (1, 2, 3, 5, 5, 5, 5)
 _AZURE_NOT_YET_ACCEPTED = "AADSTS7000215"
 
+# The shortest TTL Workload Credentials allows on an Azure dynamic secret.
+_AZURE_MIN_TTL_SECONDS = 3600
+
 _memo: dict = {}
 _memo_lock = threading.Lock()
 
@@ -805,6 +808,8 @@ def _serve_or_mint(cloud: str, purpose: str, name: str, *, force: bool) -> dict:
             f"could not mint a {cloud} credential from {what}: {exc}") from exc
 
     if cloud == "azure":
+        if issuer_for(cloud) != ISSUER_VAULT:
+            result = _with_azure_expiry(result, _utcnow())
         _await_azure_secret(result["values"])
     stored = _record_success(cloud, purpose, result)
     _memo_put(cloud, purpose, result["values"], result["expires_at"])
@@ -820,6 +825,23 @@ def _serve_or_mint(cloud: str, purpose: str, name: str, *, force: bool) -> dict:
                            cloud, purpose, exc)
 
     return result["values"]
+
+
+def _with_azure_expiry(result: dict, now: datetime) -> dict:
+    """A newly minted Azure lease with an expiry it can be cached under.
+
+    With no expiry, or one already past, the row is never usable: every lookup mints
+    another password, releases the one before it, and signs in with one Entra has only
+    just been given. A lease minted a moment ago cannot have run out, so hold it for the
+    shortest lifetime the service issues.
+    """
+    expires_at = result.get("expires_at")
+    if expires_at and now < expires_at - timedelta(seconds=_EXPIRY_SAFETY_SECONDS):
+        return result
+    logger.warning("WC: the new Azure lease came back %s; assuming %ss",
+                   "already expired" if expires_at else "with no readable expiry",
+                   _AZURE_MIN_TTL_SECONDS)
+    return {**result, "expires_at": now + timedelta(seconds=_AZURE_MIN_TTL_SECONDS)}
 
 
 def _azure_sign_in_error(tenant_id: str, client_id: str, client_secret: str) -> str:
