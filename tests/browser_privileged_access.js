@@ -12,7 +12,9 @@
 //   * who can grant themselves admin, on AWS (with who can assume a role) and GCP (with a
 //     custom role's permission);
 //   * how many people each Entitle policy's groups reach, and the policy finding's examples
-//     re-ranked by it, widest first; a failed count says so and leaves the examples as read.
+//     re-ranked by it, widest first; a failed count says so and leaves the examples as read;
+//   * the Entitle roles table: a page at a time (50, 100, 150 or 200), and a filter under
+//     each column heading that narrows the whole list, not only the page shown.
 //
 // Driven by scripts/ci/browser_smoke.sh against its demo instance, which has the
 // Privileged access flags on. BASE and TOKEN as for browser_smoke.js. Exit 1 on any
@@ -42,6 +44,53 @@ const role = (principal, login, mail) => ({
 
 const POLICY_ROLE = name => ({ name, resource: 'prod', integration: 'Prod AWS', cloud: 'aws', privileged: true });
 
+// 230 privileged AWS roles and 5 ordinary Azure ones: enough to page at every size.
+const ENTITLE_ROLES = Array.from({ length: 235 }, (_, i) => {
+  const azure = i >= 230;
+  return { id: 'r' + i, name: (azure ? 'Reader' : 'Admin') + String(i).padStart(3, '0'),
+    resource: i % 2 ? 'bucket-logs' : 'bucket-state', integration: azure ? 'Prod Azure' : 'Prod AWS',
+    cloud: azure ? 'azure' : 'aws', privileged: !azure, requestable: true,
+    workflow: i < 3 ? 'Auto' : (i < 6 ? '' : 'Default'), workflow_inherited: false,
+    auto_approves: i < 3, held_now: i % 100 === 0 ? 2 : 0 };
+});
+
+// Drive the roles table: page sizes, paging, and each column's filter.
+async function rolesTable(p) {
+  const section = p.locator('#pa-entitle section').filter({ has: p.locator('[data-role-count]') });
+  const read = async () => {
+    await p.waitForTimeout(150);
+    return { rows: await section.locator('tr[data-role-row]').count(),
+             text: (await section.locator('[data-role-count]').textContent()).trim() };
+  };
+  const size = section.getByLabel('Roles per page');
+  const out = { sizes: await size.locator('option').allTextContents(), first: await read() };
+  await size.selectOption('100');
+  out.hundred = await read();
+  await section.getByRole('button', { name: 'Next' }).click();
+  await section.getByRole('button', { name: 'Next' }).click();
+  out.last = await read();
+  await section.getByLabel('Filter by role').fill('admin22');
+  out.byRole = await read();
+  await section.getByRole('button', { name: 'Clear filters' }).click();
+  await section.getByLabel('Filter by resource').fill('LOGS');
+  out.byResource = await read();
+  await section.getByRole('button', { name: 'Clear filters' }).click();
+  await section.getByLabel('Filter by workflow').selectOption('None named');
+  out.byWorkflow = await read();
+  await section.getByRole('button', { name: 'Clear filters' }).click();
+  await section.getByLabel('Filter by held now').selectOption('held');
+  out.held = await read();
+  await section.getByRole('button', { name: 'Clear filters' }).click();
+  await section.getByLabel('Privileged only').uncheck();
+  await section.getByLabel('Filter by cloud').selectOption('azure');
+  out.byCloud = await read();
+  await section.getByLabel('Filter by role').fill('no-such-role');
+  await p.waitForTimeout(150);
+  out.noMatch = await section.getByText('No role matches these filters.').isVisible()
+    && await section.getByLabel('Filter by role').isVisible();
+  return out;
+}
+
 function bodies(scenario) {
   const users = scenario === 'entitle-users-unread'
     // Ratings left in: an unread part must badge nothing whatever it carries.
@@ -51,7 +100,8 @@ function bodies(scenario) {
         threshold: 3, ratings: RATINGS };
   return {
     '/api/entitle-privileged': {
-      state: 'ok', detail: '', integrations: [], roles: [], policies_state: 'ok',
+      state: 'ok', detail: '', integrations: [], policies_state: 'ok',
+      roles: scenario === 'roles-table' ? ENTITLE_ROLES : [],
       policies: [
         { id: 'p1', number: 7, groups: ['sre'], bundles: [], roles: [POLICY_ROLE('AdministratorAccess')] },
         { id: 'p2', number: 8, groups: ['big', 'okta-ops'], bundles: [], roles: [POLICY_ROLE('Owner')] }],
@@ -143,8 +193,9 @@ async function run(browser, scenario) {
   await p.locator('#pa-entitle button', { hasText: /Reload|Refresh/ }).first().click();
   await p.waitForTimeout(800);
   const after = calls['/api/entitle-privileged'] || 0;
+  const table = scenario === 'roles-table' ? await rolesTable(p) : null;
   await ctx.close();
-  return { badges, strip, before, after, errors, awsGrant, gcpGrant, policies, card, notCounted, reached };
+  return { table, badges, strip, before, after, errors, awsGrant, gcpGrant, policies, card, notCounted, reached };
 }
 
 const EXPECT = {
@@ -182,6 +233,22 @@ const EXPECT = {
     [r.card.includes('Prod AWS: AdministratorAccess → sre') && !r.card.some(c => /people/.test(c)), `the finding keeps its examples as read: ${JSON.stringify(r.card)}`],
     [r.policies && !r.policies.some(t => /people/.test(t)), 'no group shows a count'],
   ],
+  'roles-table': ({ table: t }) => {
+    const is = (got, rows, text, what) =>
+      [got.rows === rows && got.text === text, `${what}: ${JSON.stringify(got)}`];
+    return [
+      [t.sizes.join() === '50,100,150,200', `page sizes: ${t.sizes}`],
+      is(t.first, 50, 'Showing 1–50 of 230', 'fifty to start, privileged only'),
+      is(t.hundred, 100, 'Showing 1–100 of 230', 'a hundred a page'),
+      is(t.last, 30, 'Showing 201–230 of 230', 'the last page'),
+      is(t.byRole, 10, 'Showing 1–10 of 10', 'by role, from page 1'),
+      is(t.byResource, 100, 'Showing 1–100 of 115', 'by resource, any case'),
+      is(t.byWorkflow, 3, 'Showing 1–3 of 3', 'by workflow'),
+      is(t.held, 3, 'Showing 1–3 of 3', 'held now'),
+      is(t.byCloud, 5, 'Showing 1–5 of 5', 'by cloud'),
+      [t.noMatch, 'no match keeps the filters on screen'],
+    ];
+  },
   'aws-failed': r => [
     [/^AWS Not read: AWS is not reachable\./.test(r.strip.aws), `AWS cell: ${r.strip.aws}`],
     [!r.badges.some(b => b.startsWith('dana')), 'nothing badged from a section that was not read'],
