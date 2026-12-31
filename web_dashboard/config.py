@@ -909,6 +909,11 @@ class Settings(BaseSettings):
     credential_gateway_mcp_allowed_origins: str = ""   # CSV browser origins that may call the MCP listener (none by default)
     credential_gateway_mcp_max_stream_life: str = "1h" # longest one MCP request or stream may last (1m-24h)
     credential_gateway_mcp_stream_idle_timeout: str = "10m"  # end a stream that moves no bytes (30s-24h; blank = off)
+    credential_gateway_spiffe_trust_domain: str = ""     # SPIFFE trust domain the gateway trusts (gateway 26.5)
+    credential_gateway_spiffe_bundle_endpoint: str = ""  # https URL of that domain's SPIFFE bundle endpoint
+    credential_gateway_spiffe_bootstrap_bundle: str = "" # bundle JSON that authenticates the endpoint (https_spiffe); public, not a secret
+    credential_gateway_spiffe_endpoint_id: str = ""      # the endpoint's SPIFFE ID, when not spiffe://<domain>/spire/server
+    credential_gateway_spiffe_audience: str = "ccgateway"  # the aud a JWT-SVID must carry
     credential_gateway_min_replicas: int = 1           # autoscaling floor (never below 1)
     credential_gateway_max_replicas: int = 2           # autoscaling ceiling; also written to fleet_size
     credential_gateway_scale_cpu_target: int = 60      # ECS: average CPU % the autoscaler holds

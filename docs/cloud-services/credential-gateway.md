@@ -42,7 +42,7 @@ runs a Terraform apply, and the gateway picks the new files up without a restart
 3. Pin a release tag. `latest` is refused, and so is a release whose configuration schema
    this dashboard has not been taught, because the gateway rejects unknown fields and would
    crash-loop.
-   This dashboard knows the 26.0 to 26.4 lines, and a new install pins 26.4.0. 26.3 added
+   This dashboard knows the 26.0 to 26.5 lines, and a new install pins 26.4.0. 26.3 added
    opt-in OAuth discovery for MCP clients, and 26.4 lets its public address be named late and
    lets claims be lists; the dashboard does not set up the discovery, and the
    [MCP Gateway](#mcp-gateway) sign-in below works without it. An existing install keeps the
@@ -182,22 +182,50 @@ JWT-SVID service) as its bearer token, in the `Authorization` header.
   settings, so one agent can reach several servers without its rule being changed silently.
 
 **SPIFFE / SPIRE.** A workload that holds a SPIRE JWT-SVID can sign in with it: choose
-**SPIFFE / SPIRE** on the card. A JWT-SVID is an identity token whose subject is the workload's
-SPIFFE ID, so this is the OIDC sign-in with SPIFFE-shaped rules.
+**SPIFFE / SPIRE** on the card. There are two routes, and the dashboard picks the first when
+its settings are filled in.
 
-- The **issuer** is the SPIRE OIDC discovery provider's URL as it appears in the token's `iss`.
-  The gateway fetches the signing keys from it. If the provider is not reachable under that
-  name, give a **key set URL** as well.
-- Give a **trust domain** and then an exact **SPIFFE ID** or a **prefix**. Every rule must sit
-  in that trust domain. A prefix must end in `/`, so `spiffe://example.org/agents/` cannot match
+*By SPIFFE ID, following the trust bundle (gateway 26.5.0 or later; recommended).* In
+**Settings, Credential Gateway, SPIFFE / SPIRE trust** give the **trust domain** and the
+**bundle endpoint** (an https URL the gateway can reach), plus the JWT-SVID **audience**
+(default `ccgateway`). The gateway then verifies a JWT-SVID against the trust domain's own
+keys, which it keeps current, so SPIRE's key rotation needs no change here, and it needs no
+issuer and no key set. This is the only route that works for a **default SPIRE JWT-SVID**,
+which carries no `iss` claim.
+
+- **Who may sign in** is an exact **SPIFFE ID** or a **prefix** in that trust domain. A prefix
+  must end in `/`, so `spiffe://example.org/agents/` cannot match
   `spiffe://example.org/agents-admin/...`, and a trust domain on its own is refused, because it
-  would let every workload in the domain use the server's credential.
-- The workload fetches a token for the **audience** you set (default `ccgateway`) from its local
-  SPIRE agent (`spire-agent api fetch jwt -audience ccgateway`) and sends it as the bearer token.
-  A JWT-SVID is short-lived, so it must fetch a fresh one before it expires.
+  would let every workload in the domain use the server's credential. A trust domain other than
+  the one in Settings is refused.
+- **The bundle endpoint** authenticates itself with its SPIFFE ID by default (SPIRE's
+  `https_spiffe` profile). Paste the bundle (`spire-server bundle show -format spiffe`) into
+  **Bootstrap bundle** so the gateway can check it; it is public trust material, not a secret,
+  and is delivered to the gateway as a file. Add the **endpoint SPIFFE ID** only when it is not
+  `spiffe://<trust domain>/spire/server`. Leave the bundle blank for an endpoint with an
+  ordinary web certificate.
+- **The gateway keeps the last good bundle** if the endpoint goes away, and stops trusting the
+  trust domain after 24 hours without a refresh. One that starts while the endpoint is down
+  trusts nobody from that domain until the first bundle arrives.
+- **Once these settings are filled in, there is no quiet fallback** to the issuer route: if the
+  image is older than 26.5.0 or a setting is invalid, the card refuses and says why.
+- Changing the trust settings applies to every SPIFFE caller on the next apply; the gateway
+  restarts its listeners when the `spiffe` section first appears.
+
+*By issuer (any gateway image from 26.2.0).* With no trust domain set in Settings, a JWT-SVID
+is treated as an identity token: the **issuer** is the SPIRE OIDC discovery provider's URL as it
+appears in the token's `iss`, with an optional **key set URL**. A default SPIRE token has no
+`iss`, so this works only where the SPIRE server is configured to set one.
+
+For both routes the workload fetches a token for the audience from its local SPIRE agent
+(`spire-agent api fetch jwt -audience ccgateway`) and sends it as the bearer token. A JWT-SVID
+is short-lived, so it must fetch a fresh one before it expires.
+
 - Client-certificate (X.509-SVID) sign-in is not offered: the gateway sits behind platform
-  ingress that ends TLS, so a client certificate cannot reach it.
-- Not run against a real SPIRE server.
+  ingress that ends TLS, so a client certificate cannot reach it. (The gateway itself can match
+  one over mutual TLS where it is reached directly.)
+- Not run against a real SPIRE server. A federation or https_spiffe endpoint is covered by the
+  gateway's library, not by an end-to-end test.
 
 **Shared token (fallback).** For a client that cannot obtain an identity token, the dashboard
 mints a 256-bit token and shows it once. Whoever holds it is that caller until it is rotated,
@@ -272,7 +300,7 @@ been run against a live tenant.
 | GitHub API | proxy | API-token injection for `api.github.com`, for automation that opens PRs on infrastructure repositories |
 | GitHub Actions | CCP, verified token | a workflow job proves who it is with GitHub OIDC and fetches a credential; no stored secret |
 | Kubernetes pod | CCP, verified token | a pod fetches a credential with a projected service-account token; no stored secret |
-| SPIFFE / SPIRE workload | CCP, verified token | a workload fetches a credential with a SPIRE JWT-SVID; no stored secret. Needs a SPIFFE ID or prefix, never a bare trust domain |
+| SPIFFE / SPIRE workload | CCP, verified token | a workload fetches a credential with a SPIRE JWT-SVID; no stored secret. Matched by SPIFFE ID following the trust bundle on gateway 26.5.0 or later, otherwise by issuer. Needs a SPIFFE ID or prefix, never a bare trust domain |
 | Ansible | CCP, AppID | `cyberark.pas.cyberark_credential` fetches a credential in a playbook |
 | MCP Gateway | reverse proxy | an MCP client given a URL and a header reaches an MCP server that takes only a bearer token ([below](#mcp-gateway)) |
 
