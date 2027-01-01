@@ -295,6 +295,7 @@ def enroll_agent(body: EnrollRequest, request: Request,
     no key on file yet, which is what enrolment is for.
     """
     try:
+        agent_service.key_sets(db)      # before the code is spent: is there a key to give it?
         agent = agent_service.enroll(
             db, code=body.enrollment_code, public_key=body.public_key,
             agent_version=body.agent_version, policy_hash=body.policy_hash,
@@ -315,7 +316,7 @@ def enroll_agent(body: EnrollRequest, request: Request,
         # single-use code is what makes this request trustworthy enough to do it.
         "audience": _resolve_audience(request, persist=True),
         # Pinned by the agent and used to verify every job envelope from here on.
-        "dashboard_public_key": agent_service.envelope_public_key(),
+        "dashboard_public_key": agent_service.hand_out_key(db, agent),
         "poll_interval_s": agent_service.DEFAULT_POLL_INTERVAL_S,
         "heartbeat_interval_s": agent_service.DEFAULT_HEARTBEAT_INTERVAL_S,
         "max_log_lines_per_request": agent_service.MAX_LOG_LINES_PER_REQUEST,
@@ -372,7 +373,7 @@ def attest_agent(body: AttestRequest, request: Request, db: Session = Depends(ge
         "name": agent.name,
         "site": agent.site or "",
         "audience": pinned,
-        "dashboard_public_key": agent_service.envelope_public_key(),
+        "dashboard_public_key": agent_service.hand_out_key(db, agent),
         "poll_interval_s": agent_service.DEFAULT_POLL_INTERVAL_S,
         "heartbeat_interval_s": agent_service.DEFAULT_HEARTBEAT_INTERVAL_S,
         "max_log_lines_per_request": agent_service.MAX_LOG_LINES_PER_REQUEST,
@@ -422,25 +423,29 @@ SIGNING_KEYS_PATH = "/api/agent/signing-keys"
 
 
 class SigningKeysRequest(BaseModel):
-    public_key_pq: str
+    public_key_pq: str = ""
     challenge: str
+    # Agent 2.21+: the id of the dashboard key it trusts now, and that it can take another.
+    dashboard_key: str = ""
 
 
 @router.post("/signing-keys")
 async def exchange_signing_keys(body: SigningKeysRequest, request: Request,
                                 agent: RemoteAgent = Depends(signed_agent),
                                 db: Session = Depends(get_db)):
-    """Bind an ML-DSA-65 key beside the agent's Ed25519 one, or end its use.
+    """Bind an ML-DSA-65 key beside the agent's Ed25519 one, or end its use; and hand over
+    the dashboard's next signing key during a rotation.
 
-    The agent calls this when a lease's ``pq_signatures`` differs from what it does now. The
-    answer is a statement signed with both dashboard keys, over the agent's own challenge.
+    The agent calls this when a lease's ``pq_signatures`` or ``signing_key_id`` differs from
+    what it has now. The answer is a statement signed with the dashboard keys the agent
+    already trusts, over the agent's own challenge.
     """
     headers = request.headers
-    if not (body.public_key_pq and 16 <= len(body.challenge) <= 128):
+    if not ((body.public_key_pq or body.dashboard_key) and 16 <= len(body.challenge) <= 128):
         raise HTTPException(status_code=400, detail="public_key_pq and challenge are required.")
     # ``signed_agent`` checks the second signature only once a key is on file. This is the
     # proof that the caller holds the one it is asking to bind.
-    if not agent_signing.verify_request(
+    if body.public_key_pq and not agent_signing.verify_request(
             agent.public_key or "", agent_id=agent.id, audience=_resolve_audience(request),
             timestamp=headers.get(agent_signing.HEADER_TIMESTAMP, ""),
             nonce=headers.get(agent_signing.HEADER_NONCE, ""),
@@ -452,7 +457,7 @@ async def exchange_signing_keys(body: SigningKeysRequest, request: Request,
     try:
         answer = agent_service.exchange_signing_keys(
             db, agent, public_key_pq=body.public_key_pq, challenge=body.challenge,
-            audience=_resolve_audience(request))
+            audience=_resolve_audience(request), holds=body.dashboard_key)
     except AgentError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if answer.pop("changed"):
@@ -540,6 +545,8 @@ class LeaseRequest(BaseModel):
     # and how often it re-attests while running. Advisory, like the rest.
     policy_hash: str = ""
     reattest_hours: Optional[int] = None
+    # Agent 2.21+: the id of the dashboard signing key it trusts.
+    dashboard_key: str = ""
 
 
 @router.post("/lease")
@@ -567,17 +574,24 @@ def lease_job(request: Request, body: LeaseRequest = LeaseRequest(),
         agent_service.record_self_report(
             db, agent, agent_version=body.agent_version, job_types=body.job_types,
             ansible_slots=body.ansible_slots, control=body.control,
-            policy_hash=body.policy_hash, reattest_hours=body.reattest_hours)
+            policy_hash=body.policy_hash, reattest_hours=body.reattest_hours,
+            dashboard_key=body.dashboard_key)
     except Exception:  # noqa: BLE001 — bookkeeping must never fail a lease
         logger.debug("agent: self-report update failed", exc_info=True)
 
     # Unsigned, and only a prompt: an agent whose own state differs asks /signing-keys, whose
     # answer is signed. Hiding or forging this cannot make an agent drop a key it has.
-    pq_signatures = config_service.get_bool(agent_service.PQ_SIGNATURES)
+    offer = {"pq_signatures": config_service.get_bool(agent_service.PQ_SIGNATURES)}
+    try:
+        offer["signing_key_id"] = agent_service.key_sets(db)[-1].id
+    except AgentError as exc:
+        # Before the claim: a job leased now could not be signed. 503 is "come back later".
+        logger.error("no agent can be given work: %s", exc)
+        raise HTTPException(status_code=503, detail="The dashboard cannot sign jobs.")
     claim = agent_service.lease_one(db, agent, want_job_types=body.want_job_types)
     if claim is None:
         return {"job": None, "poll_interval_s": agent_service.DEFAULT_POLL_INTERVAL_S,
-                "pq_signatures": pq_signatures}
+                **offer}
 
     envelope = {
         "job_id": claim["id"],
@@ -594,8 +608,8 @@ def lease_job(request: Request, body: LeaseRequest = LeaseRequest(),
         "job": envelope,
         # Provenance. An attacker who can INSERT a job row still cannot make the agent
         # run it, because they cannot produce these signatures.
-        **agent_service.sign_for_agent(envelope),
-        "pq_signatures": pq_signatures,
+        **agent_service.sign_for_agent(db, agent, envelope, reported=body.dashboard_key),
+        **offer,
         "heartbeat_interval_s": agent_service.DEFAULT_HEARTBEAT_INTERVAL_S,
     }
 
@@ -1377,7 +1391,15 @@ class CreateAgentRequest(BaseModel):
     description: str = ""
 
 
-def _agent_row(agent: RemoteAgent, running: int = 0) -> dict:
+def _signing_key_state(agent: RemoteAgent, keys: Optional[list] = None) -> str:
+    """agent_service.key_state, or "unreadable" when the dashboard cannot open its own."""
+    try:
+        return agent_service.key_state(agent, keys or agent_service.key_sets())
+    except AgentError:
+        return "unreadable"
+
+
+def _agent_row(agent: RemoteAgent, running: int = 0, keys: Optional[list] = None) -> dict:
     return {
         "id": agent.id,
         "name": agent.name,
@@ -1390,6 +1412,7 @@ def _agent_row(agent: RemoteAgent, running: int = 0) -> dict:
         "pq_sealing": agent_service.supports_pq_sealing(agent),
         # Read from the row, not the version: whether it has actually bound the key.
         "pq_signatures": bool(agent.public_key_pq),
+        "signing_key": _signing_key_state(agent, keys) if agent.public_key else "",
         "policy_hash": agent.policy_hash or "",
         "enrolled_at": agent.enrolled_at,
         "last_seen_at": agent.last_seen_at,
@@ -1613,7 +1636,11 @@ def list_agents(current_user: User = Depends(require_explicit_permission("agents
     for agent_id, in db.query(Job.agent_id).filter(
             Job.agent_id.isnot(None), Job.status == "running").all():
         counts[agent_id] = counts.get(agent_id, 0) + 1
-    return {"agents": [_agent_row(a, counts.get(a.id, 0)) for a in agents],
+    try:
+        keys = agent_service.key_sets(db)
+    except AgentError:
+        keys = None
+    return {"agents": [_agent_row(a, counts.get(a.id, 0), keys) for a in agents],
             # For the "move to SPIRE" banner: shown only when attestation is on, and
             # "update the image first" for agents older than the first that can attest.
             "spire_attest_enabled": config_service.get_bool("spire_attest_enabled"),
@@ -1709,6 +1736,58 @@ def reset_audience(request: Request, current_user: User = Depends(require_explic
     # State recomputed after the delete, so the panel redraws from what is true now.
     return {"detail": detail, "previous": previous, "agents_affected": affected,
             **_audience_state(request), "agents_enrolled": affected}
+
+
+# ── The dashboard's signing key ───────────────────────────────────────────────
+# Before the ``/{agent_id}`` routes, like the audience above.
+
+class FinishRotationRequest(BaseModel):
+    force: bool = False
+
+
+@admin_router.get("/signing-key")
+def read_signing_key(current_user: User = Depends(require_explicit_permission("agents", "read")),
+                     db: Session = Depends(get_db)):
+    """Whether the key that signs agents' jobs is being replaced, and who still trusts the
+    old one. Key ids only."""
+    return agent_service.key_rotation_status(db)
+
+
+@admin_router.post("/signing-key/rotate")
+def rotate_signing_key(request: Request,
+                       current_user: User = Depends(require_explicit_permission("agents", "write")),
+                       db: Session = Depends(get_db)):
+    """Make a new signing key. Agents move to it as they poll; the old one works until
+    ``/signing-key/finish``. Takes no key from the caller, for the reason the audience
+    takes no value: whoever chose it could sign work for every agent."""
+    before = agent_service.key_rotation_status(db)
+    try:
+        agent_service.start_key_rotation(db)
+    except AgentError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    after = agent_service.key_rotation_status(db)
+    job_service.log_audit(db, current_user.username, "agent.signing_key_rotation_started",
+                          ip_address=_client_ip(request),
+                          details={"old": before["key"], "new": after["next_key"] or after["key"],
+                                   "was_unreadable": bool(before["unreadable"])})
+    return after
+
+
+@admin_router.post("/signing-key/finish")
+def finish_signing_key_rotation(
+        body: FinishRotationRequest, request: Request,
+        current_user: User = Depends(require_explicit_permission("agents", "write")),
+        db: Session = Depends(get_db)):
+    """Destroy the old key. 409 while an agent still trusts it, unless forced."""
+    try:
+        left = agent_service.finish_key_rotation(db, force=body.force)
+    except AgentError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    after = agent_service.key_rotation_status(db)
+    job_service.log_audit(db, current_user.username, "agent.signing_key_rotation_finished",
+                          ip_address=_client_ip(request),
+                          details={"new": after["key"], "agents_left_behind": left})
+    return after
 
 
 def _load(db: Session, agent_id: str) -> RemoteAgent:

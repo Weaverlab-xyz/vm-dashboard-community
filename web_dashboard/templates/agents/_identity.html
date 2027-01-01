@@ -98,6 +98,53 @@
       </template>
     </div>
 
+    <template x-if="signing">
+    <div class="bg-white rounded-xl border border-gray-200 p-5">
+      <h2 class="text-sm font-semibold text-gray-800">Dashboard signing key</h2>
+      <p class="text-xs text-gray-500 mt-1">
+        Signs every job an agent runs. Replace it if it may have been copied, or on a schedule.
+        Agents on 2.21 or later move to the new key by themselves.
+      </p>
+        <div class="mt-3 text-xs space-y-1">
+          <div x-show="signing.unreadable" class="rounded border border-red-200 bg-red-50 px-3 py-2">
+            <p class="text-xs text-red-800">
+              <strong>No agent can be given work.</strong> <span x-text="signing.unreadable"></span>
+            </p>
+          </div>
+          <div x-show="signing.key">
+            <span class="text-gray-500" x-text="signing.rotating ? 'Being replaced:' : 'Key:'"></span>
+            <span class="ml-1 font-mono text-gray-800" x-text="signing.key"></span>
+          </div>
+          <div x-show="signing.rotating">
+            <span class="text-gray-500">New key:</span>
+            <span class="ml-1 font-mono text-gray-800" x-text="signing.next_key"></span>
+          </div>
+          <p class="text-gray-500" x-show="signing.rotating"
+             x-text="`${signing.agents - signing.behind.length} of ${signing.agents} enrolled agent(s) trust the new key.`"></p>
+          <template x-for="a in signing.behind" :key="a.id">
+            <div>
+              <span class="font-mono text-gray-800" x-text="a.name"></span>
+              <span class="ml-1 text-gray-500" x-text="a.hint"></span>
+            </div>
+          </template>
+          <div x-show="$store.auth.can('agents', 'write')" class="pt-2">
+            <button type="button" x-show="!signing.rotating" @click="rotateKey()" :disabled="rotating"
+                    class="text-xs px-3 py-1.5 rounded-lg border border-red-300 text-red-700 hover:bg-red-50 transition disabled:opacity-50">
+              Replace signing key
+            </button>
+            <button type="button" x-show="signing.rotating" @click="finishRotation()" :disabled="rotating"
+                    class="text-xs px-3 py-1.5 rounded-lg border border-red-300 text-red-700 hover:bg-red-50 transition disabled:opacity-50">
+              Destroy the old key
+            </button>
+            <p class="text-xs text-gray-400 mt-1" x-show="signing.rotating">
+              The old key keeps working until you destroy it. Do that before moving the
+              dashboard to an older release.
+            </p>
+          </div>
+        </div>
+    </div>
+    </template>
+
   </div>
 </div>
 
@@ -107,6 +154,7 @@ function agentIdentityPanel() {
     audience: null,
     loading: false, resetting: false, noAccess: false,
     audienceUnavailable: '',
+    signing: null, rotating: false,
 
     init() { this.load(); },
 
@@ -129,7 +177,39 @@ function agentIdentityPanel() {
           ? 'Remote agents are off, so there is no signing audience.'
           : 'Could not load the signing audience: ' + msg;
       }
+      try { this.signing = await API.get('/api/agents/signing-key'); }
+      catch (e) { this.signing = null; }   // same gates as the audience, which says why
       this.loading = false;
+    },
+
+    async rotateKey() {
+      const s = this.signing;
+      if (!confirm(s.unreadable
+        ? `Replace the signing key?\n\nThe stored one cannot be read. If you can restore the old JWT_SECRET_KEY or CONFIG_ENCRYPTION_KEY, do that instead.\n\nAll ${s.agents} enrolled agent(s) will refuse jobs until each has a new enrolment code, or is restarted if it attests through SPIRE.`
+        : 'Replace the signing key?\n\nAgents move to the new key as they poll. The old one keeps working until you destroy it here.')) return;
+      await this.keyAction('/api/agents/signing-key/rotate', {}, 'New signing key made.');
+    },
+
+    async finishRotation() {
+      const left = this.signing.behind.filter(a => a.state === 'waiting');
+      if (!confirm(left.length
+        ? `Destroy the old key?\n\n${left.length} agent(s) still trust it and will refuse every job: ${left.map(a => a.name).join(', ')}.\n\nEach then needs a new enrolment code, or a restart if it attests through SPIRE.`
+        : 'Destroy the old key? Every enrolled agent trusts the new one.')) return;
+      await this.keyAction('/api/agents/signing-key/finish', { force: left.length > 0 },
+                           'Old signing key destroyed.');
+    },
+
+    async keyAction(path, body, done) {
+      this.rotating = true;
+      try {
+        this.signing = await API.post(path, body);
+        toast(done, 'success');
+      } catch (e) {
+        toast('Could not change the signing key: ' + e.message, 'error');
+        await this.load();
+      } finally {
+        this.rotating = false;
+      }
     },
 
     // Destructive in a way the button does not show: no agent row changes, but every

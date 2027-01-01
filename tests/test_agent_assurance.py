@@ -336,7 +336,8 @@ def test_off_means_never_scheduled_and_the_lease_reports_the_interval():
     assert agent_mod.maybe_reattest(_Dash(), _Slots(), {"next": None}, now=1e12) is False
     sent = []
     d = agent_mod.Dashboard(AUDIENCE)
-    d.identity = SimpleNamespace(agent_id="x", audience=AUDIENCE, sign=lambda m: "s")
+    d.identity = SimpleNamespace(agent_id="x", audience=AUDIENCE, sign=lambda m: "s",
+                                 dashboard_public="key")
 
     class _Resp:
         status_code = 200

@@ -475,6 +475,16 @@ def test_agent_signatures_never_change_the_status():
         assert ("2.20" in detail) == (wanted and not key)
 
 
+def test_an_agent_that_trusts_no_usable_dashboard_key_is_red():
+    agent = SimpleNamespace(last_seen_at=NOW - timedelta(minutes=1), agent_version="2.21.0")
+    for key_state, state, want in (("current", "online", "ok"), ("waiting", "online", "ok"),
+                                   ("lost", "online", "fail"), ("", "online", "fail"),
+                                   ("", "enrolling", "ok")):
+        checks = agents.agent_checks(agent, state=state, directories=0, can_directory=True,
+                                     hint="", now=NOW, key_state=key_state)
+        assert core.overall(checks) == want, (key_state, state)
+
+
 def _agent(auth_mode, **kw):
     return SimpleNamespace(last_seen_at=NOW - timedelta(minutes=1), agent_version="2.7.0",
                            auth_mode=auth_mode, **kw)

@@ -126,6 +126,14 @@ carry an Ed25519 **and** an ML-DSA-65 signature over the same bytes, and both mu
 A new enrolment or attestation starts on Ed25519 and binds a new key at its first poll. An
 older agent works as before and is marked on the Agents page; nothing refuses it yet.
 
+**Replacing the dashboard's keys (built).** Both halves rotate together, from the Agents page.
+The new pair waits beside the old one under its own config keys, so an older release sharing
+the database goes on with the key it knows. An agent says on every lease which key it trusts
+and is answered with that one; the same exchange hands it the next, signed by the current
+pair. An operator destroys the old pair, never a timer, because an agent left behind refuses
+every job. A stored key that no longer decrypts is reported, where it used to be replaced in
+silence and every agent lost with it.
+
 **AWS Private CA (not built).** Checked with `terraform validate`: provider 6.75.0 accepts
 `ML_DSA_65` for the key and the signature, and 5.100.0, the last 5.x, does not. So
 `terraform/cert_ca/aws_pca` would have to move to provider 6 first, which existing labs would

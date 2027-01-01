@@ -46,6 +46,10 @@ class RemoteAgent(Base):
     # an agent 2.20+ (docs/design/post-quantum.md). Set: a request must carry both
     # signatures. NULL: Ed25519 alone. Always cleared when `public_key` changes.
     public_key_pq = Column(Text, nullable=True)
+    # Which of the dashboard's signing keys this agent trusts (agent_signing.key_id): set
+    # when one is handed out, then as the agent reports it (2.21+). NULL: enrolled before
+    # the first rotation, so the only key there had ever been.
+    dashboard_key_id = Column(String(64), nullable=True)
     # sha256 of the agent's local policy.yaml, self-reported on every poll. The
     # dashboard cannot change the policy — it can only show the operator that the hash
     # moved, which is the point: the file is the customer's, not ours.

@@ -35,13 +35,13 @@ import json
 import logging
 import secrets
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..database import AgentNonce, Job, RemoteAgent
+from ..database import AgentNonce, AppConfig, Job, RemoteAgent, SessionLocal
 from . import agent_guard, agent_signing, config_service, job_service
 from ..utils.clock import utcnow
 
@@ -88,6 +88,9 @@ MAX_RESULT_BYTES = 256 * 1024
 # mixing the two would mean a leak of either forged both sessions and work.
 _SIGNING_KEY_CONFIG = "agent_envelope_signing_key"
 _SIGNING_KEY_PQ_CONFIG = "agent_envelope_signing_key_pq"
+# The set that replaces them, while a rotation is in progress.
+_NEXT_KEY_CONFIG = "agent_envelope_signing_key_next"
+_NEXT_KEY_PQ_CONFIG = "agent_envelope_signing_key_next_pq"
 
 # The setting that has agents bind an ML-DSA-65 key, and give it up again when it goes off.
 PQ_SIGNATURES = "agent_pq_signatures_enabled"
@@ -110,80 +113,146 @@ def new_enroll_code() -> str:
 
 # ── Dashboard signing key ─────────────────────────────────────────────────────
 
-def envelope_signing_key() -> str:
-    """The dashboard's Ed25519 private key, minted on first use.
+#
+# One key set (Ed25519, and ML-DSA-65 once wanted), or two while it is being rotated. Both
+# of the two work: each agent is answered with the one it trusts, and moves to the next on a
+# statement signed by the one it has. ``finish_key_rotation`` then destroys the old set.
 
-    Mint-once-then-stash mirrors ``entitle_registration_service.ensure_agent_token``.
-    Kept in the encrypted config store rather than an env var so it survives a restart
-    — if it rotated per process, every enrolled agent would reject every envelope after
-    a redeploy, which looks exactly like an attack and is not one.
+class KeySet(NamedTuple):
+    slot: str           # "current" | "next"
+    ed25519: str        # private halves
+    pq: str             # "" until ML-DSA-65 is first wanted
+
+    @property
+    def public(self) -> str:
+        return agent_signing.public_key_b64(agent_signing.load_private_key(self.ed25519))
+
+    @property
+    def id(self) -> str:
+        return agent_signing.key_id(self.public)
+
+
+_KEY_SLOTS = {"current": (_SIGNING_KEY_CONFIG, _SIGNING_KEY_PQ_CONFIG),
+              "next": (_NEXT_KEY_CONFIG, _NEXT_KEY_PQ_CONFIG)}
+
+
+class KeyUnreadable(AgentError):
+    """A signing key is stored, and the key that encrypts the database does not open it."""
+
+
+def key_sets(db: Optional[Session] = None) -> list:
+    """``[current]``, or ``[current, next]`` during a rotation. The last is the wanted one.
+
+    Straight from the database, never the cache: a worker that has not heard of a rotation
+    yet would sign with a key the agent in front of it no longer trusts. The first key is
+    minted here, by INSERT, so two workers cannot each hand out their own. Pass ``db`` where
+    there is one: a poll must not need a second connection to be answered.
     """
-    existing = config_service.get(_SIGNING_KEY_CONFIG)
-    if existing:
-        return existing
-    private_b64, _ = agent_signing.generate_keypair()
-    config_service.set(_SIGNING_KEY_CONFIG, private_b64)
-    logger.info("agent: minted the dashboard envelope signing key")
-    return private_b64
+    if db is None:
+        with SessionLocal() as own:
+            return key_sets(own)
+    names = [n for pair in _KEY_SLOTS.values() for n in pair]
+    raw = {k: v for k, v in db.query(AppConfig.key, AppConfig.value)
+           .filter(AppConfig.key.in_(names), AppConfig.workgroup.is_(None)) if v}
+    if _SIGNING_KEY_CONFIG not in raw:
+        if config_service.set_if_absent(_SIGNING_KEY_CONFIG, agent_signing.generate_keypair()[0]):
+            logger.info("agent: minted the dashboard envelope signing key")
+        return key_sets(db)
+    plain = {k: config_service.decrypt_value(v) for k, v in raw.items()}
+    lost = sorted(k for k, v in plain.items() if not v)
+    if lost:
+        raise KeyUnreadable(
+            f"The dashboard's agent signing key cannot be read ({', '.join(lost)}): "
+            "JWT_SECRET_KEY or CONFIG_ENCRYPTION_KEY is not the one that stored it. Restore "
+            "that key, or replace the signing key on the Agents page, Identity tab.")
+    return [KeySet(slot, plain[ed], plain.get(pq, "")) for slot, (ed, pq) in _KEY_SLOTS.items()
+            if ed in plain]
+
+
+def _with_pq(keys: KeySet, db: Optional[Session] = None) -> KeySet:
+    """``keys`` with its ML-DSA-65 half, minted if this is the first time it is wanted."""
+    if keys.pq:
+        return keys
+    name = _KEY_SLOTS[keys.slot][1]
+    if config_service.set_if_absent(name, agent_signing.generate_keypair_pq()[0]):
+        logger.info("agent: minted the dashboard's post-quantum envelope signing key")
+    return next(k for k in key_sets(db) if k.slot == keys.slot)
+
+
+def envelope_signing_key() -> str:
+    """The Ed25519 private key a new agent would be told to trust."""
+    return key_sets()[-1].ed25519
 
 
 def envelope_public_key() -> str:
     """The public half agents pin at enrolment."""
-    private = agent_signing.load_private_key(envelope_signing_key())
-    return agent_signing.public_key_b64(private)
+    return key_sets()[-1].public
 
 
 def envelope_signing_key_pq(*, mint: bool = False) -> str:
-    """The dashboard's ML-DSA-65 seed, or "" when there is none and ``mint`` is off.
-
-    Minted with a plain INSERT, never an upsert. Turning the setting on brings the whole
-    fleet here at once, through more than one worker, and an agent that pinned a key a
-    second mint then replaced would refuse every job. It also means a stored key that no
-    longer decrypts is reported rather than written over.
-    """
-    seed = config_service.get(_SIGNING_KEY_PQ_CONFIG) or config_service.get_fresh(
-        _SIGNING_KEY_PQ_CONFIG)
-    if seed or not mint:
-        return seed
-    seed, _ = agent_signing.generate_keypair_pq()
-    if config_service.set_if_absent(_SIGNING_KEY_PQ_CONFIG, seed):
-        logger.info("agent: minted the dashboard's post-quantum envelope signing key")
-        return seed
-    seed = config_service.get_fresh(_SIGNING_KEY_PQ_CONFIG)
-    if not seed:
-        raise AgentError("The dashboard's stored post-quantum signing key cannot be read.")
-    return seed
+    """The wanted set's ML-DSA-65 seed, or "" when there is none and ``mint`` is off."""
+    keys = key_sets()[-1]
+    return (_with_pq(keys) if mint else keys).pq
 
 
-def sign_for_agent(payload: dict) -> dict:
-    """``{signature, signature_pq}`` over what an agent is about to act on.
+def hand_out_key(db: Session, agent: RemoteAgent) -> str:
+    """The public key a just enrolled or attested agent must pin, noted on its row."""
+    keys = key_sets(db)[-1]
+    agent.dashboard_key_id = keys.id
+    db.commit()
+    return keys.public
+
+
+def _trusted_by(db: Session, agent: RemoteAgent, reported: str = "") -> KeySet:
+    """The key set ``agent`` verifies with. What it says itself wins over the row, which is
+    only as new as its last report. One that is gone leaves nothing it would accept."""
+    sets, held = key_sets(db), reported or agent.dashboard_key_id
+    return next((k for k in sets if k.id == held), sets[0])
+
+
+def _sign(keys: KeySet, payload: dict) -> dict:
+    return {"signature": agent_signing.sign_envelope(keys.ed25519, payload),
+            "signature_pq": (agent_signing.sign_bytes_pq(
+                keys.pq, agent_signing.serialize(payload)) if keys.pq else "")}
+
+
+def sign_for_agent(db: Session, agent: RemoteAgent, payload: dict, *, reported: str = "") -> dict:
+    """``{signature, signature_pq}`` over what ``agent`` is about to act on.
 
     The second is there whenever the dashboard has the key, bound row or not: an agent whose
     last key exchange lost its answer may already require it, and any other ignores it."""
-    seed = envelope_signing_key_pq()
-    return {"signature": agent_signing.sign_envelope(envelope_signing_key(), payload),
-            "signature_pq": (agent_signing.sign_bytes_pq(seed, agent_signing.serialize(payload))
-                             if seed else "")}
+    return _sign(_trusted_by(db, agent, reported), payload)
 
 
 def exchange_signing_keys(db: Session, agent: RemoteAgent, *, public_key_pq: str,
-                          challenge: str, audience: str) -> dict:
-    """Bind the agent's ML-DSA-65 key and hand it the dashboard's, or end their use when the
-    setting is off. The caller has checked that the request was signed by ``public_key_pq``.
+                          challenge: str, audience: str, holds: str = "") -> dict:
+    """Bring an agent to the keys the dashboard wants: bind its ML-DSA-65 key and hand it
+    the dashboard's, or end their use when the setting is off; and during a rotation, give
+    it the next key set. The caller has checked that the request was signed by
+    ``public_key_pq``, when there is one.
 
-    Trust carries over from the Ed25519 keys the two already hold, so what this protects is
+    Trust carries over from the keys the two already hold, so what this protects is
     everything after it: it must happen before such a key can be broken, not after.
+
+    ``holds`` is the id of the key the agent trusts. An agent before 2.21 sends none and
+    cannot change its Ed25519 half, so its answer stays within the set it has. Which set an
+    agent uses is noted when it next reports, not here: this answer may never arrive.
     """
     # The setting straight from the database: this worker's copy can be seconds old, and an
     # agent that hears "on" from one worker and "off" from the next would go back and forth.
     config_service.invalidate()
+    signer = _trusted_by(db, agent, holds)
+    target = key_sets(db)[-1] if holds else signer
     dashboard_key = ""
-    if config_service.get_bool(PQ_SIGNATURES):
+    if public_key_pq and config_service.get_bool(PQ_SIGNATURES):
         try:
             agent_signing.load_public_key_pq(public_key_pq)
         except agent_signing.SignatureError as exc:
             raise AgentError(f"Invalid public key: {exc}")
-        dashboard_key = agent_signing.public_key_pq_b64(envelope_signing_key_pq(mint=True))
+        target = _with_pq(target, db)
+        dashboard_key = agent_signing.public_key_pq_b64(target.pq)
+        if target.slot == signer.slot:
+            signer = target
     changed = (agent.public_key_pq or "") != (public_key_pq if dashboard_key else "")
     if changed:
         agent.public_key_pq = public_key_pq if dashboard_key else None
@@ -191,7 +260,113 @@ def exchange_signing_keys(db: Session, agent: RemoteAgent, *, public_key_pq: str
     statement = agent_signing.key_statement(
         agent_id=agent.id, audience=audience, challenge=challenge,
         agent_key=public_key_pq if dashboard_key else "", dashboard_key=dashboard_key)
-    return {"changed": changed, "statement": statement, **sign_for_agent(statement)}
+    if holds:
+        statement["dashboard_signing_key"] = target.public
+    return {"changed": changed, "statement": statement, **_sign(signer, statement)}
+
+
+# ── Rotating it (operator side) ───────────────────────────────────────────────
+
+def _live_agents(db: Session) -> list:
+    return [a for a in db.query(RemoteAgent).filter(RemoteAgent.is_active.is_(True))
+            .order_by(RemoteAgent.name).all() if a.public_key]
+
+
+def key_state(agent: RemoteAgent, sets: list) -> str:
+    """``current`` (trusts the wanted key), ``waiting`` (trusts the one being replaced) or
+    ``lost`` (trusts one that is gone, so it refuses every job)."""
+    held = agent.dashboard_key_id or sets[0].id
+    if held == sets[-1].id:
+        return "current"
+    return "waiting" if any(held == k.id for k in sets) else "lost"
+
+
+def _key_hint(agent: RemoteAgent, state: str) -> str:
+    spire = agent.auth_mode == "spiffe"
+    if state == "lost":
+        return ("Refuses every job. " + ("Restart it." if spire else
+                                         "Issue it a new enrolment code."))
+    if _version_at_least(agent, MIN_KEY_ROTATION_VERSION):
+        return ("Moves at its next poll with no job running."
+                if status_of(agent) == "online" else "Offline. Moves when it is back.")
+    if spire:
+        return "Moves when it next attests: restart it, or wait for its daily one."
+    return "Update it to 2.21 or later, or issue it a new enrolment code."
+
+
+def key_rotation_status(db: Session) -> dict:
+    """For the Agents page. Names keys by the start of their id, never the key."""
+    try:
+        sets = key_sets(db)
+    except KeyUnreadable as exc:
+        return {"rotating": False, "unreadable": str(exc), "key": "", "next_key": "",
+                "agents": len(_live_agents(db)), "behind": []}
+    agents = _live_agents(db)
+    behind = [{"id": a.id, "name": a.name, "state": state, "hint": _key_hint(a, state)}
+              for a in agents if (state := key_state(a, sets)) != "current"]
+    return {"rotating": len(sets) > 1, "unreadable": "", "key": sets[0].id[:12],
+            "next_key": sets[1].id[:12] if len(sets) > 1 else "",
+            "agents": len(agents), "behind": behind}
+
+
+def start_key_rotation(db: Session) -> None:
+    """Mint the next key set. From here agents move to it as they poll, and the old one goes
+    on working for those that have not."""
+    try:
+        sets = key_sets(db)
+    except KeyUnreadable:
+        _replace_unreadable_keys(db)
+        return
+    if len(sets) > 1:
+        raise AgentError("A rotation is already in progress.")
+    # NULL means "the only key there has been", which stops being true now.
+    db.query(RemoteAgent).filter(RemoteAgent.dashboard_key_id.is_(None),
+                                 RemoteAgent.public_key.isnot(None)).update(
+        {RemoteAgent.dashboard_key_id: sets[0].id}, synchronize_session=False)
+    db.commit()
+    # The Ed25519 half last: it is what makes the set exist, so it is never seen half made.
+    config_service.set_if_absent(_NEXT_KEY_PQ_CONFIG, agent_signing.generate_keypair_pq()[0])
+    if not config_service.set_if_absent(_NEXT_KEY_CONFIG, agent_signing.generate_keypair()[0]):
+        raise AgentError("A rotation is already in progress.")
+
+
+def _replace_unreadable_keys(db: Session) -> None:
+    """Nothing can be signed with the stored keys, so no agent can be moved off them."""
+    db.query(RemoteAgent).filter(RemoteAgent.public_key.isnot(None)).update(
+        {RemoteAgent.dashboard_key_id: "unreadable"}, synchronize_session=False)
+    db.query(AppConfig).filter(
+        AppConfig.key.in_([n for pair in _KEY_SLOTS.values() for n in pair])).delete(
+        synchronize_session=False)
+    db.commit()
+    config_service.invalidate()
+    key_sets()
+
+
+def finish_key_rotation(db: Session, *, force: bool = False) -> int:
+    """Destroy the old key set. Returns how many agents still trusted it, and so refuse
+    every job from now on; refuses to leave any behind unless ``force``."""
+    sets = key_sets(db)
+    if len(sets) < 2:
+        raise AgentError("No rotation is in progress.")
+    left = [a.name for a in _live_agents(db) if key_state(a, sets) == "waiting"]
+    if left and not force:
+        raise AgentError(f"{len(left)} agent(s) still trust the old key: "
+                         f"{', '.join(left[:5])}{'…' if len(left) > 5 else ''}.")
+    # One transaction, and the current slot is where an older release looks too. Only the
+    # caller whose DELETE finds the row goes on, so finishing twice cannot empty it.
+    rows = {r.key: r.value for r in db.query(AppConfig).filter(
+        AppConfig.key.in_(_KEY_SLOTS["next"]), AppConfig.workgroup.is_(None)).all()}
+    db.expunge_all()
+    for (old, new) in zip(*_KEY_SLOTS.values()):
+        gone = db.query(AppConfig).filter(AppConfig.key == new).delete(synchronize_session=False)
+        if not gone:
+            db.rollback()
+            raise AgentError("No rotation is in progress.")
+        db.query(AppConfig).filter(AppConfig.key == old).delete(synchronize_session=False)
+        db.add(AppConfig(key=old, value=rows[new]))
+    db.commit()
+    config_service.invalidate()
+    return len(left)
 
 
 # ── Registration (operator side) ──────────────────────────────────────────────
@@ -714,6 +889,8 @@ MIN_UI_ROBOT_VERSION = (2, 18)
 
 # The first agent that seals with ML-KEM (agent_sealing v2).
 MIN_PQ_SEAL_VERSION = (2, 19)
+# The first agent that takes a new dashboard signing key without enrolling again.
+MIN_KEY_ROTATION_VERSION = (2, 21)
 
 # The agent build that first carried the `agent_storage` handler and the shares.yaml
 # reader — the remote filesystem / UNC storage backend. Below this the job type is not in
@@ -1006,7 +1183,7 @@ def set_allowed_job_types(db: Session, agent: RemoteAgent, types) -> RemoteAgent
 def record_self_report(db: Session, agent: RemoteAgent, *,
                        agent_version: str = "", job_types=None,
                        ansible_slots: int = 0, control=None, policy_hash: str = "",
-                       reattest_hours=None) -> None:
+                       reattest_hours=None, dashboard_key: str = "") -> None:
     """Store what the agent reported about itself on this lease.
 
     ``agent_version`` was previously written only at enrolment, so an operator who
@@ -1022,6 +1199,13 @@ def record_self_report(db: Session, agent: RemoteAgent, *,
     version_moved = bool(version and version != (agent.agent_version or ""))
     if version_moved:
         agent.agent_version = version
+        changed = True
+
+    # Agent 2.21+: which dashboard key it trusts. Believed, because lying about it only
+    # gets the agent envelopes it will refuse.
+    if (len(dashboard_key) == 64 and dashboard_key.isalnum()
+            and dashboard_key != agent.dashboard_key_id):
+        agent.dashboard_key_id = dashboard_key
         changed = True
 
     if job_types is not None:

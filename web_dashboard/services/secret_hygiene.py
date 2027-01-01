@@ -80,6 +80,7 @@ SECRET_REGISTRY: list = [
 SECRET_KEYS: frozenset = frozenset(k for k, _ in SECRET_REGISTRY) | frozenset({
     # the dashboard's own private keys: whoever holds them can sign work for every agent
     "agent_envelope_signing_key", "agent_envelope_signing_key_pq",
+    "agent_envelope_signing_key_next", "agent_envelope_signing_key_next_pq",
     # cloud credentials
     "azure_acr_password", "ansible_aci_acr_password",
     # BeyondTrust Gateway deploy keys, one per runtime

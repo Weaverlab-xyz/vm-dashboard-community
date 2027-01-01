@@ -107,6 +107,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 # never gets one, whatever its policy says.
 # 2.20 signs with ML-DSA-65 beside Ed25519 once the dashboard asks for it, and then refuses a
 # job envelope that lacks the second signature. Nothing else changed on the wire.
+# 2.21 takes a new dashboard signing key without enrolling again, on a statement signed by the
+# one it has, and says on every lease which one it trusts.
 # The PATCH digit exists so a host can be told apart from itself. Every gate here and in
 # agent_service compares (major, minor) only, so bumping it changes no behaviour anywhere —
 # what it changes is that the Agents page can answer "did this host actually pick up the
@@ -114,7 +116,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 # broker running the earlier one failed identically while reporting the same string as the
 # build that fixed it. A behaviour change the fleet cannot see is a behaviour change nobody
 # can confirm arrived, so bump this whenever the agent's behaviour moves.
-AGENT_VERSION = "2.20.0"
+AGENT_VERSION = "2.21.0"
 
 log = logging.getLogger("agent")
 
@@ -301,6 +303,7 @@ from .client import (  # noqa: E402,F401
     canonical_request,
     generate_reply_keypair,
     generate_reply_keypair_pq,
+    key_id,
     open_sealed,
     read_jwt_svid,
     seal_aad,
@@ -595,17 +598,22 @@ class Identity:
         key = mldsa.MLDSA65PrivateKey.from_seed_bytes(base64.b64decode(self.private_pq))
         return base64.b64encode(key.sign(message, PQ_CONTEXT)).decode("ascii")
 
-    def verify_dashboard(self, message: bytes, signature: str, signature_pq: str = "",
-                         *, first_pq: str = "") -> bool:
-        """Both signatures, once this agent holds the dashboard's post-quantum key.
-        ``first_pq`` is the key an answer offers, and counts only while none is held."""
+    def check_dashboard_keys(self) -> None:
+        """ValueError unless the dashboard's public keys are usable ones."""
+        Ed25519PublicKey.from_public_bytes(base64.b64decode(self.dashboard_public))
+        if self.dashboard_public_pq:
+            mldsa.MLDSA65PublicKey.from_public_bytes(
+                base64.b64decode(self.dashboard_public_pq))
+
+    def verify_dashboard(self, message: bytes, signature: str, signature_pq: str = "") -> bool:
+        """Both signatures, once this agent holds the dashboard's post-quantum key."""
         try:
             key = Ed25519PublicKey.from_public_bytes(
                 base64.b64decode(self.dashboard_public))
             key.verify(base64.b64decode(signature), message)
-            pinned = self.dashboard_public_pq or first_pq
-            if pinned:
-                mldsa.MLDSA65PublicKey.from_public_bytes(base64.b64decode(pinned)).verify(
+            if self.dashboard_public_pq:
+                mldsa.MLDSA65PublicKey.from_public_bytes(
+                    base64.b64decode(self.dashboard_public_pq)).verify(
                     base64.b64decode(signature_pq), message, PQ_CONTEXT)
             return True
         except Exception:  # noqa: BLE001 — every failure mode is one answer
@@ -623,6 +631,8 @@ class Identity:
                        "audience": self.audience,
                        "private_key_pq": self.private_pq,
                        "dashboard_public_key_pq": self.dashboard_public_pq}, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, _IDENTITY_FILE)
 
     @staticmethod

@@ -73,6 +73,23 @@ def signature_check(bound: bool, wanted: bool) -> dict:
     return core.check("signatures", "Signatures", core.OK, detail)
 
 
+def signing_key_check(state: str) -> dict:
+    """Which of the dashboard's signing keys the agent trusts. ``state`` is
+    agent_service.key_state, or "" when the dashboard cannot read its own."""
+    if state == "lost":
+        return core.check("signing_key", "Dashboard key", core.FAIL,
+                          "Trusts a dashboard signing key that was replaced, so it refuses "
+                          "every job. Issue it a new enrolment code, or restart it if it "
+                          "attests through SPIRE.")
+    if not state:
+        return core.check("signing_key", "Dashboard key", core.FAIL,
+                          "The dashboard cannot read its own signing key, so no agent gets "
+                          "work. See the Agents page, Identity tab.")
+    return core.check("signing_key", "Dashboard key", core.OK,
+                      "Still trusts the key being replaced." if state == "waiting"
+                      else "Trusts the dashboard's signing key.")
+
+
 def identity_note(items: list) -> dict | None:
     """The fleet line: how many agents still keep a signing key on disk.
 
@@ -98,7 +115,8 @@ def identity_note(items: list) -> dict | None:
 
 def agent_checks(agent, *, state: str, directories: int, can_directory: bool,
                  hint: str, now: datetime, pq_sealing: bool = False,
-                 require_pq: bool = False, want_pq_signatures: bool = False) -> list:
+                 require_pq: bool = False, want_pq_signatures: bool = False,
+                 key_state: str = "current") -> list:
     """Checks for one agent. Pure: the caller resolves status and version answers."""
     checks = []
     if state == "online":
@@ -122,6 +140,8 @@ def agent_checks(agent, *, state: str, directories: int, can_directory: bool,
     checks.append(sealing_check(pq_sealing, require_pq, version))
     checks.append(signature_check(bool(getattr(agent, "public_key_pq", None)),
                                   want_pq_signatures))
+    if state != "enrolling":
+        checks.append(signing_key_check(key_state))
     return checks
 
 
@@ -131,6 +151,10 @@ async def collect(db) -> list:
     now = utcnow()
     require_pq = config_service.get_bool("dashboard_secrets_require_pq")
     want_pq_signatures = config_service.get_bool(agent_service.PQ_SIGNATURES)
+    try:
+        keys = agent_service.key_sets(db)
+    except agent_service.KeyUnreadable:
+        keys = []
     bound: dict = {}
     for (agent_id,) in (db.query(ManagedDirectory.agent_id)
                         .filter(ManagedDirectory.agent_id.isnot(None),
@@ -147,5 +171,7 @@ async def collect(db) -> list:
                                 hint=agent_service.directory_upgrade_hint(agent),
                                 now=now, pq_sealing=agent_service.supports_pq_sealing(agent),
                                 require_pq=require_pq,
-                                want_pq_signatures=want_pq_signatures)))
+                                want_pq_signatures=want_pq_signatures,
+                                key_state=(agent_service.key_state(agent, keys)
+                                           if keys else ""))))
     return items

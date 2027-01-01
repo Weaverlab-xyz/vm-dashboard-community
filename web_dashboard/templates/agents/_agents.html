@@ -215,6 +215,13 @@
                         :class="pqSignatures ? 'bg-gray-100 text-gray-600' : 'bg-amber-100 text-amber-800'"
                         class="ml-1 inline-flex px-1.5 py-0.5 rounded font-sans text-[10px] font-medium"
                         x-text="pqSignatures ? 'classical signature' : 'post-quantum signature'"></span>
+                  <span x-show="a.signing_key === 'waiting' || a.signing_key === 'lost'" x-cloak
+                        :title="a.signing_key === 'lost'
+                          ? 'Trusts a dashboard signing key that was replaced, so it refuses every job. Issue it a new enrolment code, or restart it if it attests through SPIRE.'
+                          : 'Still trusts the dashboard signing key being replaced. See the Identity tab.'"
+                        :class="a.signing_key === 'lost' ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-600'"
+                        class="ml-1 inline-flex px-1.5 py-0.5 rounded font-sans text-[10px] font-medium"
+                        x-text="a.signing_key === 'lost' ? 'refuses jobs' : 'old dashboard key'"></span>
                   <span x-show="a.upgrade_ring === 'canary'" x-cloak
                         title="Upgrades first in a rollout"
                         class="ml-1 inline-flex px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-sans text-[10px] font-medium">canary</span>
