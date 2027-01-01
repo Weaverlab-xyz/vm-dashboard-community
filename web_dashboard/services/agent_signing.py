@@ -248,6 +248,11 @@ def verify_bytes_pq(public_b64: str, signature_b64: str, message: bytes) -> bool
         return False
 
 
+def key_id(public_b64: str) -> str:
+    """Names one of the dashboard's Ed25519 public keys: how an agent says which it trusts."""
+    return hashlib.sha256(public_b64.encode("ascii")).hexdigest()
+
+
 def key_statement(*, agent_id: str, audience: str, challenge: str, agent_key: str,
                   dashboard_key: str) -> dict:
     """What the dashboard signs to give an agent its post-quantum key, or to end their use.

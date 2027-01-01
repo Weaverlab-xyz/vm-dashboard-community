@@ -48,6 +48,10 @@ PQ_CONTEXT = b"vm-dashboard/agent-signing/v1"
 KEYS_KIND = "agent-signing-keys"
 
 
+def key_id(public_b64: str) -> str:
+    return hashlib.sha256(public_b64.encode("ascii")).hexdigest()
+
+
 def serialize(payload: dict) -> bytes:
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
@@ -370,6 +374,8 @@ class Dashboard:
         # Whether the dashboard wants post-quantum signatures, from its last lease answer.
         # None: it is too old to say.
         self._pq_offered: Optional[bool] = None
+        # The id of the signing key it wants agents to trust, likewise.
+        self._key_offered: Optional[str] = None
         # One requests.Session per worker thread: Session is not documented as thread-safe,
         # and concurrent runs each stream Live Output and heartbeats on their own thread.
         self._tls = threading.local()
@@ -590,7 +596,10 @@ class Dashboard:
                 # 2.11: the policy hash on every lease, so a changed file shows without
                 # waiting for the next attestation, and how often this agent re-attests.
                 "policy_hash": _az.POLICY.digest,
-                "reattest_hours": int(_az.REATTEST_HOURS) if _az.SPIFFE_JWT_FILE else 0}
+                "reattest_hours": int(_az.REATTEST_HOURS) if _az.SPIFFE_JWT_FILE else 0,
+                # 2.21: which dashboard key this agent trusts, so a dashboard replacing its
+                # key signs with the one that will verify here.
+                "dashboard_key": key_id(self.identity.dashboard_public)}
         if want_job_types is not None:
             body["want_job_types"] = sorted(want_job_types)
         resp = self._request("POST", "/api/agent/lease", body)
@@ -611,6 +620,7 @@ class Dashboard:
         resp.raise_for_status()
         data = resp.json()
         self._pq_offered = data.get("pq_signatures")
+        self._key_offered = data.get("signing_key_id")
         job = data.get("job")
         if not job:
             return None
@@ -639,34 +649,40 @@ class Dashboard:
         return job
 
     def sync_signing_keys(self) -> None:
-        """Start or stop signing with ML-DSA-65 beside Ed25519, as the dashboard asks.
+        """Take the signing keys the dashboard wants: ML-DSA-65 beside Ed25519 or not, and
+        its own new key when it is being replaced.
 
-        Call with no job running: once the dashboard has the key it refuses a request that
-        carries one signature, and a job's last report could be such a request.
+        Call with no job running: once the dashboard has this agent's second key it refuses
+        a request that carries one signature, and a job's last report could be such a one.
 
-        ``_pq_offered`` came unsigned, so it only starts the conversation. The answer must
-        be signed by the keys this agent already trusts, over a value it just made up. Safe
-        to repeat at any point: the new private key is saved before it is offered, and
-        until an answer arrives this agent signs with both and requires neither.
+        ``_pq_offered`` and ``_key_offered`` came unsigned, so they only start the
+        conversation. The answer must be signed by the keys this agent already trusts, over a
+        value it just made up. Safe to repeat at any point: the new private key is saved
+        before it is offered, this agent says which dashboard key it trusts on every lease,
+        and it switches only once the new ones are on disk.
         """
         ident, want = self.identity, self._pq_offered
-        if ident is None or want is None or time.time() < ident.pq_next_try:
+        if ident is None or time.time() < ident.pq_next_try:
             return
+        holds = key_id(ident.dashboard_public)
         # Going off counts as done only when this side has nothing left either: a lost
         # answer can leave a key on file at the dashboard that is not in use here.
-        if ident.dashboard_public_pq if want else not ident.private_pq:
+        pq_done = want is None or bool(ident.dashboard_public_pq if want
+                                       else not ident.private_pq)
+        if pq_done and (self._key_offered or holds) == holds:
             return
         ident.pq_next_try = time.time() + _PQ_RETRY_S
         try:
-            if not ident.private_pq:
+            if want and not ident.private_pq:
                 ident.private_pq = _new_keypair_pq()[0]
                 self._keep(ident)
-            public_pq = _public_pq(ident.private_pq)
+            public_pq = _public_pq(ident.private_pq) if ident.private_pq else ""
             challenge = os.urandom(16).hex()
             resp = self._request("POST", "/api/agent/signing-keys",
-                                 {"public_key_pq": public_pq, "challenge": challenge})
+                                 {"public_key_pq": public_pq, "challenge": challenge,
+                                  "dashboard_key": holds})
             if resp.status_code != 200:
-                _az.log.warning("post-quantum key exchange refused (%s): %s",
+                _az.log.warning("signing key exchange refused (%s): %s",
                                 resp.status_code, resp.text[:200])
                 return
             data = resp.json()
@@ -675,23 +691,31 @@ class Dashboard:
             expected = {"kind": KEYS_KIND, "agent_id": ident.agent_id,
                         "audience": ident.audience, "challenge": challenge,
                         "agent_key": public_pq if offered else "", "dashboard_key": offered}
+            signing_key = ident.dashboard_public
+            if "dashboard_signing_key" in said:         # a dashboard that can rotate its key
+                signing_key = expected["dashboard_signing_key"] = str(
+                    said["dashboard_signing_key"])
             if said != expected or not ident.verify_dashboard(
                     serialize(said), data.get("signature") or "",
-                    data.get("signature_pq") or "", first_pq=offered):
+                    data.get("signature_pq") or ""):
                 _az.log.error("REFUSED the dashboard's answer about signing keys: it is not "
                               "signed by the keys this agent trusts, or not an answer to "
                               "this request. Nothing changed.")
                 return
-            ident.dashboard_public_pq = offered
-            if not offered:
-                ident.private_pq = ""
-            ident.pq_next_try = time.time() + _PQ_SETTLE_S
-            self._keep(ident)
-            _az.log.info("job envelopes and requests are now signed with %s",
-                         "Ed25519 and ML-DSA-65" if offered else "Ed25519 only")
+            new = _az.Identity(ident.agent_id, ident.private_b64, signing_key, ident.audience,
+                               ident.private_pq if offered else "", offered)
+            new.check_dashboard_keys()
+            new.pq_next_try = time.time() + _PQ_SETTLE_S
+            # On disk first. Once the old key is destroyed there is no way back to it, and a
+            # restart must not find it there after the dashboard was told of the new one.
+            self._keep(new)
+            self.identity = new
+            _az.log.info("job envelopes and requests are signed with %s; dashboard key %s",
+                         "Ed25519 and ML-DSA-65" if offered else "Ed25519 only",
+                         key_id(signing_key)[:12])
         except (requests.RequestException, OSError, ValueError, AttributeError) as exc:
             # Never in the way of the work: what it had before still holds.
-            _az.log.warning("post-quantum key exchange failed (%s); trying again in %d min",
+            _az.log.warning("signing key exchange failed (%s); trying again in %d min",
                             exc, _PQ_RETRY_S // 60)
 
     @staticmethod

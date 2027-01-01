@@ -169,6 +169,7 @@ def test_the_lease_body_names_the_free_types_only_when_concurrent():
             return None
 
     dash = agent.Dashboard("https://dash.example.com")
+    dash.identity = agent.Identity("a", "", "key", "https://dash.example.com")
     dash._request = lambda method, path, payload, **kw: (sent.append(payload), _Resp())[1]
     dash.lease()
     dash.lease({"agent_ansible"})

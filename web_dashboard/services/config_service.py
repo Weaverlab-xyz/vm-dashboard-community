@@ -93,8 +93,8 @@ _EXT_PREFIXES: dict[str, str] = {
 # Fernet token under a lost key, and reads as empty. The 02 is a timestamp bit Fernet does
 # not reach until 2242, so the two cannot be confused.
 #
-# Empty is still harmful there: ``agent_service.envelope_signing_key`` mints a new key over
-# one it reads as empty, and every agent then rejects the dashboard. So which format is
+# Empty is still harmful there: a release before agent signing keys could be rotated mints a
+# new one over a key it reads as empty, and every agent then rejects the dashboard. So which format is
 # WRITTEN is a stored setting, on from the first boot of a new install and otherwise
 # switched by an administrator once every container runs a release that reads v2.
 
@@ -694,15 +694,17 @@ def get_bool(key: str, default: bool = False) -> bool:
 
 
 def set_if_absent(key: str, value: str) -> bool:
-    """Store a global value only when the key has no row yet; False when it has one, readable
+    """Store a global value only when the key has none yet; False when it has one, readable
     or not. For a key two processes may mint at the same moment, where the loser must use
     the winner's instead of replacing it."""
     from sqlalchemy.exc import IntegrityError
     from ..database import SessionLocal, AppConfig
     with SessionLocal() as db:
-        if db.query(AppConfig).filter(AppConfig.key == key,
-                                      AppConfig.workgroup.is_(None)).first():
+        row = db.query(AppConfig).filter(AppConfig.key == key,
+                                         AppConfig.workgroup.is_(None))
+        if row.filter(AppConfig.value != "").first():
             return False
+        row.delete(synchronize_session=False)       # a cleared setting is an empty row
         db.add(AppConfig(key=key, value=_encrypt(value)))
         try:
             db.commit()

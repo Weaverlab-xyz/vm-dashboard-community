@@ -92,6 +92,35 @@ Once an agent has switched:
 
 A SPIRE-attested agent needs none of that when it moves: it starts over at every attestation.
 
+### Replacing the dashboard's signing key
+
+The dashboard signs every job, and an agent runs only what carries the signature of the key
+it was given when it enrolled. To replace that key, open **Agents → Identity** and choose
+**Replace signing key** (needs `agents:write`).
+
+1. Agents on **2.21 or later** move at their next poll with no job running. They accept the
+   new key only on a statement signed by the one they have.
+2. The page lists every agent that still trusts the old key and what moves it. An agent
+   before 2.21 needs the update, or a new enrolment code; one that attests through SPIRE also
+   moves when it next attests.
+3. When none is left, choose **Destroy the old key**. You can do it earlier: the page names
+   the agents that will then refuse every job until they are enrolled again or, under SPIRE,
+   restarted.
+
+Both keys work in between, so there is no hurry and no downtime. Finish before you move the
+dashboard to an older release, which knows only the old key.
+
+**If the key may have been copied,** replace it and destroy the old one the same day. Until
+each agent has moved, whoever holds the copy and can also answer in the dashboard's place
+could hand it a key of their own. Where that is a real possibility, issue new enrolment codes
+instead of waiting for agents to move. The key was shown to administrators by
+`GET /api/setup/config` up to release 26.12.16.
+
+If the dashboard **cannot read its own signing key**, because `JWT_SECRET_KEY` or
+`CONFIG_ENCRYPTION_KEY` was changed without the old value, it gives no agent work and says so
+there. Restore the old value if you can. Otherwise the same button makes a new key, and every
+agent has to be enrolled again or restarted.
+
 ### Running under Podman
 
 Rootless Podman is a real improvement here and worth preferring — as long as it is

@@ -459,6 +459,10 @@ MIGRATIONS: tuple = (
     # for every existing agent, which goes on signing with Ed25519 alone.
     Migration("0025_remote_agent_pq_key",
               (add_column("remote_agents", "public_key_pq", "TEXT"),)),
+    # Which dashboard signing key the agent trusts, for rotating it. NULL for every existing
+    # agent: the one key there has been.
+    Migration("0026_remote_agent_dashboard_key",
+              (add_column("remote_agents", "dashboard_key_id", "VARCHAR(64)"),)),
 )
 
 

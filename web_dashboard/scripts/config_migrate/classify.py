@@ -69,6 +69,8 @@ _INSTANCE_LOCAL = frozenset({
     # agents refuse every job; the source's agents are not in the bundle to need its own.
     "agent_envelope_signing_key",
     "agent_envelope_signing_key_pq",
+    "agent_envelope_signing_key_next",
+    "agent_envelope_signing_key_next_pq",
     # WebAuthn credentials are bound to the RP id, so these travelling would
     # invalidate the target's own security keys rather than carry the source's.
     "webauthn_rp_id",

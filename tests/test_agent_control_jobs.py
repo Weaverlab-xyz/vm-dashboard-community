@@ -334,6 +334,7 @@ def test_the_lease_reports_whether_this_host_can_be_managed():
         def raise_for_status(self):
             return None
     dash = agent.Dashboard("https://dash.example.com")
+    dash.identity = agent.Identity("a", "", "key", "https://dash.example.com")
     dash._request = lambda method, path, payload, **kw: (sent.append(payload), _Resp())[1]
     dash.lease()
     assert sent[0]["control"] == {"upgrades_enabled": True, "updater_present": False,

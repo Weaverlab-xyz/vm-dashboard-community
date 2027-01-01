@@ -203,4 +203,5 @@ revoked agent rather than a bug.
 
 Since 2.20 the agent also signs with ML-DSA-65 when the dashboard asks for it
 (`Dashboard.sync_signing_keys`), and from then on refuses a job that lacks the second
-signature. `tests/test_agent_pq_signatures.py` runs this client against the real API.
+signature. Since 2.21 the same exchange also gives it a new dashboard signing key, when that
+is being replaced. `tests/test_agent_pq_signatures.py` runs this client against the real API.
